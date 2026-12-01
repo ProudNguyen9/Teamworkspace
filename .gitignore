@@ -8,3 +8,4 @@ dist/
 *.log
 .DS_Store
 appsettings.*.local.json
+backend/src/TeamWorkspace.Api/storage/
