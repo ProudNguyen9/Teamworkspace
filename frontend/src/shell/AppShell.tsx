@@ -13,8 +13,10 @@ import { cx } from '../lib/utils'
 import { CommandPalette } from './CommandPalette'
 import { CreateWorkspaceModal } from './CreateWorkspace'
 import type { AppNotification } from '../lib/types'
+import { useAbility } from '../lib/ability'
 
 export function AppShell() {
+  const ability = useAbility()
   const { slug } = useParams()
   const nav = useNavigate()
   const { me, logout, setMe } = useAuth()
@@ -116,9 +118,9 @@ export function AppShell() {
 
             <div className="mb-1 mt-5 flex items-center justify-between px-2">
               <span className="text-[11px] font-semibold uppercase tracking-wide text-3">Projects</span>
-              <button className="rounded p-0.5 text-3 hover:bg-ink-100 hover:text-1 dark:hover:bg-ink-800" onClick={() => nav(`/${current.slug}/projects/new`)}>
+              {ability.can('create', 'Project') && <button className="rounded p-0.5 text-3 hover:bg-ink-100 hover:text-1 dark:hover:bg-ink-800" onClick={() => nav(`/${current.slug}/projects/new`)}>
                 <Plus size={14} />
-              </button>
+              </button>}
             </div>
             {projects.length === 0 && <div className="px-2 py-2 text-xs text-3">Chưa có project nào.</div>}
             {projects.map(p => (

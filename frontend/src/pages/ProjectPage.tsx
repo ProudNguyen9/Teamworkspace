@@ -105,6 +105,10 @@ function ItemsView({ mode, slug, pid, states }: { mode: 'kanban' | 'list'; slug:
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [dragId, setDragId] = useState<string | null>(null)
   const [dragOver, setDragOver] = useState<string | null>(null)
+  const { data: views, refetch: refetchViews } = useQuery({
+    queryKey: ['views', pid],
+    queryFn: () => get<{ id: string; name: string; filtersJson: string }[]>(`/api/v1/workspaces/${slug}/projects/${pid}/views`),
+  })
 
   const query = qs({ q: filter.q, priority: filter.priority, stateGroup: filter.stateGroup, sort: mode === 'list' ? 'created' : '', pageSize: 200 })
   const { data, refetch } = useQuery({
@@ -164,6 +168,26 @@ function ItemsView({ mode, slug, pid, states }: { mode: 'kanban' | 'list'; slug:
           <option value="Backlog">Tồn đọng</option><option value="Unstarted">Chưa làm</option>
           <option value="Started">Đang làm</option><option value="Completed">Hoàn thành</option><option value="Cancelled">Đã hủy</option>
         </select>
+        <Dropdown trigger={<button className="btn btn-ghost btn-sm px-2 text-xs">Views</button>}>
+          {close => <>
+            {(views ?? []).map(v => (
+              <MenuItem key={v.id} label={v.name} onClick={() => {
+                close()
+                try { setFilter(f => ({ ...f, ...JSON.parse(v.filtersJson || '{}') })) } catch { /* ignore */ }
+              }} />
+            ))}
+            {!(views ?? []).length && <div className="px-2.5 py-2 text-xs text-3">Chưa có view nào</div>}
+          </>}
+        </Dropdown>
+        <button className="btn btn-ghost btn-sm px-2 text-xs" onClick={async () => {
+          const name = prompt('Tên view cho bộ lọc hiện tại:')
+          if (!name?.trim()) return
+          try {
+            await post(`/api/v1/workspaces/${slug}/projects/${pid}/views`, { name: name.trim(), filtersJson: JSON.stringify(filter), displayJson: '{}', isShared: true })
+            refetchViews()
+            toast.ok('Đã lưu view.')
+          } catch { toast.err('Không lưu được view.') }
+        }}>+ Lưu view</button>
         <div className="flex-1" />
         {mode === 'list' && selected.size > 0 && (
           <div className="anim-fade flex items-center gap-2">
