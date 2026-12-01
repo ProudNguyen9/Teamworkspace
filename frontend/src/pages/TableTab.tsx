@@ -1,0 +1,113 @@
+import { useMemo, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { get, patch, qs } from '../lib/api'
+import { Avatar, cx } from '../components/ui'
+import { dueState } from '../lib/utils'
+import type { ItemSummary, PagedResult, State } from '../lib/types'
+import { ItemPeek } from './ItemPeek'
+
+// Bảng spreadsheet — hàng là công việc, sửa nhanh trạng thái/ưu tiên/ngày ngay trong bảng
+export function TableTab({ slug, pid }: { slug: string; pid: string }) {
+  const qclient = useQueryClient()
+  const [peekId, setPeekId] = useState<string | null>(null)
+  const [sortKey, setSortKey] = useState<'key' | 'title' | 'priority' | 'dueDate' | 'state'>('key')
+  const [sortAsc, setSortAsc] = useState(true)
+
+  const { data } = useQuery({
+    queryKey: ['items-table', pid],
+    queryFn: () => get<PagedResult<ItemSummary>>(`/api/v1/workspaces/${slug}/projects/${pid}/items${qs({ pageSize: 200 })}`),
+  })
+  const { data: states } = useQuery({ queryKey: ['states', pid], queryFn: () => get<State[]>(`/api/v1/workspaces/${slug}/projects/${pid}/states`) })
+
+  const rows = useMemo(() => {
+    const items = [...(data?.items ?? [])]
+    const prioOrder = ['Urgent', 'High', 'Medium', 'Low', 'None']
+    items.sort((a, b) => {
+      let cmp = 0
+      if (sortKey === 'key') cmp = a.sequence - b.sequence
+      else if (sortKey === 'title') cmp = a.title.localeCompare(b.title, 'vi')
+      else if (sortKey === 'priority') cmp = prioOrder.indexOf(a.priority) - prioOrder.indexOf(b.priority)
+      else if (sortKey === 'dueDate') cmp = (a.dueDate ?? '9999').localeCompare(b.dueDate ?? '9999')
+      else if (sortKey === 'state') cmp = (states?.findIndex(s => s.id === a.stateId) ?? 0) - (states?.findIndex(s => s.id === b.stateId) ?? 0)
+      return sortAsc ? cmp : -cmp
+    })
+    return items
+  }, [data, sortKey, sortAsc, states])
+
+  async function quickPatch(id: string, body: Record<string, unknown>) {
+    await patch(`/api/v1/workspaces/${slug}/projects/${pid}/items/${id}`, body)
+    qclient.invalidateQueries({ queryKey: ['items-table', pid] })
+  }
+
+  function header(key: typeof sortKey, label: string, cls = '') {
+    return (
+      <th className={cx('cursor-pointer select-none px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-wide text-3 hover:text-1', cls)}
+        onClick={() => { if (sortKey === key) setSortAsc(!sortAsc); else { setSortKey(key); setSortAsc(true) } }}>
+        {label} {sortKey === key && <span>{sortAsc ? '↑' : '↓'}</span>}
+      </th>
+    )
+  }
+
+  return (
+    <div className="flex h-full flex-col overflow-auto p-4">
+      <table className="w-full min-w-[900px] border-separate border-spacing-0">
+        <thead className="sticky top-0 z-10 bg-surface">
+          <tr className="border-b border-app">
+            {header('key', 'Mã', 'w-20')}
+            {header('title', 'Tiêu đề')}
+            {header('state', 'Trạng thái', 'w-40')}
+            {header('priority', 'Ưu tiên', 'w-32')}
+            <th className="w-40 px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-wide text-3">Người làm</th>
+            <th className="w-36 px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-wide text-3">Nhãn</th>
+            {header('dueDate', 'Hạn', 'w-28')}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(i => (
+            <tr key={i.id} className="group border-b border-app transition-colors hover:bg-ink-50 dark:hover:bg-ink-800/40">
+              <td className="border-b border-app px-3 py-1.5">
+                <button className="chip bg-ink-100 font-mono text-[10px] text-3 dark:bg-ink-800" onClick={() => setPeekId(i.id)}>{i.key}</button>
+              </td>
+              <td className="max-w-0 border-b border-app px-3 py-1.5">
+                <button className="block w-full truncate text-left text-[13px] font-medium text-1 hover:text-dntu-600" onClick={() => setPeekId(i.id)}>{i.title}</button>
+              </td>
+              <td className="border-b border-app px-3 py-1.5">
+                <select className="w-full cursor-pointer rounded border-0 bg-transparent py-0.5 text-xs font-medium focus:ring-1 focus:ring-dntu-500"
+                  style={{ color: i.stateColor }} value={i.stateId} onChange={e => quickPatch(i.id, { stateId: e.target.value })}>
+                  {(states ?? []).map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+                </select>
+              </td>
+              <td className="border-b border-app px-3 py-1.5">
+                <select className="w-full cursor-pointer rounded border-0 bg-transparent py-0.5 text-xs focus:ring-1 focus:ring-dntu-500"
+                  value={i.priority} onChange={e => quickPatch(i.id, { priority: e.target.value })}>
+                  {['None', 'Low', 'Medium', 'High', 'Urgent'].map(p => <option key={p} value={p}>{{ None: 'Không', Low: 'Thấp', Medium: 'Trung bình', High: 'Cao', Urgent: 'Khẩn cấp' }[p]}</option>)}
+                </select>
+              </td>
+              <td className="border-b border-app px-3 py-1.5">
+                <div className="flex -space-x-1.5">
+                  {(i.assignees ?? []).slice(0, 3).map(a => <Avatar key={a.id} name={a.displayName} size={20} />)}
+                  {!i.assignees?.length && <span className="text-[11px] text-3">—</span>}
+                </div>
+              </td>
+              <td className="border-b border-app px-3 py-1.5">
+                <div className="flex flex-wrap gap-1">
+                  {(i.labels ?? []).slice(0, 2).map(l => (
+                    <span key={l.id} className="chip text-[10px]" style={{ background: l.color + '1c', color: l.color }}>{l.name}</span>
+                  ))}
+                </div>
+              </td>
+              <td className="border-b border-app px-3 py-1.5">
+                <input type="date" className={cx('w-full cursor-pointer rounded border-0 bg-transparent py-0.5 text-xs focus:ring-1 focus:ring-dntu-500',
+                  dueState(i.dueDate, i.stateGroup === 'Completed') === 'over' && 'font-semibold text-dntu-600')}
+                  value={i.dueDate ?? ''} onChange={e => quickPatch(i.id, { dueDate: e.target.value || null })} />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {!rows.length && <div className="py-10 text-center text-sm text-3">Chưa có công việc nào.</div>}
+      {peekId && <ItemPeek slug={slug} pid={pid} itemId={peekId} onClose={() => setPeekId(null)}
+        onChanged={() => qclient.invalidateQueries({ queryKey: ['items-table', pid] })} onOpenFull={() => {}} />}
+    </div>
+  )
+}

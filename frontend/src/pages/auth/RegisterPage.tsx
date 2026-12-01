@@ -19,14 +19,14 @@ export default function RegisterPage() {
     e.preventDefault()
     setErrors({}); setServerMsg('')
     const errs: Record<string, string> = {}
-    if (form.password.length < 8) errs.password = 'Mật khẩu tối thiểu 8 ký tự.'
+    if (form.password.length < 12) errs.password = 'Mật khẩu tối thiểu 12 ký tự.'
     if (form.password !== form.confirm) errs.confirm = 'Mật khẩu nhập lại không khớp.'
     if (kind === 'student' && !/^\d{10}$/.test(form.studentCode)) errs.studentCode = 'Mã sinh viên gồm 10 chữ số.'
     if (Object.keys(errs).length) { setErrors(errs); return }
     setBusy(true)
     try {
       await post('/api/v1/auth/register', {
-        email: form.email.trim(), displayName: form.displayName.trim(), password: form.password, kind,
+        email: form.email.trim(), displayName: form.displayName.trim(), password: form.password, accountType: kind.charAt(0).toUpperCase() + kind.slice(1),
         studentCode: kind === 'student' ? form.studentCode : undefined,
         lecturerCode: kind === 'lecturer' ? form.lecturerCode || undefined : undefined,
         companyName: kind === 'company' ? form.companyName : undefined,

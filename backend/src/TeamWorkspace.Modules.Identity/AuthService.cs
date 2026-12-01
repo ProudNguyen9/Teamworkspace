@@ -215,7 +215,7 @@ public sealed class AuthService(TwDbContext db, TokenService tokens, IPasswordHa
     public async Task<User> ConsumeTokenAsync(string code, TokenPurpose purpose, CancellationToken ct, string? forEmail = null)
     {
         var hash = Hashes.Sha256(code.Trim());
-        var token = await db.Set<AccountToken>().Include(t => t).FirstOrDefaultAsync(t => t.CodeHash == hash && t.Purpose == purpose, ct)
+        var token = await db.Set<AccountToken>().FirstOrDefaultAsync(t => t.CodeHash == hash && t.Purpose == purpose, ct)
             ?? throw ApiException.Unauthorized("Mã xác nhận không đúng hoặc đã hết hạn.");
         if (token.ConsumedAt is not null || token.ExpiresAt < DateTimeOffset.UtcNow)
             throw ApiException.Unauthorized("Mã xác nhận không đúng hoặc đã hết hạn.");

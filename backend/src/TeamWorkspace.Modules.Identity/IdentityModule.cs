@@ -228,7 +228,7 @@ public sealed class IdentityModule : IModule
                 """).ToListAsync(ct);
             workspaces.AddRange(wsRows.Select(r => new MembershipInfo(r.Id, r.Name, r.SlugOrKey, r.Role)));
             var pRows = await db.Database.SqlQuery<MembershipRow>($"""
-                SELECT p.Id, p.Name, p.Key AS SlugOrKey, m.Role FROM ProjectMembers m
+                SELECT p.Id, p.Name, p.[Key] AS SlugOrKey, m.Role FROM ProjectMembers m
                 JOIN Projects p ON p.Id = m.ProjectId
                 WHERE m.UserId = {userId} AND m.DeletedAt IS NULL AND p.DeletedAt IS NULL AND p.ArchivedAt IS NULL
                 """).ToListAsync(ct);

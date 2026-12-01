@@ -13,8 +13,10 @@ import { PagesTab } from './PagesTab'
 import { IntakeTab } from './IntakeTab'
 import { ProjectSettingsTab } from './ProjectSettingsTab'
 import { CalendarTab } from './CalendarTab'
+import { TableTab } from './TableTab'
+import { GanttTab } from './GanttTab'
 
-type Tab = 'kanban' | 'list' | 'calendar' | 'sprints' | 'modules' | 'pages' | 'intake' | 'settings'
+type Tab = 'kanban' | 'list' | 'table' | 'calendar' | 'gantt' | 'sprints' | 'modules' | 'pages' | 'intake' | 'settings'
 
 export function useProject(slug?: string, pid?: string) {
   return useQuery({
@@ -47,7 +49,9 @@ export function ProjectPage() {
   const tabs: { key: Tab; label: string; icon: React.ReactNode; hidden?: boolean }[] = [
     { key: 'kanban', label: 'Kanban', icon: <KanbanSquare size={15} /> },
     { key: 'list', label: 'Danh sách', icon: <List size={15} /> },
+    { key: 'table', label: 'Bảng', icon: <CheckSquare size={15} /> },
     { key: 'calendar', label: 'Lịch', icon: <CalendarDays size={15} /> },
+    { key: 'gantt', label: 'Timeline', icon: <ChevronRight size={15} /> },
     { key: 'sprints', label: 'Sprints', icon: <Repeat size={15} />, hidden: !project.cyclesEnabled },
     { key: 'modules', label: 'Modules', icon: <Target size={15} />, hidden: !project.modulesEnabled },
     { key: 'pages', label: 'Wiki', icon: <FileText size={15} />, hidden: !project.pagesEnabled },
@@ -80,7 +84,9 @@ export function ProjectPage() {
 
       <div className="min-h-0 flex-1 overflow-hidden">
         {(tab === 'kanban' || tab === 'list') && <ItemsView key={tab} mode={tab} slug={slug!} pid={pid!} states={states ?? []} />}
+        {tab === 'table' && <TableTab slug={slug!} pid={pid!} />}
         {tab === 'calendar' && <CalendarTab slug={slug!} pid={pid!} />}
+        {tab === 'gantt' && <GanttTab slug={slug!} pid={pid!} />}
         {tab === 'sprints' && <SprintsTab slug={slug!} pid={pid!} />}
         {tab === 'modules' && <ModulesTab slug={slug!} pid={pid!} />}
         {tab === 'pages' && <PagesTab slug={slug!} pid={pid!} />}
