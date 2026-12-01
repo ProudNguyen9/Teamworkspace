@@ -91,8 +91,10 @@ export function VerifyEmailPage() {
     e.preventDefault()
     setBusy(true); setError('')
     try {
-      await post('/api/v1/auth/verify-email', { email, code: code.trim() })
-      nav('/login?verified=1')
+      const tokens = await post<any>('/api/v1/auth/verify-email', { email, otp: code.trim() })
+      const { saveTokens } = await import('../../lib/api')
+      saveTokens(tokens)
+      nav('/')
     } catch (err) { setError(err instanceof ApiError ? err.message : 'Mã không đúng hoặc đã hết hạn.') }
     finally { setBusy(false) }
   }
