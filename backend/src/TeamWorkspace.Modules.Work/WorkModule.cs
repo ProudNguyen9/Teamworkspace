@@ -1,0 +1,99 @@
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using TeamWorkspace.Modules.Workspaces;
+using TeamWorkspace.SharedKernel;
+
+namespace TeamWorkspace.Modules.Work;
+
+public static class ProjectAccess
+{
+    /// <summary>Yêu cầu quyền đọc project: ws member + (project workspace-visible hoặc project member hoặc ws admin).</summary>
+    public static async Task<(Workspace Ws, Project Project, WorkspaceMember WsMember, ProjectMember? ProjMember)> RequireReadAsync(
+        TwDbContext db, string slug, Guid projectId, Guid uid, CancellationToken ct)
+    {
+        var (ws, wsm) = await WsAccess.RequireAsync(db, slug, uid, WsRole.Guest, ct);
+        var p = await db.Set<Project>().FirstOrDefaultAsync(x => x.Id == projectId && x.WorkspaceId == ws.Id, ct) ?? throw ApiException.NotFound();
+        var pm = await db.Set<ProjectMember>().FirstOrDefaultAsync(x => x.ProjectId == projectId && x.UserId == uid, ct);
+        var wsAdmin = wsm.Role is WsRole.Owner or WsRole.Admin;
+        if (p.Network == ProjectNetwork.Private && pm is null && !wsAdmin) throw ApiException.Forbidden();
+        return (ws, p, wsm, pm);
+    }
+
+    /// <summary>Yêu cầu quyền sửa nội dung trong project (tạo/sửa item, comment…).</summary>
+    public static async Task<(Workspace Ws, Project Project, WorkspaceMember WsMember, ProjectMember? ProjMember)> RequireWriteAsync(
+        TwDbContext db, string slug, Guid projectId, Guid uid, CancellationToken ct)
+    {
+        var r = await RequireReadAsync(db, slug, projectId, uid, ct);
+        var wsAdmin = r.WsMember.Role is WsRole.Owner or WsRole.Admin;
+        if (r.ProjMember?.Role is ProjectRole.Viewer or null && !wsAdmin)
+            throw ApiException.Forbidden("Bạn chỉ có quyền xem trong project này.");
+        return r;
+    }
+
+    /// <summary>Yêu cầu quyền quản trị project (đổi cấu hình, states, members…).</summary>
+    public static async Task<(Workspace Ws, Project Project)> RequireAdminAsync(
+        TwDbContext db, string slug, Guid projectId, Guid uid, CancellationToken ct)
+    {
+        var r = await RequireReadAsync(db, slug, projectId, uid, ct);
+        var wsAdmin = r.WsMember.Role is WsRole.Owner or WsRole.Admin;
+        if (r.ProjMember?.Role != ProjectRole.Lead && !wsAdmin) throw ApiException.Forbidden("Cần quyền quản trị project.");
+        return (r.Ws, r.Project);
+    }
+}
+
+public static class ItemSeq
+{
+    public static async Task<int> NextAsync(TwDbContext db, Guid projectId, CancellationToken ct)
+    {
+        var max = await db.Set<WorkItem>().Where(i => i.ProjectId == projectId).MaxAsync(i => (int?)i.Sequence, ct) ?? 0;
+        return max + 1;
+    }
+}
+
+public static class ActivityLog
+{
+    public static void Add(TwDbContext db, Guid itemId, Guid? actor, string action, string? field = null, string? oldV = null, string? newV = null)
+        => db.Add(new ItemActivity { ItemId = itemId, ActorId = actor, Action = action, Field = field, OldValue = oldV, NewValue = newV });
+}
+
+public sealed partial class WorkModule : IModule
+{
+    public string Name => "Work";
+
+    public void ConfigureServices(IServiceCollection services, IConfiguration config) { }
+
+    public void ConfigureModel(ModelBuilder model)
+    {
+        model.Entity<Project>(e => { e.HasIndex(p => new { p.WorkspaceId, p.Key }).IsUnique().HasFilter("[DeletedAt] IS NULL"); e.HasIndex(p => p.WorkspaceId); });
+        model.Entity<WorkflowState>(e => e.HasIndex(s => new { s.ProjectId, s.Position }));
+        model.Entity<Label>(e => e.HasIndex(l => new { l.ProjectId, l.Name }).IsUnique().HasFilter("[DeletedAt] IS NULL"));
+        model.Entity<Sprint>(e => e.HasIndex(s => s.ProjectId));
+        model.Entity<Module>(e => e.HasIndex(m => m.ProjectId));
+        model.Entity<WorkItem>(e =>
+        {
+            e.HasIndex(i => new { i.ProjectId, i.Sequence }).IsUnique().HasFilter("[DeletedAt] IS NULL");
+            e.HasIndex(i => new { i.ProjectId, i.StateId });
+            e.HasIndex(i => new { i.ProjectId, i.ParentId });
+            e.HasIndex(i => new { i.ProjectId, i.SprintId });
+            e.HasIndex(i => new { i.WorkspaceId, i.DueDate });
+        });
+        model.Entity<WorkItemAssignee>(e => e.HasIndex(a => new { a.ItemId, a.UserId }).IsUnique());
+        model.Entity<WorkItemLabel>(e => e.HasIndex(l => new { l.ItemId, l.LabelId }).IsUnique());
+        model.Entity<WorkItemModule>(e => e.HasIndex(m => new { m.ItemId, m.ModuleId }).IsUnique());
+        model.Entity<Comment>(e => e.HasIndex(c => c.ItemId));
+        model.Entity<Reaction>(e => e.HasIndex(r => new { r.TargetType, r.TargetId, r.UserId, r.Emoji }).IsUnique());
+        model.Entity<ItemRelation>(e => e.HasIndex(r => new { r.ItemId, r.OtherItemId, r.Type }).IsUnique());
+        model.Entity<ItemSubscriber>(e => e.HasIndex(s => new { s.ItemId, s.UserId }).IsUnique());
+        model.Entity<ItemActivity>(e => e.HasIndex(a => a.ItemId));
+        model.Entity<SavedView>(e => e.HasIndex(v => new { v.WorkspaceId, v.ProjectId }));
+    }
+
+    public void MapEndpoints(IEndpointRouteBuilder root)
+    {
+        MapProjectEndpoints(root);
+        MapItemEndpoints(root);
+    }
+}

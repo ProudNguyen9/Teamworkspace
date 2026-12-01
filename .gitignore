@@ -1,0 +1,10 @@
+bin/
+obj/
+node_modules/
+dist/
+*.user
+.vs/
+.idea/
+*.log
+.DS_Store
+appsettings.*.local.json

@@ -1,0 +1,14 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/TeamWorkspace.Api/TeamWorkspace.Api.csproj" />
+    <Project Path="src/TeamWorkspace.Modules.Collab/TeamWorkspace.Modules.Collab.csproj" />
+    <Project Path="src/TeamWorkspace.Modules.Identity/TeamWorkspace.Modules.Identity.csproj" />
+    <Project Path="src/TeamWorkspace.Modules.Platform/TeamWorkspace.Modules.Platform.csproj" />
+    <Project Path="src/TeamWorkspace.Modules.Work/TeamWorkspace.Modules.Work.csproj" />
+    <Project Path="src/TeamWorkspace.Modules.Workspaces/TeamWorkspace.Modules.Workspaces.csproj" />
+    <Project Path="src/TeamWorkspace.SharedKernel/TeamWorkspace.SharedKernel.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/TeamWorkspace.Tests/TeamWorkspace.Tests.csproj" />
+  </Folder>
+</Solution>
