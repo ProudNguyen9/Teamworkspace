@@ -179,7 +179,7 @@ public sealed class IdentityModule : IModule
                 if (r.Theme is not ("system" or "light" or "dark")) throw ApiException.BadRequest("Theme không hợp lệ.", "theme");
                 p.Theme = r.Theme;
             }
-            if (r.Language is not null) p.Language = r.Language[..8];
+            if (r.Language is not null) p.Language = r.Language.Length > 8 ? r.Language[..8] : r.Language;
             if (r.Timezone is not null) p.Timezone = r.Timezone;
             if (r.StartOfWeek is { } dow)
             {

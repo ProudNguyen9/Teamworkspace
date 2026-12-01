@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Archive, ArchiveRestore, Bell, BellOff, Link2, Plus, Send, Trash2, X } from 'lucide-react'
-import { del, get, patch, post } from '../lib/api'
+import { Archive, ArchiveRestore, Bell, BellOff, Download, GitBranch, History, Link2, Paperclip, Plus, Send, Trash2, X } from 'lucide-react'
+import { del, get, patch, post, upload } from '../lib/api'
 import { useAuth } from '../stores/auth'
 import { Avatar, Dropdown, MenuItem, PriorityBadge, toast, cx } from '../components/ui'
 import { fmtDate, timeAgo } from '../lib/utils'
@@ -22,6 +22,10 @@ export function ItemEditor({ slug, pid, item, onChanged, compact }: {
   const { data: modules } = useQuery({ queryKey: ['modules', pid], queryFn: () => get<Module[]>(`/api/v1/workspaces/${slug}/projects/${pid}/modules`) })
   const { data: members } = useQuery({ queryKey: ['project-members', pid], queryFn: () => get<MemberInfo[]>(`/api/v1/workspaces/${slug}/projects/${pid}/members`) })
   const { data: links, refetch: refetchLinks } = useQuery({ queryKey: ['item-links', item.id], queryFn: () => get<any[]>(`/api/v1/workspaces/${slug}/projects/${pid}/items/${item.id}/links`) })
+  const itemBase = `/api/v1/workspaces/${slug}/projects/${pid}/items/${item.id}`
+  const { data: relations, refetch: refetchRelations } = useQuery({ queryKey: ['item-relations', item.id], queryFn: () => get<any[]>(`${itemBase}/relations`) })
+  const { data: attachments, refetch: refetchAttachments } = useQuery({ queryKey: ['item-attachments', item.id], queryFn: () => get<any[]>(`${itemBase}/attachments`) })
+  const { data: versions } = useQuery({ queryKey: ['item-versions', item.id], queryFn: () => get<any[]>(`${itemBase}/description-versions`), enabled: tab === 'activity' })
 
   async function update(body: Record<string, unknown>) {
     try {
@@ -51,6 +55,8 @@ export function ItemEditor({ slug, pid, item, onChanged, compact }: {
           onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
 
         {item.parentTitle && <div className="mt-1 text-xs text-3">Thuộc: <span className="font-medium text-2">{item.parentKey} — {item.parentTitle}</span></div>}
+
+        <ItemReactions base={itemBase} reactions={(item as any).reactions ?? []} onChanged={onChanged} />
 
         {/* description */}
         <div className="mt-5">
@@ -87,6 +93,10 @@ export function ItemEditor({ slug, pid, item, onChanged, compact }: {
           <AddLink slug={slug} pid={pid} itemId={item.id} onDone={refetchLinks} />
         </div>
 
+        <Relations slug={slug} pid={pid} itemId={item.id} relations={relations ?? []} onChanged={refetchRelations} />
+
+        <Attachments slug={slug} itemId={item.id} base={itemBase} attachments={attachments ?? []} onChanged={refetchAttachments} />
+
         {/* comments / activity */}
         <div className="mt-6">
           <div className="mb-3 flex gap-1 border-b border-app">
@@ -97,7 +107,24 @@ export function ItemEditor({ slug, pid, item, onChanged, compact }: {
               </button>
             ))}
           </div>
-          {tab === 'comments' ? <Comments slug={slug} pid={pid} itemId={item.id} meId={me?.id} /> : <ActivityList slug={slug} pid={pid} itemId={item.id} />}
+          {tab === 'comments' ? <Comments slug={slug} pid={pid} itemId={item.id} meId={me?.id} /> : (
+            <>
+              <ActivityList slug={slug} pid={pid} itemId={item.id} />
+              {!!versions?.length && (
+                <details className="mt-4">
+                  <summary className="flex cursor-pointer items-center gap-1.5 text-[12px] font-semibold text-3 hover:text-1"><History size={12} /> {versions.length} phiên bản mô tả</summary>
+                  <div className="mt-2 space-y-2">
+                    {versions.map((v: any) => (
+                      <div key={v.id} className="rounded-lg border border-app p-2.5 text-xs">
+                        <div className="mb-1 text-[10px] text-3">{timeAgo(v.createdAt)}</div>
+                        <div className="line-clamp-3 text-2">{v.text || v.html?.replace(/<[^>]+>/g, '')}</div>
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              )}
+            </>
+          )}
         </div>
       </div>
 
@@ -328,3 +355,115 @@ function ActivityList({ slug, pid, itemId }: { slug: string; pid: string; itemId
 }
 
 export { PriorityBadge }
+
+
+// ---------- reactions ----------
+const EMOJIS = ['👍', '❤️', '🎉', '🚀', '👀']
+function ItemReactions({ base, reactions, onChanged }: { base: string; reactions: { emoji: string; count: number; mine: boolean }[]; onChanged: () => Promise<void> | void }) {
+  async function toggle(emoji: string) {
+    await post(`${base}/reactions`, { emoji })
+    await onChanged()
+  }
+  const grouped = new Map(reactions.map(r => [r.emoji, r]))
+  return (
+    <div className="mt-2 flex items-center gap-1.5">
+      {EMOJIS.map(e => {
+        const g = grouped.get(e)
+        return (
+          <button key={e} onClick={() => toggle(e)}
+            className={cx('rounded-full border px-2 py-0.5 text-xs transition-all hover:scale-105',
+              g?.mine ? 'border-dntu-500 bg-dntu-50 dark:bg-dntu-950' : 'border-app hover:border-ink-400')}>
+            {e}{g ? ` ${g.count}` : ''}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+// ---------- relations ----------
+const REL_LABELS: Record<string, string> = {
+  Relates: 'Liên quan tới', Duplicate: 'Trùng với', DuplicatedBy: 'Bị trùng bởi',
+  BlockedBy: 'Bị chặn bởi', Blocking: 'Đang chặn', StartAfter: 'Bắt đầu sau', FinishBefore: 'Kết thúc trước',
+}
+function Relations({ slug, pid, itemId, relations, onChanged }: { slug: string; pid: string; itemId: string; relations: any[]; onChanged: () => void }) {
+  const [adding, setAdding] = useState(false)
+  const [type, setType] = useState('Relates')
+  const [q, setQ] = useState('')
+  const { data: found } = useQuery({
+    queryKey: ['rel-search', pid, q],
+    enabled: adding && q.length >= 2,
+    queryFn: () => get<{ items: { id: string; title: string; key: string }[] }>(`/api/v1/workspaces/${slug}/search?q=${encodeURIComponent(q)}`),
+  })
+  return (
+    <div className="mt-5">
+      <h3 className="mb-1.5 flex items-center gap-1.5 text-[13px] font-bold text-1"><GitBranch size={13} /> Quan hệ</h3>
+      {relations.map(r => (
+        <div key={r.id} className="group flex items-center gap-2 py-1 text-[13px]">
+          <span className="chip bg-ink-100 text-[10px] text-3 dark:bg-ink-800">{REL_LABELS[r.type] ?? r.type}</span>
+          <span className="min-w-0 flex-1 truncate text-2">#{r.otherSequence} {r.otherTitle}</span>
+          <button className="hidden text-3 hover:text-dntu-600 group-hover:block" onClick={async () => { await del(`/api/v1/workspaces/${slug}/projects/${pid}/items/${itemId}/relations/${r.id}`); onChanged() }}><X size={12} /></button>
+        </div>
+      ))}
+      {adding ? (
+        <div className="mt-1 space-y-1.5">
+          <div className="flex gap-1.5">
+            <select className="input w-auto py-1 text-xs" value={type} onChange={e => setType(e.target.value)}>
+              {['Relates', 'Duplicate', 'BlockedBy', 'Blocking', 'StartAfter', 'FinishBefore'].map(t => <option key={t} value={t}>{REL_LABELS[t]}</option>)}
+            </select>
+            <input className="input py-1 text-xs" placeholder="Tìm công việc…" value={q} onChange={e => setQ(e.target.value)} autoFocus />
+          </div>
+          {found?.items?.filter((i: any) => i.id !== itemId).slice(0, 5).map((i: any) => (
+            <button key={i.id} className="block w-full rounded px-2 py-1 text-left text-xs text-2 hover:bg-ink-100 dark:hover:bg-ink-800"
+              onClick={async () => {
+                try { await post(`/api/v1/workspaces/${slug}/projects/${pid}/items/${itemId}/relations`, { otherItemId: i.id, type }) } catch { /* trùng */ }
+                setAdding(false); setQ(''); onChanged()
+              }}>
+              <span className="font-mono text-[10px] text-3">{i.key}</span> {i.title}
+            </button>
+          ))}
+          <button className="text-xs text-3 hover:text-1" onClick={() => setAdding(false)}>Hủy</button>
+        </div>
+      ) : (
+        <button className="mt-0.5 flex items-center gap-1 text-xs font-medium text-3 hover:text-dntu-600" onClick={() => setAdding(true)}><Plus size={11} /> Thêm quan hệ</button>
+      )}
+    </div>
+  )
+}
+
+// ---------- attachments ----------
+function Attachments({ slug, base, attachments, onChanged }: { slug: string; itemId: string; base: string; attachments: any[]; onChanged: () => void }) {
+  const [busy, setBusy] = useState(false)
+  async function pick(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    if (!file) return
+    if (file.size > 25 * 1024 * 1024) { toast.err('File tối đa 25MB.'); return }
+    setBusy(true)
+    try {
+      const form = new FormData()
+      form.append('file', file)
+      await upload(`${base}/attachments`, form)
+      onChanged()
+    } catch { toast.err('Upload thất bại.') }
+    finally { setBusy(false); e.target.value = '' }
+  }
+  const fmtSize = (n: number) => n > 1048576 ? `${(n / 1048576).toFixed(1)}MB` : `${Math.max(1, Math.round(n / 1024))}KB`
+  return (
+    <div className="mt-5">
+      <h3 className="mb-1.5 flex items-center gap-1.5 text-[13px] font-bold text-1"><Paperclip size={13} /> Đính kèm</h3>
+      {attachments.map(a => (
+        <div key={a.id} className="group flex items-center gap-2 py-1 text-[13px]">
+          <a href={`/api/v1/files/${a.assetId}`} target="_blank" rel="noreferrer" className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-dntu-600 hover:underline">
+            <Download size={11} /> {a.fileName}
+          </a>
+          <span className="text-[10px] text-3">{fmtSize(a.size)}</span>
+          <button className="hidden text-3 hover:text-dntu-600 group-hover:block" onClick={async () => { await del(`/api/v1/workspaces/${slug}/attachments/${a.id}`); onChanged() }}><X size={12} /></button>
+        </div>
+      ))}
+      <label className={cx('mt-0.5 inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-3 hover:text-dntu-600', busy && 'pointer-events-none opacity-50')}>
+        <Plus size={11} /> {busy ? 'Đang tải lên…' : 'Đính kèm file'}
+        <input type="file" className="hidden" onChange={pick} />
+      </label>
+    </div>
+  )
+}

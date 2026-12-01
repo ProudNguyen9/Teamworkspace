@@ -19,6 +19,7 @@ import { AnalyticsPage } from './pages/AnalyticsPage'
 import { ProfilePage } from './pages/ProfilePage'
 import { WorkspaceSettingsPage } from './pages/WorkspaceSettingsPage'
 import { AdminPage } from './pages/AdminPage'
+import { WelcomePage } from './pages/WelcomePage'
 import { lastWorkspace } from './lib/api'
 
 const qc = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 10_000, refetchOnWindowFocus: false } } })
@@ -36,6 +37,8 @@ function Guard() {
 
   if (!ready) return <div className="flex h-screen items-center justify-center bg-app"><Spinner size={28} /></div>
   if (!me) return <Navigate to="/login" replace />
+  if (!me.isOnboarded && !location.pathname.startsWith('/welcome')) return <Navigate to="/welcome" replace />
+  if (me.isOnboarded && location.pathname.startsWith('/welcome')) return <Navigate to="/" replace />
   return <Outlet />
 }
 
@@ -67,6 +70,7 @@ export default function App() {
           <Route path="/magic" element={<MagicPage />} />
 
           <Route element={<Guard />}>
+            <Route path="/welcome" element={<WelcomePage />} />
             <Route path="/profile" element={<ProfilePage />} />
             <Route path="/admin" element={<AdminPage />} />
             <Route path="/invites" element={<InvitesPage />} />

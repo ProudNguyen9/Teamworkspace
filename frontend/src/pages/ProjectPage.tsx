@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  Archive, CalendarDays, CheckSquare, ChevronRight, FileText, Inbox, KanbanSquare, List, Plus, Repeat, Settings, Square, Target, X,
+  Archive, ArrowRightLeft, CalendarDays, CheckSquare, ChevronRight, FileText, Inbox, KanbanSquare, List, Plus, Repeat, Settings, Square, Star, Target, X,
 } from 'lucide-react'
 import { del, get, patch, post, qs } from '../lib/api'
 import { Avatar, Confirm, Dropdown, EmptyState, MenuItem, Modal, PriorityBadge, Spinner, toast } from '../components/ui'
@@ -69,6 +69,7 @@ export function ProjectPage() {
             <h1 className="truncate text-[17px] font-bold text-1">{project.name} {!!project.archivedAt && <span className="chip bg-ink-200 text-3 ml-1">Đã lưu trữ</span>}</h1>
             <div className="text-xs text-3">{project.itemCount} công việc · {project.memberCount} thành viên{project.isPrivate ? ' · Riêng tư' : ''}</div>
           </div>
+          <FavoriteStar slug={slug!} projectId={pid!} />
           <ItemCreateButton slug={slug!} pid={pid!} states={states ?? []} />
         </div>
         <div className="mt-3 flex gap-1 overflow-x-auto">
@@ -446,6 +447,7 @@ function SprintsTab({ slug, pid }: { slug: string; pid: string }) {
                   <div className="flex items-center gap-2">
                     <span className="text-[14px] font-bold text-1">{s.name}</span>
                     <span className="chip" style={{ background: color[st] + '1c', color: color[st] }}>{label[st]}</span>
+                <SprintTransfer slug={slug} pid={pid} sprint={s} sprints={sprints ?? []} onDone={refetch} />
                   </div>
                   <div className="mt-0.5 text-xs text-3">{fmtDate(s.startDate)} → {fmtDate(s.endDate)} · {s.doneItems}/{s.totalItems} hoàn thành</div>
                 </div>
@@ -568,3 +570,43 @@ function ModulesTab({ slug, pid }: { slug: string; pid: string }) {
 }
 
 export { Confirm }
+
+
+// tim favorite project — lưu trong workspace favorites
+function FavoriteStar({ slug, projectId }: { slug: string; projectId: string }) {
+  const { data: favs, refetch } = useQuery({
+    queryKey: ['favorites', slug],
+    queryFn: () => get<{ targetType: string; targetId: string }[]>(`/api/v1/workspaces/${slug}/favorites`),
+  })
+  const fav = favs?.some((f: any) => f.targetType === 'project' && f.targetId === projectId) ?? false
+  async function toggle() {
+    if (fav) await del(`/api/v1/workspaces/${slug}/favorites?targetType=project&targetId=${projectId}`)
+    else await post(`/api/v1/workspaces/${slug}/favorites`, { targetType: 'project', targetId: projectId })
+    refetch()
+  }
+  return (
+    <button onClick={toggle} title={fav ? 'Bỏ yêu thích' : 'Yêu thích'}
+      className={cx('rounded-lg p-1.5 transition-colors', fav ? 'text-amber-500' : 'text-3 hover:text-amber-500')}>
+      <Star size={17} fill={fav ? 'currentColor' : 'none'} />
+    </button>
+  )
+}
+
+
+// chuyển việc chưa xong sang sprint khác
+function SprintTransfer({ slug, pid, sprint, sprints, onDone }: { slug: string; pid: string; sprint: Sprint; sprints: Sprint[]; onDone: () => void }) {
+  const others = sprints.filter(x => x.id !== sprint.id && !x.archived)
+  if (!others.length || !sprint.totalItems) return null
+  return (
+    <Dropdown trigger={<button className="btn btn-ghost btn-sm px-1.5" title="Chuyển việc chưa xong sang sprint khác"><ArrowRightLeft size={13} /></button>}>
+      {close => others.map(o => (
+        <MenuItem key={o.id} label={`→ ${o.name}`} onClick={async () => {
+          close()
+          await post(`/api/v1/workspaces/${slug}/projects/${pid}/sprints/${sprint.id}/transfer`, { targetSprintId: o.id })
+          toast.ok(`Đã chuyển việc chưa xong sang ${o.name}.`)
+          onDone()
+        }} />
+      ))}
+    </Dropdown>
+  )
+}

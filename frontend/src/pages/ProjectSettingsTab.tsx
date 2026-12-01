@@ -142,7 +142,19 @@ export function ProjectSettingsTab({ slug, pid, project }: { slug: string; pid: 
           }}>Nhân bản project</button>
           <button className="btn btn-danger btn-sm" onClick={() => setConfirmDelete(true)}>Xóa project</button>
         </div>
-        <a className="btn btn-outline btn-sm mt-2 inline-flex" href={`/api/v1/workspaces/${slug}/projects/${pid}/export`} download>Xuất CSV công việc</a>
+        <button className="btn btn-outline btn-sm mt-2" onClick={async () => {
+            try {
+              const { loadTokens } = await import('../lib/api')
+              const res = await fetch(`/api/v1/workspaces/${slug}/projects/${pid}/export`, { headers: { Authorization: `Bearer ${loadTokens()?.accessToken}` } })
+              if (!res.ok) throw new Error()
+              const blob = await res.blob()
+              const url = URL.createObjectURL(blob)
+              const a = document.createElement('a')
+              a.href = url; a.download = `${project.key}-export.csv`; a.click()
+              URL.revokeObjectURL(url)
+              toast.ok('Đã tải file CSV.')
+            } catch { toast.err('Xuất CSV thất bại.') }
+          }}>Xuất CSV công việc</button>
       </section>
 
       <Confirm open={confirmDelete} onClose={() => setConfirmDelete(false)} title="Xóa project?"

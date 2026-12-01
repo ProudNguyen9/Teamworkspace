@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { get, patch, post } from '../lib/api'
-import { useAuth } from '../stores/auth'
+import { useAuth, applyTheme } from '../stores/auth'
+import { useWorkspace } from '../stores/workspace'
 import { Avatar, toast } from '../components/ui'
 import { timeAgo } from '../lib/utils'
 
@@ -10,6 +11,7 @@ type TokenInfo = { id: string; name: string; prefix: string; lastUsedAt?: string
 
 export function ProfilePage() {
   const { me, loadMe } = useAuth()
+  const wsSlug = useWorkspace(x => x.current?.slug)
   const qc = useQueryClient()
   const [displayName, setDisplayName] = useState(me?.displayName ?? '')
   const [passwords, setPasswords] = useState({ current: '', next: '' })
@@ -17,7 +19,7 @@ export function ProfilePage() {
   const [newToken, setNewToken] = useState('')
 
   const { data: sessions, refetch: refetchSessions } = useQuery({ queryKey: ['sessions'], queryFn: () => get<SessionInfo[]>('/api/v1/auth/sessions') })
-  const { data: tokens, refetch: refetchTokens } = useQuery({ queryKey: ['api-tokens'], queryFn: () => get<TokenInfo[]>('/api/v1/api-tokens') })
+  const { data: tokens, refetch: refetchTokens } = useQuery({ queryKey: ['api-tokens', wsSlug], queryFn: () => get<TokenInfo[]>(`/api/v1/workspaces/${wsSlug}/api-tokens`), enabled: !!wsSlug })
 
   const saveProfile = useMutation({
     mutationFn: () => patch('/api/v1/me/profile', { displayName }),
@@ -34,7 +36,7 @@ export function ProfilePage() {
   async function createToken(e: FormEvent) {
     e.preventDefault()
     try {
-      const res = await post<{ token: string }>('/api/v1/api-tokens', { name: tokenName })
+      const res = await post<{ token: string }>(`/api/v1/workspaces/${wsSlug}/api-tokens`, { name: tokenName })
       setNewToken(res.token)
       setTokenName('')
       refetchTokens()
@@ -70,6 +72,10 @@ export function ProfilePage() {
         </form>
       </section>
 
+      <PreferencesSection />
+
+      <NotificationPrefsSection />
+
       <section className="card mb-6 p-5">
         <h2 className="mb-4 text-[14px] font-bold text-1">Phiên đăng nhập</h2>
         {(sessions ?? []).map(s => (
@@ -102,10 +108,102 @@ export function ProfilePage() {
               <div className="text-[13px] font-medium text-1">{t.name}</div>
               <div className="font-mono text-[11px] text-3">{t.prefix}… · tạo {timeAgo(t.createdAt)}{t.lastUsedAt ? ` · dùng ${timeAgo(t.lastUsedAt)}` : ''}</div>
             </div>
-            <button className="btn btn-ghost btn-sm text-dntu-600" onClick={async () => { await (await import('../lib/api')).del(`/api/v1/api-tokens/${t.id}`); refetchTokens(); qc.invalidateQueries({ queryKey: ['api-tokens'] }) }}>Thu hồi</button>
+            <button className="btn btn-ghost btn-sm text-dntu-600" onClick={async () => { await (await import('../lib/api')).del(`/api/v1/workspaces/${wsSlug}/api-tokens/${t.id}`); refetchTokens(); qc.invalidateQueries({ queryKey: ['api-tokens'] }) }}>Thu hồi</button>
           </div>
         ))}
       </section>
     </div>
+  )
+}
+
+
+// ---------- giao diện & ngôn ngữ ----------
+function PreferencesSection() {
+  const { me } = useAuth()
+  const [theme, setTheme] = useState(me?.theme ?? 'system')
+  const [language, setLanguage] = useState((me as any)?.language ?? 'vi')
+  const [timezone, setTimezone] = useState((me as any)?.timezone ?? 'Asia/Ho_Chi_Minh')
+  const [startOfWeek, setStartOfWeek] = useState(1)
+
+  async function save(body: Record<string, unknown>) {
+    try {
+      await patch('/api/v1/me/preferences', body)
+      if (body.theme) applyTheme(body.theme as string)
+      toast.ok('Đã lưu tùy chọn.')
+    } catch { toast.err('Không lưu được.') }
+  }
+
+  return (
+    <section className="card mb-6 p-5">
+      <h2 className="mb-4 text-[14px] font-bold text-1">Giao diện & khu vực</h2>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div>
+          <span className="mb-1 block text-[13px] font-medium text-2">Giao diện</span>
+          <select className="input" value={theme} onChange={e => { setTheme(e.target.value); save({ theme: e.target.value }) }}>
+            <option value="system">Theo hệ thống</option>
+            <option value="light">Sáng</option>
+            <option value="dark">Tối</option>
+          </select>
+        </div>
+        <div>
+          <span className="mb-1 block text-[13px] font-medium text-2">Ngôn ngữ</span>
+          <select className="input" value={language} onChange={e => { setLanguage(e.target.value); save({ language: e.target.value }) }}>
+            <option value="vi">Tiếng Việt</option>
+            <option value="en">English</option>
+          </select>
+        </div>
+        <div>
+          <span className="mb-1 block text-[13px] font-medium text-2">Múi giờ</span>
+          <select className="input" value={timezone} onChange={e => { setTimezone(e.target.value); save({ timezone: e.target.value }) }}>
+            <option value="Asia/Ho_Chi_Minh">Việt Nam (GMT+7)</option>
+            <option value="Asia/Bangkok">Bangkok (GMT+7)</option>
+            <option value="Asia/Singapore">Singapore (GMT+8)</option>
+            <option value="Asia/Tokyo">Tokyo (GMT+9)</option>
+            <option value="UTC">UTC</option>
+          </select>
+        </div>
+        <div>
+          <span className="mb-1 block text-[13px] font-medium text-2">Tuần bắt đầu</span>
+          <select className="input" value={startOfWeek} onChange={e => { setStartOfWeek(Number(e.target.value)); save({ startOfWeek: Number(e.target.value) }) }}>
+            <option value={1}>Thứ hai</option>
+            <option value={0}>Chủ nhật</option>
+          </select>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+// ---------- notification preferences ----------
+type NotifPrefs = { itemAssigned: boolean; commentOnSubscribed: boolean; invites: boolean; mentions: boolean; emailNotifications: boolean }
+function NotificationPrefsSection() {
+  const { data, refetch } = useQuery({ queryKey: ['notif-prefs'], queryFn: () => get<NotifPrefs>('/api/v1/notifications/preferences') })
+  async function toggle(key: keyof NotifPrefs, value: boolean) {
+    if (!data) return
+    await (await import('../lib/api')).put('/api/v1/notifications/preferences', { ...data, [key]: value })
+    refetch()
+    toast.ok('Đã lưu.')
+  }
+  if (!data) return null
+  const rows: [keyof NotifPrefs, string, string][] = [
+    ['itemAssigned', 'Được giao việc', 'Khi ai đó giao công việc cho bạn'],
+    ['commentOnSubscribed', 'Bình luận mới', 'Trên công việc bạn đang theo dõi'],
+    ['mentions', 'Nhắc tên', 'Khi ai đó @mention bạn'],
+    ['invites', 'Lời mời', 'Mời vào workspace hoặc project'],
+    ['emailNotifications', 'Gửi qua email', 'Nhận thông báo đồng thời qua email'],
+  ]
+  return (
+    <section className="card mb-6 p-5">
+      <h2 className="mb-4 text-[14px] font-bold text-1">Thông báo</h2>
+      {rows.map(([key, label, hint]) => (
+        <label key={key} className="flex cursor-pointer items-center gap-3 border-b border-app py-2.5 last:border-0">
+          <input type="checkbox" className="h-4 w-4 accent-dntu-600" checked={!!data[key]} onChange={e => toggle(key, e.target.checked)} />
+          <span className="flex-1">
+            <span className="block text-[13px] font-medium text-1">{label}</span>
+            <span className="block text-[11px] text-3">{hint}</span>
+          </span>
+        </label>
+      ))}
+    </section>
   )
 }
