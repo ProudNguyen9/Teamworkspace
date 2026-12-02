@@ -41,6 +41,9 @@ services:
       ConnectionStrings__Redis: redis:6379,abortConnect=false
       Jwt__SigningKey: ${JWT_SIGNING_KEY:-dev-signing-key-change-me-at-least-sixty-four-characters-long-0123456789}
       Frontend__Origins: ${FRONTEND_ORIGIN:-http://localhost:8080}
+      # tài khoản quản trị đầu tiên — chỉ tạo khi database trống, đổi ngay sau lần đăng nhập đầu
+      SeedAdmin__Email: ${SEED_ADMIN_EMAIL:-admin@teamworkspace.local}
+      SeedAdmin__Password: ${SEED_ADMIN_PASSWORD:-}
     volumes:
       # file upload của người dùng — giữ lại khi recreate container
       - apistorage:/app/storage

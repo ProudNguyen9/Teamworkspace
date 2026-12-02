@@ -77,6 +77,8 @@ using (var scope = app.Services.CreateScope())
     }
     if (app.Environment.IsDevelopment())
         await DevSeed.EnsureAsync(scope.ServiceProvider, db);
+    else
+        await SeedAdmin.EnsureAsync(scope.ServiceProvider, db, app.Configuration);
 }
 
 app.UseApiErrors();
