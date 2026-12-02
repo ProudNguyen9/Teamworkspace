@@ -41,16 +41,23 @@ public sealed class IdentityModule : IModule
     {
         var auth = root.MapGroup("/api/v1/auth").WithTags("Auth");
 
+        // Cấu hình public cho login UI — cho frontend biết OAuth nào đang bật mà không lộ secrets.
+        auth.MapGet("/providers", (IConfiguration config) =>
+        {
+            var googleClientId = config["Google:ClientId"] ?? "";
+            return TypedResults.Ok(new AuthProvidersResponse(googleClientId.Length > 0, googleClientId.Length > 0 ? googleClientId : null));
+        }).AllowAnonymous();
+
         auth.MapPost("/register", async (RegisterRequest r, AuthService svc, CancellationToken ct) =>
         {
             await svc.RegisterAsync(r, ct);
-            return Results.Created("", new ApiEnvelope<object>(new { message = "Đăng ký thành công. Kiểm tra email để lấy mã xác nhận." }));
+            return TypedResults.Created("", new ApiEnvelope<object>(new { message = "Đăng ký thành công. Kiểm tra email để lấy mã xác nhận." }));
         }).AllowAnonymous();
 
         auth.MapPost("/login", async (LoginRequest r, AuthService svc, CancellationToken ct) =>
         {
             new Validation().Required(r.Email, "email", "Email hoặc mã số").Required(r.Password, "password", "Mật khẩu").ThrowIfInvalid();
-            return Results.Ok(new ApiEnvelope<AuthTokens>(await svc.LoginAsync(r.Email, r.Password, ct)));
+            return TypedResults.Ok(new ApiEnvelope<AuthTokens>(await svc.LoginAsync(r.Email, r.Password, ct)));
         }).AllowAnonymous();
 
         auth.MapPost("/google", async (GoogleLoginRequest r, IConfiguration config, AuthService svc, IHostEnvironment env, CancellationToken ct) =>
@@ -76,33 +83,33 @@ public sealed class IdentityModule : IModule
                 if (!payload.EmailVerified || string.IsNullOrWhiteSpace(payload.Email)) throw ApiException.Unauthorized();
                 email = payload.Email; subject = payload.Subject; name = payload.Name ?? email[..email.IndexOf('@')];
             }
-            return Results.Ok(new ApiEnvelope<AuthTokens>(await svc.LoginWithGoogleAsync(subject, email, name, r.TargetRole, ct)));
+            return TypedResults.Ok(new ApiEnvelope<AuthTokens>(await svc.LoginWithGoogleAsync(subject, email, name, r.TargetRole, ct)));
         }).AllowAnonymous();
 
         auth.MapPost("/refresh", async (RefreshRequest r, AuthService svc, CancellationToken ct) =>
-            Results.Ok(new ApiEnvelope<AuthTokens>(await svc.RefreshAsync(r.RefreshToken, ct)))).AllowAnonymous();
+            TypedResults.Ok(new ApiEnvelope<AuthTokens>(await svc.RefreshAsync(r.RefreshToken, ct)))).AllowAnonymous();
 
         auth.MapPost("/logout", async (ICurrentUser me, AuthService svc, CancellationToken ct) =>
         {
             if (me.SessionId is { } sid) await svc.RevokeAsync(sid, ct);
-            return Results.NoContent();
+            return TypedResults.NoContent();
         }).RequireAuthorization();
 
         auth.MapPost("/logout-all", async (ICurrentUser me, AuthService svc, CancellationToken ct) =>
         {
             await svc.RevokeAllAsync(me.RequiredUserId, exceptSessionId: null, ct);
-            return Results.NoContent();
+            return TypedResults.NoContent();
         }).RequireAuthorization();
 
         auth.MapGet("/me", async (ICurrentUser me, TwDbContext db, CancellationToken ct) =>
-            Results.Ok(new ApiEnvelope<MeResponse>(await BuildMeAsync(me.RequiredUserId, db, ct)))).RequireAuthorization();
+            TypedResults.Ok(new ApiEnvelope<MeResponse>(await BuildMeAsync(me.RequiredUserId, db, ct)))).RequireAuthorization();
 
         auth.MapGet("/sessions", async (ICurrentUser me, TwDbContext db, CancellationToken ct) =>
         {
             var uid = me.RequiredUserId;
             var rows = await db.Set<AuthSession>().Where(s => s.UserId == uid && s.RevokedAt == null && s.ExpiresAt > DateTimeOffset.UtcNow)
                 .OrderByDescending(s => s.CreatedAt).ToListAsync(ct);
-            return Results.Ok(new ApiEnvelope<object>(rows.Select(s => new SessionInfo(s.Id, s.CreatedAt, s.ExpiresAt, s.Id == me.SessionId, s.Ip, s.UserAgent))));
+            return TypedResults.Ok(new ApiEnvelope<object>(rows.Select(s => new SessionInfo(s.Id, s.CreatedAt, s.ExpiresAt, s.Id == me.SessionId, s.Ip, s.UserAgent))));
         }).RequireAuthorization();
 
         auth.MapDelete("/sessions/{id:guid}", async (Guid id, ICurrentUser me, AuthService svc, TwDbContext db, CancellationToken ct) =>
@@ -110,11 +117,11 @@ public sealed class IdentityModule : IModule
             var s = await db.Set<AuthSession>().FirstOrDefaultAsync(x => x.Id == id && x.UserId == me.RequiredUserId, ct)
                 ?? throw ApiException.NotFound();
             await svc.RevokeAsync(s.Id, ct);
-            return Results.NoContent();
+            return TypedResults.NoContent();
         }).RequireAuthorization();
 
         auth.MapPost("/verify-email", async (VerifyEmailRequest r, AuthService svc, CancellationToken ct) =>
-            Results.Ok(new ApiEnvelope<AuthTokens>(await svc.VerifyEmailAsync(r.Email, r.Otp, ct)))).AllowAnonymous();
+            TypedResults.Ok(new ApiEnvelope<AuthTokens>(await svc.VerifyEmailAsync(r.Email, r.Otp, ct)))).AllowAnonymous();
 
         auth.MapPost("/resend-verification", async (EmailRequest r, TwDbContext db, AuthService svc, IEmailSender email, CancellationToken ct) =>
         {
@@ -136,13 +143,13 @@ public sealed class IdentityModule : IModule
         auth.MapPost("/reset-password", async (ResetPasswordRequest r, AuthService svc, CancellationToken ct) =>
         {
             await svc.ResetPasswordAsync(r.Token, r.NewPassword, ct);
-            return Results.NoContent();
+            return TypedResults.NoContent();
         }).AllowAnonymous();
 
         auth.MapPost("/change-password", async (ChangePasswordRequest r, ICurrentUser me, AuthService svc, CancellationToken ct) =>
         {
             await svc.ChangePasswordAsync(me.RequiredUserId, r.CurrentPassword, r.NewPassword, ct);
-            return Results.NoContent();
+            return TypedResults.NoContent();
         }).RequireAuthorization();
 
         auth.MapPost("/magic-link", async (MagicLinkRequest r, AuthService svc, CancellationToken ct) =>
@@ -152,7 +159,7 @@ public sealed class IdentityModule : IModule
         }).AllowAnonymous();
 
         auth.MapPost("/magic-link/verify", async (RefreshRequest r, AuthService svc, CancellationToken ct) =>
-            Results.Ok(new ApiEnvelope<AuthTokens>(await svc.ConsumeMagicLinkAsync(r.RefreshToken, ct)))).AllowAnonymous();
+            TypedResults.Ok(new ApiEnvelope<AuthTokens>(await svc.ConsumeMagicLinkAsync(r.RefreshToken, ct)))).AllowAnonymous();
 
         // ----- profile / preferences / onboarding -----
         var me2 = root.MapGroup("/api/v1/me").WithTags("Me").RequireAuthorization();
@@ -168,7 +175,7 @@ public sealed class IdentityModule : IModule
             if (r.AvatarUrl is not null) user.AvatarUrl = r.AvatarUrl;
             if (r.PhoneNumber is not null) user.PhoneNumber = r.PhoneNumber;
             await db.SaveChangesAsync(ct);
-            return Results.Ok(new ApiEnvelope<MeResponse>(await BuildMeAsync(user.Id, db, ct)));
+            return TypedResults.Ok(new ApiEnvelope<MeResponse>(await BuildMeAsync(user.Id, db, ct)));
         });
 
         me2.MapPatch("/preferences", async (UpdatePreferencesRequest r, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
@@ -188,7 +195,7 @@ public sealed class IdentityModule : IModule
             }
             if (r.DenseMode is { } dense) p.DenseMode = dense;
             await db.SaveChangesAsync(ct);
-            return Results.Ok(new ApiEnvelope<MeResponse>(await BuildMeAsync(me.RequiredUserId, db, ct)));
+            return TypedResults.Ok(new ApiEnvelope<MeResponse>(await BuildMeAsync(me.RequiredUserId, db, ct)));
         });
 
         me2.MapPost("/onboarding", async (OnboardingRequest r, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
@@ -199,7 +206,7 @@ public sealed class IdentityModule : IModule
             if (r.Goals is not null) p.GoalsJson = JsonSerializer.Serialize(r.Goals);
             if (r.Completed) p.IsOnboarded = true;
             await db.SaveChangesAsync(ct);
-            return Results.Ok(new ApiEnvelope<MeResponse>(await BuildMeAsync(me.RequiredUserId, db, ct)));
+            return TypedResults.Ok(new ApiEnvelope<MeResponse>(await BuildMeAsync(me.RequiredUserId, db, ct)));
         });
 
         me2.MapPost("/tour-completed", async (ICurrentUser me, TwDbContext db, CancellationToken ct) =>
@@ -207,7 +214,7 @@ public sealed class IdentityModule : IModule
             var p = await db.Set<UserProfile>().FirstAsync(x => x.UserId == me.RequiredUserId, ct);
             p.TourCompleted = true;
             await db.SaveChangesAsync(ct);
-            return Results.NoContent();
+            return TypedResults.NoContent();
         });
     }
 

@@ -22,6 +22,16 @@ public static class ProjectAccess
         return (ws, p, wsm, pm);
     }
 
+    /// <summary>Danh sách project user được phép đọc trong workspace — dùng cho search/analytics/home tổng hợp.</summary>
+    public static async Task<HashSet<Guid>> ReadableProjectIdsAsync(TwDbContext db, Guid workspaceId, Guid uid, WsRole wsRole, CancellationToken ct)
+    {
+        if (wsRole is WsRole.Owner or WsRole.Admin)
+            return (await db.Set<Project>().Where(p => p.WorkspaceId == workspaceId).Select(p => p.Id).ToListAsync(ct)).ToHashSet();
+        var memberIds = db.Set<ProjectMember>().Where(m => m.UserId == uid).Select(m => m.ProjectId);
+        return (await db.Set<Project>().Where(p => p.WorkspaceId == workspaceId && (p.Network == ProjectNetwork.Workspace || memberIds.Contains(p.Id)))
+            .Select(p => p.Id).ToListAsync(ct)).ToHashSet();
+    }
+
     /// <summary>Yêu cầu quyền sửa nội dung trong project (tạo/sửa item, comment…).</summary>
     public static async Task<(Workspace Ws, Project Project, WorkspaceMember WsMember, ProjectMember? ProjMember)> RequireWriteAsync(
         TwDbContext db, string slug, Guid projectId, Guid uid, CancellationToken ct)

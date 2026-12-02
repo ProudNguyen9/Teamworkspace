@@ -8,9 +8,12 @@ using TeamWorkspace.SharedKernel;
 
 namespace TeamWorkspace.Modules.Workspaces;
 
-public sealed record WorkspaceCreateRequest(string Name, string? Description);
-public sealed record WorkspaceUpdateRequest(string? Name, string? Description, string? LogoUrl, string? Timezone);
-public sealed record InviteCreateRequest(string Email, string? Role, Guid? ProjectId, string? ProjectRole);
+public sealed record SlugCheckResponse(string Slug, bool Available);
+public sealed record WorkspaceUpdateResponse(Guid Id, string Name, string Slug, string? Description, string? LogoUrl, string Timezone);
+public sealed record InviteRespondResponse(bool Accepted);
+public sealed record WorkspaceCreateRequest(string Name, string? Description = null);
+public sealed record WorkspaceUpdateRequest(string? Name = null, string? Description = null, string? LogoUrl = null, string? Timezone = null);
+public sealed record InviteCreateRequest(string Email, string? Role = null, Guid? ProjectId = null, string? ProjectRole = null);
 public sealed record InviteRespondRequest(string Token, bool Accept);
 public sealed record MemberRoleRequest(string Role);
 
@@ -58,7 +61,7 @@ public sealed class WorkspacesModule : IModule
             db.Add(w);
             db.Add(new WorkspaceMember { WorkspaceId = w.Id, UserId = uid, Role = WsRole.Owner });
             await db.SaveChangesAsync(ct);
-            return Results.Created($"/api/v1/workspaces/{slug}", await SummaryAsync(w, uid, db, ct));
+            return TypedResults.Created($"/api/v1/workspaces/{slug}", await SummaryAsync(w, uid, db, ct));
         });
 
         ws.MapGet("/", async (ICurrentUser me, TwDbContext db, CancellationToken ct) =>
@@ -68,20 +71,20 @@ public sealed class WorkspacesModule : IModule
             var list = new List<WorkspaceSummary>();
             foreach (var w in await db.Set<Workspace>().Where(x => ids.Contains(x.Id)).OrderBy(x => x.Name).ToListAsync(ct))
                 list.Add(await SummaryAsync(w, uid, db, ct));
-            return Results.Ok(list);
+            return TypedResults.Ok(list);
         });
 
         ws.MapGet("/slug-check", async (string slug, TwDbContext db, CancellationToken ct) =>
         {
             var s = Slugs.Slugify(slug);
-            return Results.Ok(new { slug = s, available = !await db.Set<Workspace>().AnyAsync(w => w.Slug == s, ct) });
+            return TypedResults.Ok(new SlugCheckResponse(s, !await db.Set<Workspace>().AnyAsync(w => w.Slug == s, ct)));
         });
 
         ws.MapGet("/{slug}", async (string slug, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
         {
             var (w, member) = await WsAccess.RequireAsync(db, slug, me.RequiredUserId, WsRole.Guest, ct);
             var count = await db.Set<WorkspaceMember>().CountAsync(m => m.WorkspaceId == w.Id, ct);
-            return Results.Ok(new WorkspaceDetail(w.Id, w.Name, w.Slug, w.Description, w.LogoUrl, w.Timezone, member.Role.ToString(), count, w.CreatedAt));
+            return TypedResults.Ok(new WorkspaceDetail(w.Id, w.Name, w.Slug, w.Description, w.LogoUrl, w.Timezone, member.Role.ToString(), count, w.CreatedAt));
         });
 
         ws.MapPatch("/{slug}", async (string slug, WorkspaceUpdateRequest r, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
@@ -92,7 +95,7 @@ public sealed class WorkspacesModule : IModule
             if (r.LogoUrl is not null) w.LogoUrl = string.IsNullOrEmpty(r.LogoUrl) ? null : r.LogoUrl;
             if (r.Timezone is not null) w.Timezone = r.Timezone;
             await db.SaveChangesAsync(ct);
-            return Results.Ok(new { w.Id, w.Name, w.Slug, w.Description, w.LogoUrl, w.Timezone });
+            return TypedResults.Ok(new WorkspaceUpdateResponse(w.Id, w.Name, w.Slug, w.Description, w.LogoUrl, w.Timezone));
         });
 
         ws.MapDelete("/{slug}", async (string slug, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
@@ -100,7 +103,7 @@ public sealed class WorkspacesModule : IModule
             var (w, _) = await WsAccess.RequireAsync(db, slug, me.RequiredUserId, WsRole.Owner, ct);
             w.DeletedAt = DateTimeOffset.UtcNow;
             await db.SaveChangesAsync(ct);
-            return Results.NoContent();
+            return TypedResults.NoContent();
         });
 
         // ---- members ----
@@ -111,7 +114,7 @@ public sealed class WorkspacesModule : IModule
                               join u in db.Set<Modules.Identity.User>() on m.UserId equals u.Id
                               orderby m.Role descending, u.DisplayName
                               select new MemberInfo(m.Id, u.Id, u.DisplayName, u.Email, u.AvatarUrl, m.Role.ToString(), m.CreatedAt)).ToListAsync(ct);
-            return Results.Ok(rows);
+            return TypedResults.Ok(rows);
         });
 
         ws.MapPatch("/{slug}/members/{memberId:guid}", async (string slug, Guid memberId, MemberRoleRequest r, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
@@ -123,7 +126,7 @@ public sealed class WorkspacesModule : IModule
             if (!Enum.TryParse<WsRole>(r.Role, true, out var role) || role == WsRole.Owner) throw ApiException.BadRequest("Vai trò không hợp lệ.", "role");
             m.Role = role;
             await db.SaveChangesAsync(ct);
-            return Results.NoContent();
+            return TypedResults.NoContent();
         });
 
         ws.MapDelete("/{slug}/members/{memberId:guid}", async (string slug, Guid memberId, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
@@ -134,7 +137,7 @@ public sealed class WorkspacesModule : IModule
             if (m.Role == WsRole.Owner) throw ApiException.BadRequest("Không thể xóa chủ workspace. Hãy chuyển quyền sở hữu trước.");
             m.DeletedAt = DateTimeOffset.UtcNow;
             await db.SaveChangesAsync(ct);
-            return Results.NoContent();
+            return TypedResults.NoContent();
         });
 
         ws.MapPost("/{slug}/leave", async (string slug, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
@@ -143,7 +146,7 @@ public sealed class WorkspacesModule : IModule
             if (member.Role == WsRole.Owner) throw ApiException.BadRequest("Chủ workspace không thể rời. Hãy xóa workspace hoặc chuyển quyền sở hữu.");
             member.DeletedAt = DateTimeOffset.UtcNow;
             await db.SaveChangesAsync(ct);
-            return Results.NoContent();
+            return TypedResults.NoContent();
         });
 
         // ---- invites ----
@@ -170,14 +173,14 @@ public sealed class WorkspacesModule : IModule
             await db.SaveChangesAsync(ct);
 
             await bus.PublishAsync(new WorkspaceInviteEvent(w.Id, w.Name, w.Slug, emailNorm, existingUser?.Id, me.RequiredUserId, invite.Id, invite.Token), ct);
-            return Results.Created("", new InviteInfo(invite.Id, invite.Email, invite.Role.ToString(), invite.ProjectId, w.Name, w.Slug, "", invite.CreatedAt, invite.ExpiresAt, "pending", invite.Token));
+            return TypedResults.Created("", new InviteInfo(invite.Id, invite.Email, invite.Role.ToString(), invite.ProjectId, w.Name, w.Slug, "", invite.CreatedAt, invite.ExpiresAt, "pending", invite.Token));
         });
 
         ws.MapGet("/{slug}/invites", async (string slug, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
         {
             var (w, _) = await WsAccess.RequireAsync(db, slug, me.RequiredUserId, WsRole.Admin, ct);
             var rows = await db.Set<Invite>().Where(i => i.WorkspaceId == w.Id && i.AcceptedAt == null && i.DeclinedAt == null).OrderByDescending(i => i.CreatedAt).ToListAsync(ct);
-            return Results.Ok(rows.Select(i => new InviteInfo(i.Id, i.Email, i.Role.ToString(), i.ProjectId, w.Name, w.Slug, "", i.CreatedAt, i.ExpiresAt, i.ExpiresAt < DateTimeOffset.UtcNow ? "expired" : "pending", i.Token)));
+            return TypedResults.Ok(rows.Select(i => new InviteInfo(i.Id, i.Email, i.Role.ToString(), i.ProjectId, w.Name, w.Slug, "", i.CreatedAt, i.ExpiresAt, i.ExpiresAt < DateTimeOffset.UtcNow ? "expired" : "pending", i.Token)));
         });
 
         ws.MapDelete("/{slug}/invites/{inviteId:guid}", async (string slug, Guid inviteId, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
@@ -186,7 +189,7 @@ public sealed class WorkspacesModule : IModule
             var i = await db.Set<Invite>().FirstOrDefaultAsync(x => x.Id == inviteId && x.WorkspaceId == w.Id, ct) ?? throw ApiException.NotFound();
             db.Remove(i);
             await db.SaveChangesAsync(ct);
-            return Results.NoContent();
+            return TypedResults.NoContent();
         });
 
         // lời mời của chính mình
@@ -200,7 +203,7 @@ public sealed class WorkspacesModule : IModule
                               join sender in db.Set<Modules.Identity.User>() on i.InvitedBy equals sender.Id
                               orderby i.CreatedAt descending
                               select new InviteInfo(i.Id, i.Email, i.Role.ToString(), i.ProjectId, w.Name, w.Slug, sender.DisplayName, i.CreatedAt, i.ExpiresAt, "pending", i.Token)).ToListAsync(ct);
-            return Results.Ok(rows);
+            return TypedResults.Ok(rows);
         });
 
         inv.MapPost("/respond", async (InviteRespondRequest r, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
@@ -216,7 +219,7 @@ public sealed class WorkspacesModule : IModule
             {
                 i.DeclinedAt = DateTimeOffset.UtcNow;
                 await db.SaveChangesAsync(ct);
-                return Results.Ok(new { accepted = false });
+                return TypedResults.Ok(new InviteRespondResponse(false));
             }
 
             i.AcceptedAt = DateTimeOffset.UtcNow;
@@ -229,7 +232,7 @@ public sealed class WorkspacesModule : IModule
                 db.Add(new ProjectMember { ProjectId = pid, WorkspaceId = i.WorkspaceId, UserId = uid, Role = i.ProjectRole, AddedBy = i.InvitedBy });
 
             await db.SaveChangesAsync(ct);
-            return Results.Ok(new { accepted = true });
+            return TypedResults.Ok(new InviteRespondResponse(true));
         });
     }
 

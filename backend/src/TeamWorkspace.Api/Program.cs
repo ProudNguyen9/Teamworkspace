@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -35,8 +36,20 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     {
         var sp = builder.Services.BuildServiceProvider();
         o.TokenValidationParameters = sp.GetRequiredService<TokenService>().ValidationParameters();
+        // SignalR websocket không gửi được header — nhận token qua query string cho /hubs
+        o.Events = new Microsoft.AspNetCore.Authentication.JwtBearer.JwtBearerEvents
+        {
+            OnMessageReceived = ctx =>
+            {
+                if (ctx.HttpContext.Request.Path.StartsWithSegments("/hubs")
+                    && ctx.Request.Query.TryGetValue("access_token", out var token))
+                    ctx.Token = token;
+                return Task.CompletedTask;
+            },
+        };
     });
 builder.Services.AddAuthorization();
+builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.NumberHandling = JsonNumberHandling.Strict);
 builder.Services.AddOpenApi();
 builder.Services.AddCors(o => o.AddDefaultPolicy(p => p
     .WithOrigins((builder.Configuration["Frontend:Origins"] ?? "http://localhost:5173").Split(',', StringSplitOptions.TrimEntries))
@@ -61,6 +74,7 @@ app.UseAuthorization();
 app.MapOpenApi();
 
 app.MapGet("/health", () => Results.Ok(new { status = "ok", at = DateTimeOffset.UtcNow })).WithTags("System");
+app.MapHub<TeamWorkspace.SharedKernel.NotificationsHub>("/hubs/notifications");
 
 foreach (var m in modules) m.MapEndpoints(app);
 

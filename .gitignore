@@ -9,3 +9,4 @@ dist/
 .DS_Store
 appsettings.*.local.json
 backend/src/TeamWorkspace.Api/storage/
+smoke-shots/

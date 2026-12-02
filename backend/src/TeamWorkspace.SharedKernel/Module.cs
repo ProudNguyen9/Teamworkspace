@@ -122,6 +122,7 @@ public static class SharedKernelExtensions
         services.AddSingleton<DevMailbox>();
         services.AddSingleton<ISmtpSettingsProvider, ConfigSmtpSettingsProvider>();
         services.AddScoped<IEmailSender, SmtpEmailSender>();
+        services.AddSingleton<IRealtimePusher, RealtimePusher>();
         return services;
     }
 

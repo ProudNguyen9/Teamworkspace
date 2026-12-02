@@ -244,6 +244,15 @@ namespace TeamWorkspace.Api.Migrations
                     b.Property<DateTimeOffset?>("ArchivedAt")
                         .HasColumnType("datetimeoffset");
 
+                    b.Property<int>("CollabRevision")
+                        .HasColumnType("int");
+
+                    b.Property<byte[]>("CollabState")
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<DateTimeOffset?>("CollabUpdatedAt")
+                        .HasColumnType("datetimeoffset");
+
                     b.Property<string>("ContentHtml")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
@@ -270,6 +279,9 @@ namespace TeamWorkspace.Api.Migrations
                     b.Property<Guid>("ProjectId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<Guid?>("ShareId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<string>("Title")
                         .IsRequired()
                         .HasMaxLength(512)
@@ -282,6 +294,10 @@ namespace TeamWorkspace.Api.Migrations
                         .HasColumnType("uniqueidentifier");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("ShareId")
+                        .IsUnique()
+                        .HasFilter("[ShareId] IS NOT NULL");
 
                     b.HasIndex("ProjectId", "Position");
 

@@ -14,8 +14,27 @@ using TeamWorkspace.SharedKernel;
 
 namespace TeamWorkspace.Modules.Platform;
 
-public sealed record WebhookRequest(string Url, bool? OnItemCreated, bool? OnItemUpdated, bool? OnItemDeleted, bool? OnComment);
-public sealed record TokenCreateRequest(string Name, int? ExpiresInDays);
+public sealed record FileUploadResponse(Guid Id, string FileName, string ContentType, long Size);
+public sealed record AttachmentResponse(Guid Id, Guid AssetId, string FileName, string ContentType, long Size, DateTimeOffset CreatedAt);
+public sealed record ImportResultResponse(int Created, List<string> Errors, int Skipped);
+public sealed record WebhookResponse(Guid Id, string Url, bool IsActive, bool OnItemCreated, bool OnItemUpdated, bool OnItemDeleted, bool OnComment, DateTimeOffset CreatedAt);
+public sealed record WebhookCreatedResponse(Guid Id, string Url, string Secret);
+public sealed record WebhookSecretResponse(string Secret);
+public sealed record WebhookToggleResponse(bool IsActive);
+public sealed record WebhookDeliveryResponse(Guid Id, string EventType, int? StatusCode, bool Success, string? Error, DateTimeOffset CreatedAt);
+public sealed record ApiTokenResponse(Guid Id, string Name, string Prefix, DateTimeOffset? ExpiresAt, DateTimeOffset? LastUsedAt, DateTimeOffset CreatedAt);
+public sealed record ApiTokenCreatedResponse(Guid Id, string Name, string Token, string Warning);
+public sealed record ExternalWorkItemResponse(Guid Id, int Sequence, string Title, Guid StateId, string Priority, DateOnly? StartDate, DateOnly? DueDate, DateTimeOffset CreatedAt);
+public sealed record ExternalCreatedResponse(Guid Id, int Sequence);
+public sealed record ExternalStateResponse(Guid Id, string Name, string Group, double Position);
+public sealed record ExternalLabelResponse(Guid Id, string Name, string Color);
+public sealed record AdminOverviewResponse(int TotalUsers, int ActiveUsers, int TotalWorkspaces, int TotalProjects, int TotalItems, int EmailsSent, bool SmtpConfigured);
+public sealed record AdminUserResponse(Guid Id, string Email, string DisplayName, bool IsSystemAdmin, bool IsActive, DateTimeOffset CreatedAt, DateTimeOffset? LastLoginAt);
+public sealed record UserActiveStateResponse(Guid Id, bool IsActive);
+public sealed record TestEmailResponse(bool Sent, string Provider);
+public sealed record WebhookRequest(string Url, bool? OnItemCreated = null, bool? OnItemUpdated = null, bool? OnItemDeleted = null, bool? OnComment = null);
+public sealed record ImportCsvRequest(string Csv);
+public sealed record TokenCreateRequest(string Name, int? ExpiresInDays = null);
 
 public sealed class WebhookDispatcher(TwDbContext db, IHttpClientFactory http)
 {
@@ -78,12 +97,10 @@ public sealed class PlatformModule : IModule
         var ws = root.MapGroup("/api/v1/workspaces/{slug}").WithTags("Platform").RequireAuthorization();
 
         // ---------- files ----------
-        ws.MapPost("/files", async (string slug, HttpRequest req, ICurrentUser me, TwDbContext db, IWebHostEnvironment env, CancellationToken ct) =>
+        ws.MapPost("/files", async (string slug, IFormFile file, ICurrentUser me, TwDbContext db, IWebHostEnvironment env, CancellationToken ct) =>
         {
             var uid = me.RequiredUserId;
             var (w, _) = await WsAccess.RequireAsync(db, slug, uid, WsRole.Guest, ct);
-            if (!req.HasFormContentType || req.Form.Files.Count == 0) throw ApiException.BadRequest("Không có file.");
-            var file = req.Form.Files[0];
             if (file.Length > 25 * 1024 * 1024) throw ApiException.BadRequest("File tối đa 25MB.");
             var dir = Path.Combine(env.ContentRootPath, "storage", w.Id.ToString());
             Directory.CreateDirectory(dir);
@@ -95,7 +112,7 @@ public sealed class PlatformModule : IModule
             await using (var fs = File.Create(asset.StoragePath)) await file.CopyToAsync(fs, ct);
             db.Add(asset);
             await db.SaveChangesAsync(ct);
-            return Results.Created("", new { asset.Id, asset.FileName, asset.ContentType, asset.Size });
+            return TypedResults.Created("", new FileUploadResponse(asset.Id, asset.FileName, asset.ContentType, asset.Size));
         }).DisableAntiforgery();
 
         root.MapGet("/api/v1/files/{id:guid}", async (Guid id, TwDbContext db, ICurrentUser me, CancellationToken ct) =>
@@ -109,13 +126,11 @@ public sealed class PlatformModule : IModule
         }).RequireAuthorization();
 
         // attachments
-        ws.MapPost("/projects/{pid:guid}/items/{iid:guid}/attachments", async (string slug, Guid pid, Guid iid, HttpRequest req, ICurrentUser me, TwDbContext db, IWebHostEnvironment env, CancellationToken ct) =>
+        ws.MapPost("/projects/{pid:guid}/items/{iid:guid}/attachments", async (string slug, Guid pid, Guid iid, IFormFile file, ICurrentUser me, TwDbContext db, IWebHostEnvironment env, CancellationToken ct) =>
         {
             var uid = me.RequiredUserId;
             var (_, p, _, _) = await Modules.Work.ProjectAccess.RequireWriteAsync(db, slug, pid, uid, ct);
             if (!await db.Set<Modules.Work.WorkItem>().AnyAsync(i => i.Id == iid && i.ProjectId == pid, ct)) throw ApiException.NotFound();
-            if (!req.HasFormContentType || req.Form.Files.Count == 0) throw ApiException.BadRequest("Không có file.");
-            var file = req.Form.Files[0];
             if (file.Length > 25 * 1024 * 1024) throw ApiException.BadRequest("File tối đa 25MB.");
             var dir = Path.Combine(env.ContentRootPath, "storage", p.WorkspaceId.ToString());
             Directory.CreateDirectory(dir);
@@ -128,7 +143,7 @@ public sealed class PlatformModule : IModule
             db.Add(asset);
             db.Add(new ItemAttachment { ItemId = iid, AssetId = asset.Id });
             await db.SaveChangesAsync(ct);
-            return Results.Created("", new { asset.Id, asset.FileName, asset.ContentType, asset.Size });
+            return TypedResults.Created("", new FileUploadResponse(asset.Id, asset.FileName, asset.ContentType, asset.Size));
         }).DisableAntiforgery();
 
         ws.MapGet("/projects/{pid:guid}/items/{iid:guid}/attachments", async (string slug, Guid pid, Guid iid, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
@@ -136,8 +151,8 @@ public sealed class PlatformModule : IModule
             await Modules.Work.ProjectAccess.RequireReadAsync(db, slug, pid, me.RequiredUserId, ct);
             var rows = await (from a in db.Set<ItemAttachment>().Where(x => x.ItemId == iid)
                               join f in db.Set<FileAsset>() on a.AssetId equals f.Id
-                              select new { a.Id, assetId = f.Id, f.FileName, f.ContentType, f.Size, a.CreatedAt }).ToListAsync(ct);
-            return Results.Ok(rows);
+                              select new AttachmentResponse(a.Id, f.Id, f.FileName, f.ContentType, f.Size, a.CreatedAt)).ToListAsync(ct);
+            return TypedResults.Ok(rows);
         });
 
         ws.MapDelete("/attachments/{aid:guid}", async (string slug, Guid aid, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
@@ -146,7 +161,7 @@ public sealed class PlatformModule : IModule
             var a = await db.Set<ItemAttachment>().FirstOrDefaultAsync(x => x.Id == aid, ct) ?? throw ApiException.NotFound();
             a.DeletedAt = DateTimeOffset.UtcNow;
             await db.SaveChangesAsync(ct);
-            return Results.NoContent();
+            return TypedResults.NoContent();
         });
 
         // ---------- export ----------
@@ -161,15 +176,80 @@ public sealed class PlatformModule : IModule
                 string Esc(string s) => "\"" + s.Replace("\"", "\"\"") + "\"";
                 sb.AppendLine($"{p.Key}-{i.Sequence},{Esc(i.Title)},{Esc(states.GetValueOrDefault(i.StateId, ""))},{i.Priority},{i.StartDate},{i.DueDate},{i.CreatedAt:yyyy-MM-dd}");
             }
-            return Results.File(Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(sb.ToString())).ToArray(), "text/csv", $"{p.Key}-export.csv");
+            return TypedResults.File(Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(sb.ToString())).ToArray(), "text/csv", $"{p.Key}-export.csv");
+        });
+
+        // ---------- export toàn workspace (CSV tổng hợp các project user đọc được) ----------
+        ws.MapGet("/export", async (string slug, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
+        {
+            var uid = me.RequiredUserId;
+            var (w, wsm) = await WsAccess.RequireAsync(db, slug, uid, WsRole.Guest, ct);
+            var readable = await Modules.Work.ProjectAccess.ReadableProjectIdsAsync(db, w.Id, uid, wsm.Role, ct);
+            var projects = await db.Set<Modules.Work.Project>().Where(p => readable.Contains(p.Id)).ToDictionaryAsync(p => p.Id, p => new { p.Key, p.Name }, ct);
+            var states = await db.Set<Modules.Work.WorkflowState>().Where(s => readable.Contains(s.ProjectId)).ToDictionaryAsync(s => s.Id, s => s.Name, ct);
+            var items = await db.Set<Modules.Work.WorkItem>().Where(i => readable.Contains(i.ProjectId) && i.ArchivedAt == null)
+                .OrderBy(i => i.ProjectId).ThenBy(i => i.Sequence).ToListAsync(ct);
+            static string Esc(string s) => "\"" + s.Replace("\"", "\"\"") + "\"";
+            var sb = new StringBuilder("project_key,project_name,item_key,title,state,priority,start_date,due_date,created_at\n");
+            foreach (var i in items)
+            {
+                var pj = projects.GetValueOrDefault(i.ProjectId);
+                sb.AppendLine(string.Join(',', new[]
+                {
+                    pj?.Key ?? "", Esc(pj?.Name ?? ""), (pj?.Key ?? "") + "-" + i.Sequence, Esc(i.Title),
+                    Esc(states.GetValueOrDefault(i.StateId, "")), i.Priority.ToString(),
+                    i.StartDate?.ToString() ?? "", i.DueDate?.ToString() ?? "", i.CreatedAt.ToString("yyyy-MM-dd"),
+                }));
+            }
+            return TypedResults.File(Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(sb.ToString())).ToArray(), "text/csv", w.Slug + "-workspace-export.csv");
+        });
+
+        // ---------- import CSV ----------
+        // format tương thích export: title bắt buộc; state khớp theo tên (không khớp thì dùng state đầu); priority theo tên enum
+        ws.MapPost("/projects/{pid:guid}/import", async (string slug, Guid pid, ImportCsvRequest r, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
+        {
+            var uid = me.RequiredUserId;
+            var (_, p, _, _) = await Modules.Work.ProjectAccess.RequireWriteAsync(db, slug, pid, uid, ct);
+            if (string.IsNullOrWhiteSpace(r.Csv)) throw ApiException.BadRequest("Nội dung CSV trống.");
+            if (r.Csv.Length > 2_000_000) throw ApiException.BadRequest("File quá lớn (tối đa 2MB).");
+            var states = await db.Set<Modules.Work.WorkflowState>().Where(s => s.ProjectId == pid).OrderBy(s => s.Position).ToListAsync(ct);
+            var defaultState = states.FirstOrDefault() ?? throw ApiException.BadRequest("Project chưa có trạng thái nào.");
+            var rows = ParseCsv(r.Csv);
+            var created = 0; var errors = new List<string>();
+            var seq = await db.Set<Modules.Work.WorkItem>().Where(i => i.ProjectId == pid).MaxAsync(i => (int?)i.Sequence, ct) ?? 0;
+            var lineNo = 0;
+            foreach (var cols in rows)
+            {
+                lineNo++;
+                var title = cols.Count > 0 ? cols[0].Trim() : "";
+                // bỏ qua dòng header nếu cột đầu là "title" hoặc "key"
+                if (lineNo == 1 && (title.Equals("title", StringComparison.OrdinalIgnoreCase) || title.Equals("key", StringComparison.OrdinalIgnoreCase))) continue;
+                if (string.IsNullOrEmpty(title)) { if (cols.Any(c => !string.IsNullOrWhiteSpace(c))) errors.Add($"Dòng {lineNo}: thiếu tiêu đề."); continue; }
+                if (title.Length > 500) title = title[..500];
+                var stateName = cols.Count > 1 ? cols[1].Trim() : "";
+                var priorityName = cols.Count > 2 ? cols[2].Trim() : "";
+                var state = states.FirstOrDefault(s => s.Name.Equals(stateName, StringComparison.OrdinalIgnoreCase)) ?? defaultState;
+                var pri = Enum.TryParse<Modules.Work.Priority>(priorityName, true, out var pp) ? pp : Modules.Work.Priority.None;
+                DateOnly? startD = cols.Count > 3 && DateOnly.TryParse(cols[3].Trim(), out var sd) ? sd : null;
+                DateOnly? dueD = cols.Count > 4 && DateOnly.TryParse(cols[4].Trim(), out var dd) ? dd : null;
+                var item = new Modules.Work.WorkItem
+                {
+                    ProjectId = pid, WorkspaceId = p.WorkspaceId, Sequence = ++seq, Title = title,
+                    StateId = state.Id, Priority = pri, StartDate = startD, DueDate = dueD, CreatedBy = uid,
+                };
+                db.Add(item);
+                created++;
+            }
+            if (created > 0) await db.SaveChangesAsync(ct);
+            return TypedResults.Ok(new ImportResultResponse(created, errors.Take(20).ToList(), errors.Count));
         });
 
         // ---------- webhooks ----------
         ws.MapGet("/webhooks", async (string slug, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
         {
             var (w, _) = await WsAccess.RequireAsync(db, slug, me.RequiredUserId, WsRole.Admin, ct);
-            return Results.Ok(await db.Set<Webhook>().Where(x => x.WorkspaceId == w.Id).Select(x => new
-            { x.Id, x.Url, x.IsActive, x.OnItemCreated, x.OnItemUpdated, x.OnItemDeleted, x.OnComment, x.CreatedAt }).ToListAsync(ct));
+            return TypedResults.Ok(await db.Set<Webhook>().Where(x => x.WorkspaceId == w.Id).Select(x => new WebhookResponse(
+                x.Id, x.Url, x.IsActive, x.OnItemCreated, x.OnItemUpdated, x.OnItemDeleted, x.OnComment, x.CreatedAt)).ToListAsync(ct));
         });
 
         ws.MapPost("/webhooks", async (string slug, WebhookRequest r, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
@@ -184,7 +264,7 @@ public sealed class PlatformModule : IModule
             };
             db.Add(hook);
             await db.SaveChangesAsync(ct);
-            return Results.Created("", new { hook.Id, hook.Url, secret = hook.Secret });
+            return TypedResults.Created("", new WebhookCreatedResponse(hook.Id, hook.Url, hook.Secret));
         });
 
         ws.MapPatch("/webhooks/{wid:guid}", async (string slug, Guid wid, WebhookRequest r, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
@@ -197,7 +277,7 @@ public sealed class PlatformModule : IModule
             if (r.OnItemDeleted is not null) hook.OnItemDeleted = r.OnItemDeleted.Value;
             if (r.OnComment is not null) hook.OnComment = r.OnComment.Value;
             await db.SaveChangesAsync(ct);
-            return Results.NoContent();
+            return TypedResults.NoContent();
         });
 
         ws.MapPost("/webhooks/{wid:guid}/regenerate-secret", async (string slug, Guid wid, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
@@ -206,7 +286,7 @@ public sealed class PlatformModule : IModule
             var hook = await db.Set<Webhook>().FirstOrDefaultAsync(x => x.Id == wid && x.WorkspaceId == w.Id, ct) ?? throw ApiException.NotFound();
             hook.Secret = Hashes.RandomToken(24);
             await db.SaveChangesAsync(ct);
-            return Results.Ok(new { secret = hook.Secret });
+            return TypedResults.Ok(new WebhookSecretResponse(hook.Secret));
         });
 
         ws.MapPost("/webhooks/{wid:guid}/toggle", async (string slug, Guid wid, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
@@ -215,7 +295,7 @@ public sealed class PlatformModule : IModule
             var hook = await db.Set<Webhook>().FirstOrDefaultAsync(x => x.Id == wid && x.WorkspaceId == w.Id, ct) ?? throw ApiException.NotFound();
             hook.IsActive = !hook.IsActive;
             await db.SaveChangesAsync(ct);
-            return Results.Ok(new { hook.IsActive });
+            return TypedResults.Ok(new WebhookToggleResponse(hook.IsActive));
         });
 
         ws.MapDelete("/webhooks/{wid:guid}", async (string slug, Guid wid, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
@@ -224,22 +304,22 @@ public sealed class PlatformModule : IModule
             var hook = await db.Set<Webhook>().FirstOrDefaultAsync(x => x.Id == wid && x.WorkspaceId == w.Id, ct) ?? throw ApiException.NotFound();
             hook.DeletedAt = DateTimeOffset.UtcNow;
             await db.SaveChangesAsync(ct);
-            return Results.NoContent();
+            return TypedResults.NoContent();
         });
 
         ws.MapGet("/webhooks/{wid:guid}/deliveries", async (string slug, Guid wid, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
         {
             await WsAccess.RequireAsync(db, slug, me.RequiredUserId, WsRole.Admin, ct);
-            return Results.Ok(await db.Set<WebhookDelivery>().Where(d => d.WebhookId == wid).OrderByDescending(d => d.CreatedAt).Take(50)
-                .Select(d => new { d.Id, d.EventType, d.StatusCode, d.Success, d.Error, d.CreatedAt }).ToListAsync(ct));
+            return TypedResults.Ok(await db.Set<WebhookDelivery>().Where(d => d.WebhookId == wid).OrderByDescending(d => d.CreatedAt).Take(50)
+                .Select(d => new WebhookDeliveryResponse(d.Id, d.EventType, d.StatusCode, d.Success, d.Error, d.CreatedAt)).ToListAsync(ct));
         });
 
         // ---------- api tokens ----------
         ws.MapGet("/api-tokens", async (string slug, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
         {
             var (w, _) = await WsAccess.RequireAsync(db, slug, me.RequiredUserId, WsRole.Guest, ct);
-            return Results.Ok(await db.Set<ApiToken>().Where(t => t.WorkspaceId == w.Id && t.UserId == me.RequiredUserId)
-                .Select(t => new { t.Id, t.Name, t.Prefix, t.ExpiresAt, t.LastUsedAt, t.CreatedAt }).ToListAsync(ct));
+            return TypedResults.Ok(await db.Set<ApiToken>().Where(t => t.WorkspaceId == w.Id && t.UserId == me.RequiredUserId)
+                .Select(t => new ApiTokenResponse(t.Id, t.Name, t.Prefix, t.ExpiresAt, t.LastUsedAt, t.CreatedAt)).ToListAsync(ct));
         });
 
         ws.MapPost("/api-tokens", async (string slug, TokenCreateRequest r, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
@@ -255,7 +335,7 @@ public sealed class PlatformModule : IModule
             };
             db.Add(t);
             await db.SaveChangesAsync(ct);
-            return Results.Created("", new { t.Id, t.Name, token, warning = "Token chỉ hiển thị một lần, hãy lưu lại." });
+            return TypedResults.Created("", new ApiTokenCreatedResponse(t.Id, t.Name, token, "Token chỉ hiển thị một lần, hãy lưu lại."));
         });
 
         ws.MapDelete("/api-tokens/{tid:guid}", async (string slug, Guid tid, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
@@ -263,7 +343,7 @@ public sealed class PlatformModule : IModule
             var t = await db.Set<ApiToken>().FirstOrDefaultAsync(x => x.Id == tid && x.UserId == me.RequiredUserId, ct) ?? throw ApiException.NotFound();
             t.DeletedAt = DateTimeOffset.UtcNow;
             await db.SaveChangesAsync(ct);
-            return Results.NoContent();
+            return TypedResults.NoContent();
         });
 
         // ---------- external api (token auth) ----------
@@ -272,20 +352,20 @@ public sealed class PlatformModule : IModule
         ext.MapGet("/work-items", async (string slug, Guid projectId, HttpRequest req, TwDbContext db, CancellationToken ct) =>
         {
             var auth = await TokenAuth(db, req, slug, ct);
-            if (auth is null) return Results.Unauthorized();
+            if (auth is null) throw ApiException.Unauthorized();
             var items = await db.Set<Modules.Work.WorkItem>().Where(i => i.ProjectId == projectId && i.ArchivedAt == null).Take(100)
-                .Select(i => new { i.Id, i.Sequence, i.Title, i.StateId, priority = i.Priority.ToString(), i.StartDate, i.DueDate, i.CreatedAt }).ToListAsync(ct);
-            return Results.Ok(items);
+                .Select(i => new ExternalWorkItemResponse(i.Id, i.Sequence, i.Title, i.StateId, i.Priority.ToString(), i.StartDate, i.DueDate, i.CreatedAt)).ToListAsync(ct);
+            return TypedResults.Ok(items);
         });
 
         ext.MapPost("/work-items", async (string slug, Guid projectId, HttpRequest req, JsonElement body, TwDbContext db, CancellationToken ct) =>
         {
             var auth = await TokenAuth(db, req, slug, ct);
-            if (auth is null) return Results.Unauthorized();
+            if (auth is null) throw ApiException.Unauthorized();
             var title = body.TryGetProperty("title", out var tp) ? tp.GetString() : null;
-            if (string.IsNullOrWhiteSpace(title)) return Results.BadRequest(new { error = "title is required" });
+            if (string.IsNullOrWhiteSpace(title)) throw ApiException.BadRequest("title is required");
             var p = await db.Set<Modules.Work.Project>().FirstOrDefaultAsync(x => x.Id == projectId && x.WorkspaceId == auth.Value.wsId, ct);
-            if (p is null) return Results.NotFound();
+            if (p is null) throw ApiException.NotFound();
             var stateId = await db.Set<Modules.Work.WorkflowState>().Where(s => s.ProjectId == p.Id).OrderBy(s => s.Position).Select(s => s.Id).FirstOrDefaultAsync(ct);
             var item = new Modules.Work.WorkItem
             {
@@ -294,23 +374,23 @@ public sealed class PlatformModule : IModule
             };
             db.Add(item);
             await db.SaveChangesAsync(ct);
-            return Results.Created("", new { item.Id, item.Sequence });
+            return TypedResults.Created("", new ExternalCreatedResponse(item.Id, item.Sequence));
         });
 
         ext.MapGet("/states", async (string slug, Guid projectId, HttpRequest req, TwDbContext db, CancellationToken ct) =>
         {
             var auth = await TokenAuth(db, req, slug, ct);
-            if (auth is null) return Results.Unauthorized();
+            if (auth is null) throw ApiException.Unauthorized();
             var rows = await db.Set<Modules.Work.WorkflowState>().Where(s => s.ProjectId == projectId).OrderBy(s => s.Position)
-                .Select(s => new { s.Id, s.Name, group = s.Group.ToString(), s.Position }).ToListAsync(ct);
-            return Results.Ok(rows);
+                .Select(s => new ExternalStateResponse(s.Id, s.Name, s.Group.ToString(), s.Position)).ToListAsync(ct);
+            return TypedResults.Ok(rows);
         });
 
         ext.MapGet("/labels", async (string slug, Guid projectId, HttpRequest req, TwDbContext db, CancellationToken ct) =>
         {
             var auth = await TokenAuth(db, req, slug, ct);
-            if (auth is null) return Results.Unauthorized();
-            return Results.Ok(await db.Set<Modules.Work.Label>().Where(l => l.ProjectId == projectId).Select(l => new { l.Id, l.Name, l.Color }).ToListAsync(ct));
+            if (auth is null) throw ApiException.Unauthorized();
+            return TypedResults.Ok(await db.Set<Modules.Work.Label>().Where(l => l.ProjectId == projectId).Select(l => new ExternalLabelResponse(l.Id, l.Name, l.Color)).ToListAsync(ct));
         });
 
         // ---------- admin ----------
@@ -320,22 +400,41 @@ public sealed class PlatformModule : IModule
         {
             var user = await db.Set<Modules.Identity.User>().FirstAsync(u => u.Id == me.RequiredUserId, ct);
             if (!user.IsSystemAdmin) throw ApiException.Forbidden("Chỉ quản trị viên hệ thống.");
-            return Results.Ok(new
+            var totalUsers = await db.Set<Modules.Identity.User>().CountAsync(ct);
+            return TypedResults.Ok(new AdminOverviewResponse(
+                totalUsers,
+                await db.Set<Modules.Identity.User>().CountAsync(u => u.IsActive, ct),
+                await db.Set<Workspace>().CountAsync(ct),
+                await db.Set<Modules.Work.Project>().CountAsync(ct),
+                await db.Set<Modules.Work.WorkItem>().CountAsync(ct),
+                0,
+                email is SmtpEmailSender));
+        });
+
+        ad.MapPost("/users/{id:guid}/toggle-active", async (Guid id, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
+        {
+            var admin = await db.Set<Modules.Identity.User>().FirstAsync(u => u.Id == me.RequiredUserId, ct);
+            if (!admin.IsSystemAdmin) throw ApiException.Forbidden();
+            var user = await db.Set<Modules.Identity.User>().FirstOrDefaultAsync(u => u.Id == id, ct) ?? throw ApiException.NotFound();
+            if (user.Id == admin.Id && user.IsActive) throw ApiException.BadRequest("Không thể tự khóa tài khoản của chính bạn.");
+            if (user.IsActive && user.IsSystemAdmin && await db.Set<Modules.Identity.User>().CountAsync(u => u.IsSystemAdmin && u.IsActive, ct) <= 1)
+                throw ApiException.BadRequest("Không thể khóa quản trị viên cuối cùng.");
+            user.IsActive = !user.IsActive;
+            if (!user.IsActive)
             {
-                users = await db.Set<Modules.Identity.User>().CountAsync(ct),
-                workspaces = await db.Set<Workspace>().CountAsync(ct),
-                projects = await db.Set<Modules.Work.Project>().CountAsync(ct),
-                items = await db.Set<Modules.Work.WorkItem>().CountAsync(ct),
-                smtpConfigured = email is SmtpEmailSender,
-            });
+                foreach (var s in await db.Set<Modules.Identity.AuthSession>().Where(x => x.UserId == user.Id && x.RevokedAt == null).ToListAsync(ct))
+                    s.RevokedAt = DateTimeOffset.UtcNow;
+            }
+            await db.SaveChangesAsync(ct);
+            return TypedResults.Ok(new UserActiveStateResponse(user.Id, user.IsActive));
         });
 
         ad.MapGet("/users", async (int? page, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
         {
             var user = await db.Set<Modules.Identity.User>().FirstAsync(u => u.Id == me.RequiredUserId, ct);
             if (!user.IsSystemAdmin) throw ApiException.Forbidden();
-            return Results.Ok(await db.Set<Modules.Identity.User>().OrderByDescending(u => u.CreatedAt).Skip((Math.Max(1, page ?? 1) - 1) * 50).Take(50)
-                .Select(u => new { u.Id, u.Email, u.DisplayName, u.IsSystemAdmin, u.IsActive, u.CreatedAt, u.LastLoginAt }).ToListAsync(ct));
+            return TypedResults.Ok(await db.Set<Modules.Identity.User>().OrderByDescending(u => u.CreatedAt).Skip((Math.Max(1, page ?? 1) - 1) * 50).Take(50)
+                .Select(u => new AdminUserResponse(u.Id, u.Email, u.DisplayName, u.IsSystemAdmin, u.IsActive, u.CreatedAt, u.LastLoginAt)).ToListAsync(ct));
         });
 
         ad.MapPost("/test-email", async (ICurrentUser me, TwDbContext db, IEmailSender email, CancellationToken ct) =>
@@ -343,7 +442,7 @@ public sealed class PlatformModule : IModule
             var user = await db.Set<Modules.Identity.User>().FirstAsync(u => u.Id == me.RequiredUserId, ct);
             if (!user.IsSystemAdmin) throw ApiException.Forbidden();
             await email.SendAsync(user.Email, "TeamWorkspace — Test email", "<p>Email hoạt động bình thường.</p>", ct);
-            return Results.Ok(new { sent = true, provider = email.GetType().Name });
+            return TypedResults.Ok(new TestEmailResponse(true, email.GetType().Name));
         });
     }
 
@@ -360,5 +459,40 @@ public sealed class PlatformModule : IModule
         t.LastUsedAt = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(ct);
         return (ws.Id, t.UserId);
+    }
+
+    /// <summary>Parse CSV đơn giản hỗ trợ quote escape ("") và xuống dòng trong ô.</summary>
+    private static List<List<string>> ParseCsv(string csv)
+    {
+        var rows = new List<List<string>>();
+        var row = new List<string>();
+        var cell = new StringBuilder();
+        var inQuotes = false;
+        for (var i = 0; i < csv.Length; i++)
+        {
+            var ch = csv[i];
+            if (inQuotes)
+            {
+                if (ch == '"')
+                {
+                    if (i + 1 < csv.Length && csv[i + 1] == '"') { cell.Append('"'); i++; }
+                    else inQuotes = false;
+                }
+                else cell.Append(ch);
+            }
+            else if (ch == '"') inQuotes = true;
+            else if (ch == ',') { row.Add(cell.ToString()); cell.Clear(); }
+            else if (ch is '\n' or '\r')
+            {
+                if (ch == '\r' && i + 1 < csv.Length && csv[i + 1] == '\n') i++;
+                row.Add(cell.ToString()); cell.Clear();
+                if (row.Any(c => c.Length > 0)) rows.Add(row);
+                row = new List<string>();
+            }
+            else cell.Append(ch);
+        }
+        row.Add(cell.ToString());
+        if (row.Any(c => c.Trim().Length > 0)) rows.Add(row);
+        return rows;
     }
 }

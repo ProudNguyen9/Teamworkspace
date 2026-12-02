@@ -94,6 +94,10 @@ public sealed class Page : Entity, ISoftDelete, IUpdatable
     public Guid? ParentId { get; set; }
     public double Position { get; set; } = 65535;
     public bool IsLocked { get; set; }
+    public byte[]? CollabState { get; set; }
+    public int CollabRevision { get; set; }
+    public DateTimeOffset? CollabUpdatedAt { get; set; }
+    public Guid? ShareId { get; set; }
     public DateTimeOffset? ArchivedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public DateTimeOffset? DeletedAt { get; set; }

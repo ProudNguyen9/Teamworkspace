@@ -7,15 +7,31 @@ using TeamWorkspace.SharedKernel;
 
 namespace TeamWorkspace.Modules.Work;
 
-public sealed record ItemCreateRequest(string Title, string? DescriptionHtml, Guid? StateId, Guid? KindId, string? Priority,
-    Guid? ParentId, DateOnly? StartDate, DateOnly? DueDate, int? EstimatePoints, Guid? SprintId,
-    List<Guid>? AssigneeIds, List<Guid>? LabelIds, List<Guid>? ModuleIds, bool IsDraft);
-public sealed record ItemUpdateRequest(string? Title, string? DescriptionHtml, Guid? StateId, Guid? KindId, string? Priority,
-    Guid? ParentId, DateOnly? StartDate, DateOnly? DueDate, bool ClearStartDate, bool ClearDueDate, bool ClearEstimate,
-    int? EstimatePoints, Guid? SprintId, bool ClearSprint, List<Guid>? AssigneeIds, List<Guid>? LabelIds, List<Guid>? ModuleIds, bool? IsDraft);
-public sealed record ItemMoveRequest(Guid StateId, double? SortOrder);
-public sealed record BulkRequest(List<Guid> Ids, string Action, string? Value);
-public sealed record CommentRequest(string BodyHtml, string? BodyText, Guid? ParentId);
+public sealed record ArchivedStateResponse(bool Archived);
+public sealed record ItemMoveResponse(Guid Id, Guid StateId, double SortOrder);
+public sealed record BulkAffectedResponse(int Affected);
+public sealed record ItemLinkResponse(Guid Id, string? Title, string Url, DateTimeOffset CreatedAt);
+public sealed record ItemRelationResponse(Guid Id, string Type, Guid OtherId, string? OtherTitle, int? OtherSequence);
+public sealed record SubscribeStateResponse(bool Subscribed);
+public sealed record DescriptionVersionResponse(Guid Id, string Html, string? Text, Guid? SavedBy, DateTimeOffset CreatedAt);
+public sealed record WorkspaceActivityResponse(Guid Id, string Action, string? Field, string? OldValue, string? NewValue, DateTimeOffset CreatedAt, string Actor, Guid ItemId, string ItemKey, Guid? ProjectId);
+public sealed record AnalyticsStateCount(string Name, string Color, int Count);
+public sealed record AnalyticsPriorityCount(string Priority, int Count);
+public sealed record AnalyticsVelocityPoint(string Sprint, int Done);
+public sealed record AnalyticsWorkloadEntry(string Name, int Open);
+public sealed record ProjectProgressResponse(Guid Id, string Name, string Key, string Color, string Icon, int Total, int Done, double Rate);
+public sealed record WorkspaceAnalyticsResponse(int TotalItems, int Completed, int Overdue, int ActiveSprints,
+    List<AnalyticsStateCount> ByState, List<AnalyticsPriorityCount> ByPriority, List<AnalyticsVelocityPoint> Velocity, List<AnalyticsWorkloadEntry> Workload,
+    int TotalProjects, int Members, List<ProjectProgressResponse> PerProject);
+public sealed record ItemCreateRequest(string Title, bool IsDraft = false, string? DescriptionHtml = null, Guid? StateId = null, Guid? KindId = null, string? Priority = null,
+    Guid? ParentId = null, DateOnly? StartDate = null, DateOnly? DueDate = null, int? EstimatePoints = null, Guid? SprintId = null,
+    List<Guid>? AssigneeIds = null, List<Guid>? LabelIds = null, List<Guid>? ModuleIds = null);
+public sealed record ItemUpdateRequest(string? Title = null, string? DescriptionHtml = null, Guid? StateId = null, Guid? KindId = null, string? Priority = null,
+    Guid? ParentId = null, DateOnly? StartDate = null, DateOnly? DueDate = null, bool ClearStartDate = false, bool ClearDueDate = false, bool ClearEstimate = false,
+    int? EstimatePoints = null, Guid? SprintId = null, bool ClearSprint = false, List<Guid>? AssigneeIds = null, List<Guid>? LabelIds = null, List<Guid>? ModuleIds = null, bool? IsDraft = null);
+public sealed record ItemMoveRequest(Guid StateId, double? SortOrder = null);
+public sealed record BulkRequest(List<Guid> Ids, string Action, string? Value = null);
+public sealed record CommentRequest(string BodyHtml, string? BodyText = null, Guid? ParentId = null);
 public sealed record ReactionRequest(string Emoji);
 public sealed record ItemLinkRequest(string Title, string Url);
 public sealed record RelationRequest(Guid OtherItemId, string Type);
@@ -28,12 +44,15 @@ public sealed record ItemDetail(Guid Id, int Sequence, string Key, string Title,
     string Priority, Guid? ParentId, string? ParentKey, string? ParentTitle, DateOnly? StartDate, DateOnly? DueDate, int? EstimatePoints,
     Guid? SprintId, string? SprintName, bool IsDraft, bool Archived, List<ItemUser> Assignees, List<LabelDto> Labels, List<Guid> ModuleIds,
     bool Subscribed, Guid ProjectId, string ProjectKey, string ProjectName, DateTimeOffset? CompletedAt, DateTimeOffset UpdatedAt, DateTimeOffset CreatedAt);
-public sealed record ItemUser(Guid Id, string DisplayName, string? AvatarUrl);
+public sealed record ItemUser(Guid Id, string DisplayName, string? AvatarUrl = null);
 public sealed record CommentDto(Guid Id, Guid AuthorId, string AuthorName, string? AuthorAvatar, string BodyHtml, Guid? ParentId,
     DateTimeOffset? EditedAt, List<ReactionGroup> Reactions, DateTimeOffset CreatedAt);
 public sealed record ReactionGroup(string Emoji, int Count, bool Mine);
 public sealed record ActivityDto(Guid Id, string Action, string? Field, string? OldValue, string? NewValue, string ActorName, DateTimeOffset CreatedAt);
 public sealed record PagedResult<T>(List<T> Items, int Total, int Page, int PageSize);
+public sealed record SearchItemResult(Guid Id, string Title, int Sequence, string Key, Guid ProjectId, string ProjectName);
+public sealed record SearchProjectResult(Guid Id, string Name, string Key, string? Icon, string Color);
+public sealed record SearchResponse(List<SearchItemResult> Items, List<SearchProjectResult> Projects);
 
 public sealed partial class WorkModule
 {
@@ -43,7 +62,7 @@ public sealed partial class WorkModule
 
         // ---------- list + filter ----------
         g.MapGet("/", async (string slug, Guid pid, ICurrentUser me, TwDbContext db, CancellationToken ct,
-            Guid? stateId, Guid? sprintId, Guid? moduleId, Guid? kindId, Guid? assigneeId, Guid? labelId, Guid? parentId,
+            Guid? stateId, Guid? sprintId, Guid? moduleId, Guid? kindId, Guid? assigneeId, Guid? createdById, Guid? subscriberId, Guid? labelId, Guid? parentId,
             string? priority, string? stateGroup, string? q, bool? subtasksOnly, bool? includeSubtasks, bool? archived, bool? drafts,
             string? sort, int? page, int? pageSize) =>
         {
@@ -65,6 +84,8 @@ public sealed partial class WorkModule
                 query = query.Where(i => stateIds.Contains(i.StateId));
             }
             if (assigneeId is not null) { var ids = db.Set<WorkItemAssignee>().Where(a => a.UserId == assigneeId).Select(a => a.ItemId); query = query.Where(i => ids.Contains(i.Id)); }
+            if (createdById is not null) query = query.Where(i => i.CreatedBy == createdById);
+            if (subscriberId is not null) { var ids = db.Set<ItemSubscriber>().Where(x => x.UserId == subscriberId).Select(x => x.ItemId); query = query.Where(i => ids.Contains(i.Id)); }
             if (labelId is not null) { var ids = db.Set<WorkItemLabel>().Where(l => l.LabelId == labelId).Select(l => l.ItemId); query = query.Where(i => ids.Contains(i.Id)); }
             if (moduleId is not null) { var ids = db.Set<WorkItemModule>().Where(m => m.ModuleId == moduleId).Select(m => m.ItemId); query = query.Where(i => ids.Contains(i.Id)); }
 
@@ -82,7 +103,7 @@ public sealed partial class WorkModule
             var pg = page is null or < 1 ? 1 : page.Value;
             var rows = await query.Skip((pg - 1) * size).Take(size).ToListAsync(ct);
             var items = await ToSummaries(rows, p, db, ct);
-            return Results.Ok(new PagedResult<ItemSummary>(items, total, pg, size));
+            return TypedResults.Ok(new PagedResult<ItemSummary>(items, total, pg, size));
         });
 
         // ---------- create ----------
@@ -120,7 +141,7 @@ public sealed partial class WorkModule
             ActivityLog.Add(db, item.Id, uid, "created");
             await db.SaveChangesAsync(ct);
             await bus.PublishAsync(new WorkItemEvent(p.WorkspaceId, slug, p.Id, p.Key, item.Id, p.Key + "-" + item.Sequence, item.Title, "created", uid, (r.AssigneeIds ?? []).Distinct().ToList(), [], ["created"], [uid], null), ct);
-            return Results.Created("", await ToDetail(item, uid, db, ct));
+            return TypedResults.Created("", await ToDetail(item, uid, db, ct));
         });
 
         // ---------- detail/update/delete ----------
@@ -128,7 +149,7 @@ public sealed partial class WorkModule
         {
             var (_, p, _, _) = await ProjectAccess.RequireReadAsync(db, slug, pid, me.RequiredUserId, ct);
             var item = await db.Set<WorkItem>().FirstOrDefaultAsync(i => i.Id == iid && i.ProjectId == p.Id, ct) ?? throw ApiException.NotFound();
-            return Results.Ok(await ToDetail(item, me.RequiredUserId, db, ct));
+            return TypedResults.Ok(await ToDetail(item, me.RequiredUserId, db, ct));
         });
 
         g.MapPatch("/{iid:guid}", async (string slug, Guid pid, Guid iid, ItemUpdateRequest r, ICurrentUser me, TwDbContext db, IEventBus bus, CancellationToken ct) =>
@@ -201,7 +222,7 @@ public sealed partial class WorkModule
             await db.SaveChangesAsync(ct);
             var subs = await db.Set<ItemSubscriber>().Where(s => s.ItemId == item.Id).Select(s => s.UserId).ToListAsync(ct);
             await bus.PublishAsync(new WorkItemEvent(p.WorkspaceId, slug, p.Id, p.Key, item.Id, p.Key + "-" + item.Sequence, item.Title, "updated", uid, (r.AssigneeIds ?? prevAssignees ?? []).Distinct().ToList(), prevAssignees ?? [], [], subs, null), ct);
-            return Results.Ok(await ToDetail(item, uid, db, ct));
+            return TypedResults.Ok(await ToDetail(item, uid, db, ct));
         });
 
         g.MapDelete("/{iid:guid}", async (string slug, Guid pid, Guid iid, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
@@ -212,7 +233,7 @@ public sealed partial class WorkModule
             var children = await db.Set<WorkItem>().Where(i => i.ParentId == item.Id).ToListAsync(ct);
             foreach (var c in children) c.ParentId = null;
             await db.SaveChangesAsync(ct);
-            return Results.NoContent();
+            return TypedResults.NoContent();
         });
 
         g.MapPost("/{iid:guid}/archive", async (string slug, Guid pid, Guid iid, bool? restore, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
@@ -222,7 +243,7 @@ public sealed partial class WorkModule
             item.ArchivedAt = restore == true ? null : DateTimeOffset.UtcNow;
             ActivityLog.Add(db, item.Id, me.RequiredUserId, restore == true ? "restored" : "archived");
             await db.SaveChangesAsync(ct);
-            return Results.Ok(new { archived = item.ArchivedAt is not null });
+            return TypedResults.Ok(new ArchivedStateResponse(item.ArchivedAt is not null));
         });
 
         // kanban move
@@ -241,7 +262,7 @@ public sealed partial class WorkModule
             }
             if (r.SortOrder is not null) item.SortOrder = r.SortOrder.Value;
             await db.SaveChangesAsync(ct);
-            return Results.Ok(new { item.Id, item.StateId, item.SortOrder });
+            return TypedResults.Ok(new ItemMoveResponse(item.Id, item.StateId, item.SortOrder));
         });
 
         // bulk ops
@@ -275,7 +296,7 @@ public sealed partial class WorkModule
                 }
             }
             await db.SaveChangesAsync(ct);
-            return Results.Ok(new { affected = count });
+            return TypedResults.Ok(new BulkAffectedResponse(count));
         });
 
         // ---------- comments ----------
@@ -287,7 +308,7 @@ public sealed partial class WorkModule
             var rows = await db.Set<Comment>().Where(c => c.ItemId == iid).OrderBy(c => c.CreatedAt).ToListAsync(ct);
             var result = new List<CommentDto>();
             foreach (var c in rows) result.Add(await ToCommentDto(c, me.RequiredUserId, db, ct));
-            return Results.Ok(result);
+            return TypedResults.Ok(result);
         });
 
         cg.MapPost("/comments", async (string slug, Guid pid, Guid iid, CommentRequest r, ICurrentUser me, TwDbContext db, IEventBus bus, CancellationToken ct) =>
@@ -305,8 +326,9 @@ public sealed partial class WorkModule
             var proj = await db.Set<Project>().FirstAsync(x => x.Id == pid, ct);
             var wi = await db.Set<WorkItem>().FirstAsync(x => x.Id == iid, ct);
             var subIds = await db.Set<ItemSubscriber>().Where(s => s.ItemId == iid).Select(s => s.UserId).ToListAsync(ct);
-            await bus.PublishAsync(new CommentEvent(proj.WorkspaceId, slug, pid, proj.Key, iid, proj.Key + "-" + wi.Sequence, wi.Title, c.Id, uid, c.BodyText.Length > 120 ? c.BodyText[..120] : c.BodyText, [], subIds), ct);
-            return Results.Created("", await ToCommentDto(c, uid, db, ct));
+            var mentionIds = await ResolveMentionsAsync(db, proj.WorkspaceId, c.BodyText, ct);
+            await bus.PublishAsync(new CommentEvent(proj.WorkspaceId, slug, pid, proj.Key, iid, proj.Key + "-" + wi.Sequence, wi.Title, c.Id, uid, c.BodyText.Length > 120 ? c.BodyText[..120] : c.BodyText, mentionIds, subIds), ct);
+            return TypedResults.Created("", await ToCommentDto(c, uid, db, ct));
         });
 
         cg.MapPatch("/comments/{cid:guid}", async (string slug, Guid pid, Guid iid, Guid cid, CommentRequest r, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
@@ -317,7 +339,7 @@ public sealed partial class WorkModule
             if (c.AuthorId != uid) throw ApiException.Forbidden("Chỉ tác giả mới được sửa bình luận.");
             c.BodyHtml = SanitizeHtml(r.BodyHtml); c.BodyText = StripHtml(r.BodyHtml); c.EditedAt = DateTimeOffset.UtcNow;
             await db.SaveChangesAsync(ct);
-            return Results.Ok(await ToCommentDto(c, uid, db, ct));
+            return TypedResults.Ok(await ToCommentDto(c, uid, db, ct));
         });
 
         cg.MapDelete("/comments/{cid:guid}", async (string slug, Guid pid, Guid iid, Guid cid, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
@@ -328,7 +350,7 @@ public sealed partial class WorkModule
             if (c.AuthorId != uid) throw ApiException.Forbidden("Chỉ tác giả mới được xóa bình luận.");
             c.DeletedAt = DateTimeOffset.UtcNow;
             await db.SaveChangesAsync(ct);
-            return Results.NoContent();
+            return TypedResults.NoContent();
         });
 
         // ---------- reactions ----------
@@ -341,7 +363,7 @@ public sealed partial class WorkModule
             if (existing is not null) db.Remove(existing);
             else db.Add(new Reaction { TargetType = "item", TargetId = iid, UserId = uid, Emoji = r.Emoji });
             await db.SaveChangesAsync(ct);
-            return Results.NoContent();
+            return TypedResults.NoContent();
         });
 
         cg.MapPost("/comments/{cid:guid}/reactions", async (string slug, Guid pid, Guid iid, Guid cid, ReactionRequest r, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
@@ -352,14 +374,14 @@ public sealed partial class WorkModule
             if (existing is not null) db.Remove(existing);
             else db.Add(new Reaction { TargetType = "comment", TargetId = cid, UserId = uid, Emoji = r.Emoji });
             await db.SaveChangesAsync(ct);
-            return Results.NoContent();
+            return TypedResults.NoContent();
         });
 
         // ---------- links ----------
         cg.MapGet("/links", async (string slug, Guid pid, Guid iid, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
         {
             await ProjectAccess.RequireReadAsync(db, slug, pid, me.RequiredUserId, ct);
-            return Results.Ok(await db.Set<ItemLink>().Where(l => l.ItemId == iid).Select(l => new { l.Id, l.Title, l.Url, l.CreatedAt }).ToListAsync(ct));
+            return TypedResults.Ok(await db.Set<ItemLink>().Where(l => l.ItemId == iid).Select(l => new ItemLinkResponse(l.Id, l.Title, l.Url, l.CreatedAt)).ToListAsync(ct));
         });
 
         cg.MapPost("/links", async (string slug, Guid pid, Guid iid, ItemLinkRequest r, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
@@ -370,7 +392,7 @@ public sealed partial class WorkModule
             var l = new ItemLink { ItemId = iid, Title = r.Title.Trim(), Url = r.Url.Trim() };
             db.Add(l);
             await db.SaveChangesAsync(ct);
-            return Results.Created("", new { l.Id, l.Title, l.Url });
+            return TypedResults.Created("", new ItemLinkResponse(l.Id, l.Title, l.Url, l.CreatedAt));
         });
 
         cg.MapDelete("/links/{lid:guid}", async (string slug, Guid pid, Guid iid, Guid lid, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
@@ -379,7 +401,7 @@ public sealed partial class WorkModule
             var l = await db.Set<ItemLink>().FirstOrDefaultAsync(x => x.Id == lid && x.ItemId == iid, ct) ?? throw ApiException.NotFound();
             l.DeletedAt = DateTimeOffset.UtcNow;
             await db.SaveChangesAsync(ct);
-            return Results.NoContent();
+            return TypedResults.NoContent();
         });
 
         // ---------- relations ----------
@@ -389,12 +411,12 @@ public sealed partial class WorkModule
             var rows = await db.Set<ItemRelation>().Where(r => r.ItemId == iid || r.OtherItemId == iid).ToListAsync(ct);
             var itemIds = rows.SelectMany(r => new[] { r.ItemId, r.OtherItemId }).Distinct().ToList();
             var items = await db.Set<WorkItem>().Where(i => itemIds.Contains(i.Id)).Select(i => new { i.Id, i.Title, i.Sequence }).ToListAsync(ct);
-            return Results.Ok(rows.Select(r =>
+            return TypedResults.Ok(rows.Select(r =>
             {
                 var otherId = r.ItemId == iid ? r.OtherItemId : r.ItemId;
                 var other = items.FirstOrDefault(x => x.Id == otherId);
                 var type = r.ItemId == iid ? r.Type.ToString() : Inverse(r.Type).ToString();
-                return new { r.Id, type, otherId, otherTitle = other?.Title, otherSequence = other?.Sequence };
+                return new ItemRelationResponse(r.Id, type, otherId, other?.Title, other?.Sequence);
             }));
         });
 
@@ -408,7 +430,7 @@ public sealed partial class WorkModule
                 throw ApiException.Conflict("Liên kết đã tồn tại.");
             db.Add(new ItemRelation { ItemId = iid, OtherItemId = r.OtherItemId, Type = type });
             await db.SaveChangesAsync(ct);
-            return Results.NoContent();
+            return TypedResults.NoContent();
         });
 
         cg.MapDelete("/relations/{rid:guid}", async (string slug, Guid pid, Guid iid, Guid rid, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
@@ -417,7 +439,7 @@ public sealed partial class WorkModule
             var r = await db.Set<ItemRelation>().FirstOrDefaultAsync(x => x.Id == rid, ct) ?? throw ApiException.NotFound();
             db.Remove(r);
             await db.SaveChangesAsync(ct);
-            return Results.NoContent();
+            return TypedResults.NoContent();
         });
 
         // ---------- subscribe ----------
@@ -429,7 +451,7 @@ public sealed partial class WorkModule
             if (unsub == true) { if (s is not null) db.Remove(s); }
             else if (s is null) db.Add(new ItemSubscriber { ItemId = iid, UserId = uid });
             await db.SaveChangesAsync(ct);
-            return Results.Ok(new { subscribed = unsub != true });
+            return TypedResults.Ok(new SubscribeStateResponse(unsub != true));
         });
 
         // ---------- activity + versions ----------
@@ -439,7 +461,7 @@ public sealed partial class WorkModule
             var rows = await db.Set<ItemActivity>().Where(a => a.ItemId == iid).OrderByDescending(a => a.CreatedAt).Take(100).ToListAsync(ct);
             var userIds = rows.Where(a => a.ActorId != null).Select(a => a.ActorId!.Value).Distinct().ToList();
             var users = await db.Set<Modules.Identity.User>().Where(u => userIds.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.DisplayName, ct);
-            return Results.Ok(rows.Select(a => new ActivityDto(a.Id, a.Action, a.Field, a.OldValue, a.NewValue,
+            return TypedResults.Ok(rows.Select(a => new ActivityDto(a.Id, a.Action, a.Field, a.OldValue, a.NewValue,
                 a.ActorId is not null && users.TryGetValue(a.ActorId.Value, out var n) ? n : "Hệ thống", a.CreatedAt)));
         });
 
@@ -447,68 +469,134 @@ public sealed partial class WorkModule
         {
             await ProjectAccess.RequireReadAsync(db, slug, pid, me.RequiredUserId, ct);
             var rows = await db.Set<DescriptionVersion>().Where(v => v.ItemId == iid).OrderByDescending(v => v.CreatedAt).Take(20)
-                .Select(v => new { v.Id, v.Html, v.Text, v.SavedBy, v.CreatedAt }).ToListAsync(ct);
-            return Results.Ok(rows);
+                .Select(v => new DescriptionVersionResponse(v.Id, v.Html, v.Text, v.SavedBy, v.CreatedAt)).ToListAsync(ct);
+            return TypedResults.Ok(rows);
         });
 
         // ---------- search (command palette) ----------
         var sg = root.MapGroup("/api/v1/workspaces/{slug}").WithTags("Search").RequireAuthorization();
+
+        // nhật ký hoạt động toàn workspace — tổng hợp từ mọi project user đọc được
+        sg.MapGet("/activity", async (string slug, int? page, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
+        {
+            var uid = me.RequiredUserId;
+            var (ws, wsm) = await WsAccess.RequireAsync(db, slug, uid, WsRole.Guest, ct);
+            var readable = await ProjectAccess.ReadableProjectIdsAsync(db, ws.Id, uid, wsm.Role, ct);
+            var itemIds = await db.Set<WorkItem>().Where(i => readable.Contains(i.ProjectId)).Select(i => new { i.Id, i.ProjectId, i.Sequence }).ToListAsync(ct);
+            var itemMap = itemIds.ToDictionary(x => x.Id, x => x);
+            var rows = await db.Set<ItemActivity>().Where(a => itemIds.Select(i => i.Id).Contains(a.ItemId))
+                .OrderByDescending(a => a.CreatedAt).Skip(((page is null or < 1 ? 1 : page.Value) - 1) * 50).Take(50).ToListAsync(ct);
+            var userIds = rows.Where(a => a.ActorId != null).Select(a => a.ActorId!.Value).Distinct().ToList();
+            var users = await db.Set<Modules.Identity.User>().Where(u => userIds.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.DisplayName, ct);
+            var projects = await db.Set<Project>().Where(p => readable.Contains(p.Id)).ToDictionaryAsync(p => p.Id, p => p.Key, ct);
+            return TypedResults.Ok(rows.Select(a =>
+            {
+                itemMap.TryGetValue(a.ItemId, out var it);
+                var key = it is not null && projects.TryGetValue(it.ProjectId, out var pk) ? pk + "-" + it.Sequence : "";
+                return new WorkspaceActivityResponse(a.Id, a.Action, a.Field, a.OldValue, a.NewValue, a.CreatedAt,
+                    a.ActorId is not null && users.TryGetValue(a.ActorId.Value, out var n) ? n : "Hệ thống",
+                    a.ItemId, key, it?.ProjectId);
+            }));
+        });
+
         sg.MapGet("/search", async (string slug, string q, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
         {
             var uid = me.RequiredUserId;
-            var (ws, _) = await WsAccess.RequireAsync(db, slug, uid, WsRole.Guest, ct);
-            if (string.IsNullOrWhiteSpace(q) || q.Trim().Length < 2) return Results.Ok(new { items = Array.Empty<object>(), projects = Array.Empty<object>() });
+            var (ws, wsm) = await WsAccess.RequireAsync(db, slug, uid, WsRole.Guest, ct);
+            if (string.IsNullOrWhiteSpace(q) || q.Trim().Length < 2) return TypedResults.Ok(new SearchResponse([], []));
+            var readable = await ProjectAccess.ReadableProjectIdsAsync(db, ws.Id, uid, wsm.Role, ct);
             var t = q.Trim().ToLower();
-            var items = await db.Set<WorkItem>().Where(i => i.WorkspaceId == ws.Id && i.ArchivedAt == null && (i.Title.ToLower().Contains(t) || i.DescriptionText.ToLower().Contains(t)))
+            var items = await db.Set<WorkItem>().Where(i => readable.Contains(i.ProjectId) && i.ArchivedAt == null && (i.Title.ToLower().Contains(t) || i.DescriptionText.ToLower().Contains(t)))
                 .OrderByDescending(i => i.UpdatedAt).Take(10)
-                .Join(db.Set<Project>(), i => i.ProjectId, p => p.Id, (i, p) => new { i.Id, i.Title, i.Sequence, key = p.Key + "-" + i.Sequence, projectId = p.Id, projectName = p.Name })
+                .Join(db.Set<Project>(), i => i.ProjectId, p => p.Id, (i, p) => new SearchItemResult(i.Id, i.Title, i.Sequence, p.Key + "-" + i.Sequence, p.Id, p.Name))
                 .ToListAsync(ct);
-            var projects = await db.Set<Project>().Where(p => p.WorkspaceId == ws.Id && p.Name.ToLower().Contains(t)).Take(5)
-                .Select(p => new { p.Id, p.Name, p.Key, p.Icon, p.Color }).ToListAsync(ct);
-            return Results.Ok(new { items, projects });
+            var projects = await db.Set<Project>().Where(p => readable.Contains(p.Id) && p.Name.ToLower().Contains(t)).Take(5)
+                .Select(p => new SearchProjectResult(p.Id, p.Name, p.Key, p.Icon, p.Color)).ToListAsync(ct);
+            return TypedResults.Ok(new SearchResponse(items, projects));
         });
 
         // ---------- analytics ----------
         sg.MapGet("/projects/{pid:guid}/analytics", async (string slug, Guid pid, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
         {
             var (_, p, _, _) = await ProjectAccess.RequireReadAsync(db, slug, pid, me.RequiredUserId, ct);
-            var items = await db.Set<WorkItem>().Where(i => i.ProjectId == p.Id && i.ArchivedAt == null && !i.IsDraft).Select(i => new { i.StateId, i.Priority, i.CreatedAt, i.CompletedAt, i.DueDate }).ToListAsync(ct);
-            var states = await db.Set<WorkflowState>().Where(s => s.ProjectId == p.Id).ToListAsync(ct);
-            var byState = states.Select(s => new { s.Id, s.Name, s.Color, group = s.Group.ToString(), count = items.Count(i => i.StateId == s.Id) }).OrderByDescending(x => x.count);
-            var byPriority = Enum.GetValues<Priority>().Select(pr => new { priority = pr.ToString(), count = items.Count(i => i.Priority == pr) });
-            var done = items.Count(i => states.FirstOrDefault(s => s.Id == i.StateId) is { } st && st.Group is StateGroup.Completed or StateGroup.Cancelled);
-            var overdue = items.Count(i => i.DueDate < DateOnly.FromDateTime(DateTime.UtcNow) && i.CompletedAt == null);
-            return Results.Ok(new
-            {
-                total = items.Count, done, inProgress = items.Count - done, overdue,
-                completionRate = items.Count == 0 ? 0 : Math.Round(done * 100.0 / items.Count, 1),
-                byState, byPriority,
-            });
+            return TypedResults.Ok(await BuildAnalyticsAsync(db, [p.Id], ct));
         });
 
         sg.MapGet("/analytics", async (string slug, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
         {
             var uid = me.RequiredUserId;
-            var (ws, _) = await WsAccess.RequireAsync(db, slug, uid, WsRole.Guest, ct);
-            var projects = await db.Set<Project>().Where(p => p.WorkspaceId == ws.Id && p.ArchivedAt == null).Select(p => new { p.Id, p.Name, p.Key, p.Color, p.Icon }).ToListAsync(ct);
-            var items = await db.Set<WorkItem>().Where(i => i.WorkspaceId == ws.Id && i.ArchivedAt == null && !i.IsDraft)
-                .Select(i => new { i.ProjectId, i.StateId, i.CompletedAt, i.CreatedAt, i.DueDate }).ToListAsync(ct);
-            var states = await db.Set<WorkflowState>().Where(s => s.WorkspaceId == ws.Id).Select(s => new { s.Id, s.Group }).ToListAsync(ct);
+            var (ws, wsm) = await WsAccess.RequireAsync(db, slug, uid, WsRole.Guest, ct);
+            var readable = await ProjectAccess.ReadableProjectIdsAsync(db, ws.Id, uid, wsm.Role, ct);
+            var result = await BuildAnalyticsAsync(db, readable.ToList(), ct);
+
+            // bổ sung tiến độ từng project để dashboard workspace có thể so sánh
+            var projects = await db.Set<Project>().Where(p => readable.Contains(p.Id) && p.ArchivedAt == null).Select(p => new { p.Id, p.Name, p.Key, p.Color, p.Icon }).ToListAsync(ct);
+            var states = await db.Set<WorkflowState>().Where(s => readable.Contains(s.ProjectId)).Select(s => new { s.Id, s.Group }).ToListAsync(ct);
             var doneIds = states.Where(s => s.Group is StateGroup.Completed or StateGroup.Cancelled).Select(s => s.Id).ToHashSet();
+            var rows = await db.Set<WorkItem>().Where(i => readable.Contains(i.ProjectId) && i.ArchivedAt == null && !i.IsDraft)
+                .Select(i => new { i.ProjectId, i.StateId }).ToListAsync(ct);
             var perProject = projects.Select(p =>
             {
-                var pi = items.Where(i => i.ProjectId == p.Id).ToList();
+                var pi = rows.Where(i => i.ProjectId == p.Id).ToList();
                 var done = pi.Count(i => doneIds.Contains(i.StateId));
-                return new { p.Id, p.Name, p.Key, p.Color, p.Icon, total = pi.Count, done, rate = pi.Count == 0 ? 0 : Math.Round(done * 100.0 / pi.Count, 1) };
-            });
+                return new ProjectProgressResponse(p.Id, p.Name, p.Key, p.Color, p.Icon, pi.Count, done, pi.Count == 0 ? 0 : Math.Round(done * 100.0 / pi.Count, 1));
+            }).OrderByDescending(x => x.Total).ToList();
             var members = await db.Set<WorkspaceMember>().CountAsync(m => m.WorkspaceId == ws.Id, ct);
-            return Results.Ok(new
-            {
-                totalProjects = projects.Count, totalItems = items.Count, doneItems = items.Count(i => doneIds.Contains(i.StateId)),
-                overdueItems = items.Count(i => i.DueDate < DateOnly.FromDateTime(DateTime.UtcNow) && i.CompletedAt == null && !doneIds.Contains(i.StateId)),
-                members, perProject,
-            });
+
+            return TypedResults.Ok(new WorkspaceAnalyticsResponse(
+                result.TotalItems, result.Completed, result.Overdue, result.ActiveSprints,
+                result.ByState, result.ByPriority, result.Velocity, result.Workload,
+                projects.Count, members, perProject));
         });
+    }
+
+    public sealed record AnalyticsResult(
+        int TotalItems, int Completed, int Overdue, int ActiveSprints,
+        List<AnalyticsStateCount> ByState, List<AnalyticsPriorityCount> ByPriority, List<AnalyticsVelocityPoint> Velocity, List<AnalyticsWorkloadEntry> Workload);
+
+    private static async Task<AnalyticsResult> BuildAnalyticsAsync(TwDbContext db, List<Guid> projectIds, CancellationToken ct)
+    {
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var items = await db.Set<WorkItem>().Where(i => projectIds.Contains(i.ProjectId) && i.ArchivedAt == null && !i.IsDraft)
+            .Select(i => new { i.Id, i.StateId, i.Priority, i.CompletedAt, i.DueDate, i.SprintId }).ToListAsync(ct);
+        var states = await db.Set<WorkflowState>().Where(s => projectIds.Contains(s.ProjectId))
+            .Select(s => new { s.Id, s.Name, s.Color, s.Group }).ToListAsync(ct);
+        var stateById = states.ToDictionary(s => s.Id);
+        var closedGroups = new[] { StateGroup.Completed, StateGroup.Cancelled };
+        bool Closed(Guid stateId) => stateById.TryGetValue(stateId, out var st) && closedGroups.Contains(st.Group);
+
+        var byState = states
+            .GroupBy(s => new { s.Name, s.Color })
+            .Select(g => new AnalyticsStateCount(g.Key.Name, g.Key.Color, items.Count(i => stateById.TryGetValue(i.StateId, out var st) && st.Name == g.Key.Name)))
+            .OrderByDescending(x => x.Count).ToList();
+        var byPriority = Enum.GetValues<Priority>()
+            .Select(pr => new AnalyticsPriorityCount(pr.ToString(), items.Count(i => i.Priority == pr)))
+            .OrderByDescending(x => x.Count).ToList();
+
+        var sprints = await db.Set<Sprint>().Where(s => projectIds.Contains(s.ProjectId) && s.ArchivedAt == null)
+            .Select(s => new { s.Id, s.Name, s.StartDate, s.EndDate }).ToListAsync(ct);
+        var activeSprints = sprints.Count(s => s.StartDate <= today && (s.EndDate == null || s.EndDate >= today));
+        var velocity = sprints
+            .OrderByDescending(s => s.EndDate ?? DateOnly.MaxValue).Take(6).Reverse()
+            .Select(s => new AnalyticsVelocityPoint(s.Name, items.Count(i => i.SprintId == s.Id && i.CompletedAt != null)))
+            .ToList();
+
+        var openIds = items.Where(i => !Closed(i.StateId)).Select(i => i.Id).ToHashSet();
+        var assignments = await db.Set<WorkItemAssignee>().Where(a => openIds.Contains(a.ItemId)).ToListAsync(ct);
+        var userIds = assignments.Select(a => a.UserId).Distinct().ToList();
+        var users = await db.Set<Modules.Identity.User>().Where(u => userIds.Contains(u.Id)).Select(u => new { u.Id, u.DisplayName }).ToListAsync(ct);
+        var userNames = users.ToDictionary(u => u.Id, u => u.DisplayName);
+        var workload = assignments.GroupBy(a => a.UserId)
+            .Where(g => userNames.ContainsKey(g.Key))
+            .Select(g => new AnalyticsWorkloadEntry(userNames[g.Key], g.Select(x => x.ItemId).Distinct().Count()))
+            .OrderByDescending(x => x.Open).ToList();
+
+        return new AnalyticsResult(
+            items.Count,
+            items.Count(i => Closed(i.StateId)),
+            items.Count(i => i.DueDate < today && i.CompletedAt == null && !Closed(i.StateId)),
+            activeSprints,
+            byState, byPriority, velocity, workload);
     }
 
     private static RelationType Inverse(RelationType t) => t switch
@@ -531,6 +619,19 @@ public sealed partial class WorkModule
 
     private static string StripHtml(string html) => string.IsNullOrEmpty(html) ? "" :
         System.Text.RegularExpressions.Regex.Replace(html, "<[^>]+>", " ").Replace("&nbsp;", " ").Trim();
+
+    /// <summary>Tìm mention dạng @email trong text, trả về userIds là member của workspace.</summary>
+    private static async Task<List<Guid>> ResolveMentionsAsync(TwDbContext db, Guid workspaceId, string text, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(text) || !text.Contains('@')) return [];
+        var emails = System.Text.RegularExpressions.Regex.Matches(text, "@([\\w.+-]+@[\\w-]+\\.[\\w.]+)")
+            .Select(m => m.Groups[1].Value.ToLowerInvariant()).Distinct().ToList();
+        if (emails.Count == 0) return [];
+        var memberIds = await db.Set<WorkspaceMember>().Where(m => m.WorkspaceId == workspaceId).Select(m => m.UserId).ToListAsync(ct);
+        return await db.Set<Modules.Identity.User>()
+            .Where(u => memberIds.Contains(u.Id) && u.Email != null && emails.Contains(u.Email.ToLower()))
+            .Select(u => u.Id).ToListAsync(ct);
+    }
 
     private static async Task<List<ItemSummary>> ToSummaries(List<WorkItem> rows, Project p, TwDbContext db, CancellationToken ct)
     {
