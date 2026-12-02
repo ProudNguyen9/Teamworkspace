@@ -58,11 +58,23 @@ builder.Services.AddSignalR();
 
 var app = builder.Build();
 
-// ---- database: dev tự migrate ----
+// ---- database: tự migrate, retry khi SQL chưa sẵn sàng (production container start) ----
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<TwDbContext>();
-    await db.Database.MigrateAsync();
+    const int maxAttempts = 10;
+    for (var attempt = 1; ; attempt++)
+    {
+        try
+        {
+            await db.Database.MigrateAsync();
+            break;
+        }
+        catch (Exception) when (attempt < maxAttempts)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(Math.Min(5 * attempt, 20)));
+        }
+    }
     if (app.Environment.IsDevelopment())
         await DevSeed.EnsureAsync(scope.ServiceProvider, db);
 }

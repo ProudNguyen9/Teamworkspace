@@ -10,3 +10,4 @@ dist/
 appsettings.*.local.json
 backend/src/TeamWorkspace.Api/storage/
 smoke-shots/
+.env
