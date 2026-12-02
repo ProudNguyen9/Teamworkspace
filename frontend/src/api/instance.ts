@@ -1,40 +1,65 @@
-// Axios instance cho Orval — gắn JWT + tự refresh khi 401, trùng behavior với lib/api.ts
-import axios, { type AxiosRequestConfig } from 'axios'
-import { loadTokens, saveTokens } from '../lib/api'
+import Axios, { AxiosError, type AxiosRequestConfig, type AxiosResponse } from 'axios'
+import { ApiError, loadTokens, saveTokens } from '../lib/api'
+import type { AuthTokens } from '../lib/types'
 
-export const http = axios.create({ baseURL: '/' })
+export const axios = Axios.create({ baseURL: '/' })
 
-http.interceptors.request.use(cfg => {
-  const t = loadTokens()
-  if (t?.accessToken) cfg.headers.Authorization = `Bearer ${t.accessToken}`
-  return cfg
+axios.interceptors.request.use(config => {
+  const token = loadTokens()?.accessToken
+  if (token) config.headers.Authorization = `Bearer ${token}`
+  return config
 })
 
-http.interceptors.response.use(
-  r => r,
-  async err => {
-    const orig = err.config
-    if (err.response?.status === 401 && !orig._retried && !orig.url?.includes('/auth/')) {
-      orig._retried = true
-      const t = loadTokens()
-      if (t?.refreshToken) {
-        try {
-          const res = await axios.post('/api/v1/auth/refresh', { refreshToken: t.refreshToken })
-          saveTokens(res.data?.data ?? res.data)
-          return http(orig)
-        } catch {
-          saveTokens(null)
-          window.dispatchEvent(new Event('tw:logout'))
-        }
-      }
+let refreshing: Promise<boolean> | null = null
+async function tryRefresh(): Promise<boolean> {
+  const tokens = loadTokens()
+  if (!tokens?.refreshToken) return false
+  refreshing ??= (async () => {
+    try {
+      const res = await Axios.post('/api/v1/auth/refresh', { refreshToken: tokens.refreshToken }, { baseURL: '/' })
+      const body = res.data
+      const next = (body?.data ?? body) as AuthTokens
+      saveTokens(next)
+      return true
+    } catch {
+      saveTokens(null)
+      return false
+    } finally {
+      window.setTimeout(() => { refreshing = null }, 300)
     }
-    return Promise.reject(err)
-  },
-)
+  })()
+  return refreshing
+}
 
-// Orval mutator: unwrap envelope { data } khi có
-export const apiInstance = async <T>(config: AxiosRequestConfig): Promise<T> => {
-  const res = await http({ ...config })
-  const json = res.data
-  return (json && typeof json === 'object' && 'data' in json ? json.data : json) as T
+function normalizeError(err: AxiosError): ApiError {
+  const status = err.response?.status ?? 0
+  const body = err.response?.data as any
+  return new ApiError(status, body?.code ?? 'error', body?.message ?? err.message ?? 'Lỗi kết nối', body?.errors)
+}
+
+async function request<T>(config: AxiosRequestConfig, retried = false): Promise<T> {
+  try {
+    const res: AxiosResponse<T> = await axios.request(config)
+    return res.data
+  } catch (e) {
+    const err = e as AxiosError
+    const url = config.url ?? ''
+    if (err.response?.status === 401 && !retried && !url.includes('/auth/')) {
+      if (await tryRefresh()) return request<T>(config, true)
+      saveTokens(null)
+      window.dispatchEvent(new Event('tw:logout'))
+    }
+    throw normalizeError(err)
+  }
+}
+
+// Mutator duy nhất cho Orval. Không unwrap envelope ở đây để type generated khớp đúng OpenAPI;
+// facade auth sẽ unwrap {data} ở đúng các endpoint auth dùng envelope.
+export function apiInstance<T>(config: AxiosRequestConfig): Promise<T> {
+  return request<T>(config)
+}
+
+export function unwrapEnvelope<T>(value: unknown): T {
+  if (value && typeof value === 'object' && 'data' in value) return (value as { data: T }).data
+  return value as T
 }

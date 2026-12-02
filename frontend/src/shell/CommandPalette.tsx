@@ -1,19 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { tw } from '../api'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { FileText, FolderKanban, Home, Plus, Search, Settings, Users } from 'lucide-react'
-import { get, qs } from '../lib/api'
 import { useWorkspace } from '../stores/workspace'
 import { cx } from '../lib/utils'
 
-interface SearchResult {
-  items: { id: string; title: string; key: string; projectId: string; projectName: string }[]
-  projects: { id: string; name: string; key: string; icon: string; color: string }[]
-}
 
 export function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
   const nav = useNavigate()
-  const { slug } = useParams()
+  const { slug = '' } = useParams()
   const { current } = useWorkspace()
   const [q, setQ] = useState('')
   const [idx, setIdx] = useState(0)
@@ -21,7 +17,13 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
 
   const { data } = useQuery({
     queryKey: ['palette-search', slug, q],
-    queryFn: () => get<SearchResult>(`/api/v1/workspaces/${slug}/search${qs({ q })}`),
+    queryFn: async () => {
+      const [base, pages] = await Promise.all([
+        tw.getApiV1WorkspacesSlugSearch(slug, { q }),
+        tw.getApiV1WorkspacesSlugSearchPages(slug, { q }),
+      ])
+      return { ...base, pages }
+    },
     enabled: open && !!slug && q.trim().length >= 2,
   })
 
@@ -43,6 +45,8 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
     if (q.trim().length < 2) return actions.map(a => ({ ...a, hint: 'Lệnh' }))
     for (const p of data?.projects ?? [])
       list.push({ icon: <FolderKanban size={15} />, label: p.name, hint: 'Project', run: () => nav(`/${slug}/projects/${p.id}`) })
+    for (const pg of data?.pages ?? [])
+      list.push({ icon: <FileText size={15} />, label: pg.title, hint: 'Wiki · ' + pg.projectKey, run: () => nav(`/${slug}/projects/${pg.projectId}?tab=pages&page=${pg.id}`) })
     for (const i of data?.items ?? [])
       list.push({ icon: <FileText size={15} />, label: i.title, hint: i.key, run: () => nav(`/${slug}/projects/${i.projectId}/items/${i.id}`) })
     for (const a of actions.filter(a => a.label.toLowerCase().includes(q.toLowerCase())))
@@ -66,6 +70,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
             onKeyDown={e => {
               if (e.key === 'ArrowDown') { e.preventDefault(); setIdx(i => Math.min(i + 1, entries.length - 1)) }
               if (e.key === 'ArrowUp') { e.preventDefault(); setIdx(i => Math.max(i - 1, 0)) }
+              if (e.key === 'Escape') { e.preventDefault(); onClose() }
               if (e.key === 'Enter' && entries[idx]) go(entries[idx].run)
             }} />
           <kbd className="rounded border border-app px-1.5 py-0.5 text-[10px] font-semibold text-3">ESC</kbd>

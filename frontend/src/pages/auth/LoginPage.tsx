@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../../stores/auth'
 import { ApiError } from '../../lib/api'
 import { AuthLayout, Field } from './AuthLayout'
+import { GoogleLoginButton } from './GoogleButton'
 
 export default function LoginPage() {
   const { login, loading } = useAuth()
@@ -24,6 +25,7 @@ export default function LoginPage() {
 
   return (
     <AuthLayout title="Chào mừng trở lại" subtitle="Đăng nhập bằng email DNTU hoặc mã sinh viên để tiếp tục làm việc.">
+      <GoogleLoginButton />
       <form onSubmit={submit} className="space-y-4">
         <Field label="Email hoặc mã sinh viên">
           <input className="input" value={identifier} onChange={e => setIdentifier(e.target.value)}

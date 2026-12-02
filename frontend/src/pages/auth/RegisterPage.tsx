@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { post, ApiError } from '../../lib/api'
+import { ApiError } from '../../lib/api'
+import { authApi } from '../../api/auth'
 import { AuthLayout, Field } from './AuthLayout'
+import { GoogleLoginButton } from './GoogleButton'
 
 type Kind = 'student' | 'lecturer' | 'company'
 
@@ -25,13 +27,11 @@ export default function RegisterPage() {
     if (Object.keys(errs).length) { setErrors(errs); return }
     setBusy(true)
     try {
-      await post('/api/v1/auth/register', {
-        email: form.email.trim(), displayName: form.displayName.trim(), password: form.password, accountType: kind.charAt(0).toUpperCase() + kind.slice(1),
+      await authApi.register({email: form.email.trim(), displayName: form.displayName.trim(), password: form.password, accountType: kind.charAt(0).toUpperCase() + kind.slice(1),
         studentCode: kind === 'student' ? form.studentCode : undefined,
         lecturerCode: kind === 'lecturer' ? form.lecturerCode || undefined : undefined,
         companyName: kind === 'company' ? form.companyName : undefined,
-        taxCode: kind === 'company' ? form.taxCode : undefined,
-      })
+        taxCode: kind === 'company' ? form.taxCode : undefined})
       nav('/verify-email?email=' + encodeURIComponent(form.email.trim()))
     } catch (err) {
       if (err instanceof ApiError) {
@@ -52,6 +52,7 @@ export default function RegisterPage() {
 
   return (
     <AuthLayout title="Tạo tài khoản" subtitle="Một tài khoản cho mọi workspace — khoa, nhóm đồ án, CLB.">
+      <GoogleLoginButton />
       <form onSubmit={submit} className="space-y-4">
         <div className="grid grid-cols-3 gap-2">
           {kinds.map(k => (

@@ -1,9 +1,8 @@
 import { useMemo, useState } from 'react'
+import { tw } from '../api'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { get, patch, qs } from '../lib/api'
 import { Avatar, cx } from '../components/ui'
 import { dueState } from '../lib/utils'
-import type { ItemSummary, PagedResult, State } from '../lib/types'
 import { ItemPeek } from './ItemPeek'
 
 // Bảng spreadsheet — hàng là công việc, sửa nhanh trạng thái/ưu tiên/ngày ngay trong bảng
@@ -15,9 +14,9 @@ export function TableTab({ slug, pid }: { slug: string; pid: string }) {
 
   const { data } = useQuery({
     queryKey: ['items-table', pid],
-    queryFn: () => get<PagedResult<ItemSummary>>(`/api/v1/workspaces/${slug}/projects/${pid}/items${qs({ pageSize: 200 })}`),
+    queryFn: () => tw.getApiV1WorkspacesSlugProjectsPidItems(slug, pid, { pageSize: 200 }),
   })
-  const { data: states } = useQuery({ queryKey: ['states', pid], queryFn: () => get<State[]>(`/api/v1/workspaces/${slug}/projects/${pid}/states`) })
+  const { data: states } = useQuery({ queryKey: ['states', pid], queryFn: () => tw.getApiV1WorkspacesSlugProjectsPidStates(slug, pid) })
 
   const rows = useMemo(() => {
     const items = [...(data?.items ?? [])]
@@ -35,7 +34,7 @@ export function TableTab({ slug, pid }: { slug: string; pid: string }) {
   }, [data, sortKey, sortAsc, states])
 
   async function quickPatch(id: string, body: Record<string, unknown>) {
-    await patch(`/api/v1/workspaces/${slug}/projects/${pid}/items/${id}`, body)
+    await tw.patchApiV1WorkspacesSlugProjectsPidItemsIid(slug, pid, id, body)
     qclient.invalidateQueries({ queryKey: ['items-table', pid] })
   }
 

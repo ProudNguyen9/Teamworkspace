@@ -1,19 +1,14 @@
 import { useState } from 'react'
+import { tw } from '../api'
 import { useQuery } from '@tanstack/react-query'
-import { get, post } from '../lib/api'
 import { Avatar, toast } from '../components/ui'
 import { timeAgo } from '../lib/utils'
 
-type Overview = {
-  totalUsers: number; activeUsers: number; totalWorkspaces: number; totalProjects: number
-  totalItems: number; emailsSent: number; smtpConfigured: boolean
-}
-type AdminUser = { id: string; email: string; displayName: string; isSystemAdmin: boolean; isActive: boolean; createdAt: string; lastLoginAt?: string }
 
 export function AdminPage() {
   const [page, setPage] = useState(1)
-  const { data: ov, error } = useQuery({ queryKey: ['admin-overview'], queryFn: () => get<Overview>('/api/v1/admin/overview'), retry: false })
-  const { data: users } = useQuery({ queryKey: ['admin-users', page], queryFn: () => get<AdminUser[]>(`/api/v1/admin/users?page=${page}`), enabled: !!ov })
+  const { data: ov, error } = useQuery({ queryKey: ['admin-overview'], queryFn: () => tw.getApiV1AdminOverview(), retry: false })
+  const { data: users, refetch: refetchUsers } = useQuery({ queryKey: ['admin-users', page], queryFn: () => tw.getApiV1AdminUsers({ page }), enabled: !!ov })
 
   if (error) return (
     <div className="flex h-screen flex-col items-center justify-center gap-2">
@@ -30,7 +25,7 @@ export function AdminPage() {
       <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3">
         {[
           ['Người dùng', ov.totalUsers], ['Đang hoạt động', ov.activeUsers], ['Workspace', ov.totalWorkspaces],
-          ['Project', ov.totalProjects], ['Công việc', ov.totalItems], ['Email đã gửi', ov.emailsSent],
+          ['Project', ov.totalProjects], ['Công việc', ov.totalItems], ['SMTP', ov.smtpConfigured ? 'Sẵn sàng' : 'Dev'],
         ].map(([l, v]) => (
           <div key={l} className="card p-4">
             <div className="text-[11px] font-semibold uppercase tracking-wide text-3">{l}</div>
@@ -45,7 +40,7 @@ export function AdminPage() {
           <div className="text-xs text-3">{ov.smtpConfigured ? 'Đã cấu hình SMTP thật.' : 'Chưa cấu hình — email đang lưu ở DevMailbox (xem /dev/mailbox/{email}).'}</div>
         </div>
         <button className="btn btn-outline btn-sm" onClick={async () => {
-          try { await post('/api/v1/admin/test-email', {}); toast.ok('Đã gửi email test — kiểm tra DevMailbox.') } catch (e: any) { toast.err(e.message) }
+          try { await tw.postApiV1AdminTestEmail(); toast.ok('Đã gửi email test — kiểm tra DevMailbox.') } catch (e: any) { toast.err(e.message) }
         }}>Gửi email test</button>
       </div>
 
@@ -62,6 +57,13 @@ export function AdminPage() {
               <div>{u.isActive ? 'Hoạt động' : 'Ngừng'}</div>
               <div>{u.lastLoginAt ? `login ${timeAgo(u.lastLoginAt)}` : `tạo ${timeAgo(u.createdAt)}`}</div>
             </div>
+            <button className="btn btn-outline btn-sm" onClick={async () => {
+              try {
+                await tw.postApiV1AdminUsersIdToggleActive(u.id)
+                toast.ok(u.isActive ? 'Đã khóa tài khoản và thu hồi phiên đăng nhập.' : 'Đã mở khóa tài khoản.')
+                refetchUsers()
+              } catch (e: any) { toast.err(e.message) }
+            }}>{u.isActive ? 'Khóa' : 'Mở'}</button>
           </div>
         ))}
         {(users?.length ?? 0) >= 50 && (

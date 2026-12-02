@@ -1,5 +1,5 @@
 // Kiểu dữ liệu khớp contract backend /api/v1 (thiết kế riêng của DNTU TeamWorkspace)
-export interface AuthTokens { accessToken: string; refreshToken: string; expiresAt: string }
+export interface AuthTokens { accessToken: string; refreshToken: string; expiresAt?: string; accessTokenExpiresAt?: string; refreshTokenExpiresAt?: string; sessionId?: string; isNewUser?: boolean; requiresVerification?: boolean }
 export interface Me {
   id: string; email: string; displayName: string; avatarUrl?: string | null;
   kind: string; studentCode?: string | null; lecturerCode?: string | null;
@@ -63,10 +63,13 @@ export interface Activity { id: string; action: string; field?: string | null; o
 export interface AppNotification { id: string; kind: string; title: string; body: string; url: string; read: boolean; createdAt: string }
 export interface SavedView { id: string; projectId?: string | null; name: string; filtersJson: string; displayJson: string; isShared: boolean; position: number }
 export interface PageMeta { id: string; title: string; parentId?: string | null; position: number; updatedAt: string }
-export interface PageDetail { id: string; title: string; contentHtml: string; parentId?: string | null; isLocked: boolean; updatedAt: string }
+export interface PageDetail { id: string; title: string; contentHtml: string; parentId?: string | null; isLocked: boolean; shareId?: string | null; updatedAt: string; collabState?: string | null; collabRevision?: number | null; collabUpdatedAt?: string | null }
 export interface IntakeItem {
   id: string; sequence: number; title: string; descriptionText: string; status: string;
   priority: string; createdByEmail?: string | null; acceptedItemId?: string | null; createdAt: string;
+}
+export interface WorkspaceIntakeItem extends IntakeItem {
+  projectId: string; projectName: string; projectKey: string; projectColor: string;
 }
 export interface HomeData {
   stats: { assigned: number; created: number; completed: number };

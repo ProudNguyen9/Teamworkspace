@@ -1,34 +1,33 @@
+import { authApi } from '../api/auth'
+import { tw } from '../api'
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { get, patch, post } from '../lib/api'
 import { useAuth, applyTheme } from '../stores/auth'
 import { useWorkspace } from '../stores/workspace'
 import { Avatar, toast } from '../components/ui'
 import { timeAgo } from '../lib/utils'
 
-type SessionInfo = { id: string; userAgent?: string; ip?: string; createdAt: string; isCurrent: boolean }
-type TokenInfo = { id: string; name: string; prefix: string; lastUsedAt?: string; createdAt: string }
 
 export function ProfilePage() {
   const { me, loadMe } = useAuth()
-  const wsSlug = useWorkspace(x => x.current?.slug)
+  const wsSlug = useWorkspace(x => x.current?.slug ?? '') ?? ''
   const qc = useQueryClient()
   const [displayName, setDisplayName] = useState(me?.displayName ?? '')
   const [passwords, setPasswords] = useState({ current: '', next: '' })
   const [tokenName, setTokenName] = useState('')
   const [newToken, setNewToken] = useState('')
 
-  const { data: sessions, refetch: refetchSessions } = useQuery({ queryKey: ['sessions'], queryFn: () => get<SessionInfo[]>('/api/v1/auth/sessions') })
-  const { data: tokens, refetch: refetchTokens } = useQuery({ queryKey: ['api-tokens', wsSlug], queryFn: () => get<TokenInfo[]>(`/api/v1/workspaces/${wsSlug}/api-tokens`), enabled: !!wsSlug })
+  const { data: sessions, refetch: refetchSessions } = useQuery({ queryKey: ['sessions'], queryFn: () => authApi.sessions() })
+  const { data: tokens, refetch: refetchTokens } = useQuery({ queryKey: ['api-tokens', wsSlug], queryFn: () => tw.getApiV1WorkspacesSlugApiTokens(wsSlug), enabled: !!wsSlug })
 
   const saveProfile = useMutation({
-    mutationFn: () => patch('/api/v1/me/profile', { displayName }),
+    mutationFn: () => authApi.updateProfile(displayName),
     onSuccess: async () => { toast.ok('Đã lưu hồ sơ.'); await loadMe() },
     onError: (e: any) => toast.err(e.message),
   })
 
   const changePw = useMutation({
-    mutationFn: () => post('/api/v1/auth/change-password', { currentPassword: passwords.current, newPassword: passwords.next }),
+    mutationFn: () => authApi.changePassword(passwords.current, passwords.next),
     onSuccess: () => { toast.ok('Đã đổi mật khẩu.'); setPasswords({ current: '', next: '' }) },
     onError: (e: any) => toast.err(e.message),
   })
@@ -36,7 +35,7 @@ export function ProfilePage() {
   async function createToken(e: FormEvent) {
     e.preventDefault()
     try {
-      const res = await post<{ token: string }>(`/api/v1/workspaces/${wsSlug}/api-tokens`, { name: tokenName })
+      const res = await tw.postApiV1WorkspacesSlugApiTokens(wsSlug, { name: tokenName })
       setNewToken(res.token)
       setTokenName('')
       refetchTokens()
@@ -84,7 +83,7 @@ export function ProfilePage() {
               <div className="text-[13px] font-medium text-1">{s.userAgent || 'Thiết bị không rõ'} {s.isCurrent && <span className="chip bg-mint-100 text-mint-700" style={{ background: '#d9f5ec', color: '#00755c' }}>Phiên này</span>}</div>
               <div className="text-[11px] text-3">{s.ip} · {timeAgo(s.createdAt)}</div>
             </div>
-            {!s.isCurrent && <button className="btn btn-ghost btn-sm text-dntu-600" onClick={async () => { await (await import('../lib/api')).del(`/api/v1/auth/sessions/${s.id}`); refetchSessions() }}>Đăng xuất</button>}
+            {!s.isCurrent && <button className="btn btn-ghost btn-sm text-dntu-600" onClick={async () => { await authApi.revokeSession(s.id); refetchSessions() }}>Đăng xuất</button>}
           </div>
         ))}
       </section>
@@ -108,7 +107,7 @@ export function ProfilePage() {
               <div className="text-[13px] font-medium text-1">{t.name}</div>
               <div className="font-mono text-[11px] text-3">{t.prefix}… · tạo {timeAgo(t.createdAt)}{t.lastUsedAt ? ` · dùng ${timeAgo(t.lastUsedAt)}` : ''}</div>
             </div>
-            <button className="btn btn-ghost btn-sm text-dntu-600" onClick={async () => { await (await import('../lib/api')).del(`/api/v1/workspaces/${wsSlug}/api-tokens/${t.id}`); refetchTokens(); qc.invalidateQueries({ queryKey: ['api-tokens'] }) }}>Thu hồi</button>
+            <button className="btn btn-ghost btn-sm text-dntu-600" onClick={async () => { await (await import('../api')).tw.deleteApiV1WorkspacesSlugApiTokensTid(wsSlug, t.id); refetchTokens(); qc.invalidateQueries({ queryKey: ['api-tokens'] }) }}>Thu hồi</button>
           </div>
         ))}
       </section>
@@ -127,7 +126,7 @@ function PreferencesSection() {
 
   async function save(body: Record<string, unknown>) {
     try {
-      await patch('/api/v1/me/preferences', body)
+      await authApi.updatePreferences(body)
       if (body.theme) applyTheme(body.theme as string)
       toast.ok('Đã lưu tùy chọn.')
     } catch { toast.err('Không lưu được.') }
@@ -177,10 +176,10 @@ function PreferencesSection() {
 // ---------- notification preferences ----------
 type NotifPrefs = { itemAssigned: boolean; commentOnSubscribed: boolean; invites: boolean; mentions: boolean; emailNotifications: boolean }
 function NotificationPrefsSection() {
-  const { data, refetch } = useQuery({ queryKey: ['notif-prefs'], queryFn: () => get<NotifPrefs>('/api/v1/notifications/preferences') })
+  const { data, refetch } = useQuery({ queryKey: ['notif-prefs'], queryFn: () => tw.getApiV1NotificationsPreferences() })
   async function toggle(key: keyof NotifPrefs, value: boolean) {
     if (!data) return
-    await (await import('../lib/api')).put('/api/v1/notifications/preferences', { ...data, [key]: value })
+    await tw.putApiV1NotificationsPreferences({ itemAssigned: data.itemAssigned ?? true, commentOnSubscribed: data.commentOnSubscribed ?? true, invites: data.invites ?? true, mentions: data.mentions ?? true, emailNotifications: data.emailNotifications ?? false, [key]: value })
     refetch()
     toast.ok('Đã lưu.')
   }

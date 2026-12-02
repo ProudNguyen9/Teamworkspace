@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
+import { tw } from '../api'
 import { useNavigate, useParams } from 'react-router-dom'
-import { post, ApiError } from '../lib/api'
+import { ApiError } from '../lib/api'
 import { useWorkspace } from '../stores/workspace'
 import { toast } from '../components/ui'
 import { cx } from '../lib/utils'
@@ -8,7 +9,7 @@ import { cx } from '../lib/utils'
 const COLORS = ['#ab1f24', '#e8833a', '#f5a524', '#00a57d', '#5d9cec', '#8b5cf6', '#d6336c', '#46505c']
 
 export function ProjectNew() {
-  const { slug } = useParams()
+  const { slug = '' } = useParams()
   const nav = useNavigate()
   const { reloadProjects } = useWorkspace()
   const [name, setName] = useState('')
@@ -31,7 +32,7 @@ export function ProjectNew() {
     e.preventDefault()
     setBusy(true); setErrors({})
     try {
-      const p = await post<{ id: string }>(`/api/v1/workspaces/${slug}/projects`, {
+      const p = await tw.postApiV1WorkspacesSlugProjects(slug, {
         name: name.trim(), key: key.trim().toUpperCase(), description: description.trim() || undefined, color, isPrivate,
       })
       await reloadProjects()

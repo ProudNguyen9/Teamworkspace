@@ -1,19 +1,19 @@
 import { useMemo, useState } from 'react'
+import { tw } from '../api'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { get, qs } from '../lib/api'
 import { useAuth } from '../stores/auth'
 import { Avatar, EmptyState, PriorityBadge, cx } from '../components/ui'
 import { fmtDate, dueState } from '../lib/utils'
-import type { ItemSummary, PagedResult, Project } from '../lib/types'
+import type { ItemSummary } from '../lib/types'
 
 // Việc của tôi — gom mọi công việc được giao qua các project trong workspace
 export function MyWorkPage() {
-  const { slug } = useParams()
+  const { slug = '' } = useParams()
   const nav = useNavigate()
   const { me } = useAuth()
-  const [tab, setTab] = useState<'assigned' | 'created'>('assigned')
-  const { data: projects } = useQuery({ queryKey: ['projects', slug], queryFn: () => get<Project[]>(`/api/v1/workspaces/${slug}/projects`) })
+  const [tab, setTab] = useState<'assigned' | 'created' | 'subscribed'>('assigned')
+  const { data: projects } = useQuery({ queryKey: ['projects', slug], queryFn: () => tw.getApiV1WorkspacesSlugProjects(slug) })
 
   const queries = useQuery({
     queryKey: ['my-work', slug, tab, me?.id],
@@ -22,10 +22,9 @@ export function MyWorkPage() {
       const all: (ItemSummary & { projectId: string; projectName: string })[] = []
       for (const p of projects!) {
         try {
-          const r = await get<PagedResult<ItemSummary>>(`/api/v1/workspaces/${slug}/projects/${p.id}/items${qs({ assigneeId: tab === 'assigned' ? me!.id : '', pageSize: 100, sort: 'due' })}`)
-          let rows = r.items
-          if (tab === 'created') rows = [] // backend chưa lọc theo creator — xem note bên dưới
-          for (const i of rows) all.push({ ...i, projectId: p.id, projectName: p.name })
+          const filter = tab === 'assigned' ? { assigneeId: me!.id } : tab === 'created' ? { createdById: me!.id } : { subscriberId: me!.id }
+          const r = await tw.getApiV1WorkspacesSlugProjectsPidItems(slug, p.id, { ...filter, pageSize: 100, sort: 'due' })
+          for (const i of r.items) all.push({ ...i, projectId: p.id, projectName: p.name })
         } catch { /* project private không có quyền */ }
       }
       return all
@@ -52,21 +51,16 @@ export function MyWorkPage() {
         <Avatar name={me?.displayName ?? ''} src={me?.avatarUrl} size={40} />
         <div className="flex-1">
           <h1 className="font-display text-xl font-bold text-1">Việc của tôi</h1>
-          <p className="text-sm text-2">Tất cả công việc bạn phụ trách trong workspace</p>
+          <p className="text-sm text-2">Công việc bạn phụ trách, tạo hoặc đang theo dõi trong workspace</p>
         </div>
         <div className="flex gap-1 rounded-lg border border-app p-0.5">
-          {[['assigned', 'Được giao'], ['created', 'Tôi tạo']].map(([v, l]) => (
+          {[['assigned', 'Được giao'], ['created', 'Tôi tạo'], ['subscribed', 'Theo dõi']].map(([v, l]) => (
             <button key={v} onClick={() => setTab(v as any)}
               className={cx('rounded-md px-3 py-1 text-xs font-medium', tab === v ? 'bg-dntu-600 text-white' : 'text-2 hover:text-1')}>{l}</button>
           ))}
         </div>
       </div>
 
-      {tab === 'created' && (
-        <div className="card mb-4 border-amber-300 bg-amber-50 p-3 text-xs text-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
-          Hiện tab này hiển thị theo người được giao — bộ lọc theo người tạo sẽ được bổ sung ở backend phiên bản sau.
-        </div>
-      )}
 
       {!groups.length && !queries.isLoading && <EmptyState title="Không có công việc nào" hint="Bạn chưa được giao việc nào trong workspace này." />}
       {groups.map(g => (

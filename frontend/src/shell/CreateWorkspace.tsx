@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
+import { tw } from '../api'
 import { useNavigate } from 'react-router-dom'
-import { post, ApiError } from '../lib/api'
+import { ApiError } from '../lib/api'
 import { useWorkspace } from '../stores/workspace'
 import { Modal, toast } from '../components/ui'
 
@@ -16,7 +17,7 @@ export function CreateWorkspaceModal({ open, onClose }: { open: boolean; onClose
     e.preventDefault()
     setBusy(true); setError('')
     try {
-      const ws = await post<{ slug: string }>('/api/v1/workspaces', { name: name.trim(), description: description.trim() || undefined })
+      const ws = await tw.postApiV1Workspaces({ name: name.trim(), description: description.trim() || undefined })
       await loadWorkspaces()
       toast.ok('Đã tạo workspace mới.')
       setName(''); setDescription('')

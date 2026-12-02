@@ -1,23 +1,22 @@
 import { useNavigate, useParams } from 'react-router-dom'
+import { tw } from '../api'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowLeft } from 'lucide-react'
-import { get, post } from '../lib/api'
 import { Spinner } from '../components/ui'
 import { ItemEditor } from './ItemEditor'
 import { useEffect } from 'react'
-import type { ItemDetail } from '../lib/types'
 
 export function ItemDetailPage() {
-  const { slug, pid, iid } = useParams()
+  const { slug = '', pid = '', iid = '' } = useParams()
   const nav = useNavigate()
   const { data: item, refetch } = useQuery({
     queryKey: ['item', iid],
-    queryFn: () => get<ItemDetail>(`/api/v1/workspaces/${slug}/projects/${pid}/items/${iid}`),
+    queryFn: () => tw.getApiV1WorkspacesSlugProjectsPidItemsIid(slug, pid, iid),
     enabled: !!iid,
   })
 
   useEffect(() => {
-    if (iid) post(`/api/v1/workspaces/${slug}/recents`, { targetType: 'item', targetId: iid }).catch(() => {})
+    if (iid) tw.postApiV1WorkspacesSlugRecents(slug, { targetType: 'item', targetId: iid }).catch(() => {})
   }, [iid]) // eslint-disable-line
 
   if (!item) return <div className="flex h-full items-center justify-center"><Spinner size={26} /></div>

@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react'
+import { tw } from '../api'
 import { useQuery } from '@tanstack/react-query'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
-import { get, qs } from '../lib/api'
+import { toast } from '../components/ui'
 import { cx } from '../lib/utils'
-import type { ItemSummary, PagedResult } from '../lib/types'
+import type { ItemSummary } from '../lib/types'
 import { ItemPeek } from './ItemPeek'
 import { useQueryClient } from '@tanstack/react-query'
 
@@ -12,9 +13,10 @@ export function CalendarTab({ slug, pid }: { slug: string; pid: string }) {
   const qclient = useQueryClient()
   const [cursor, setCursor] = useState(() => { const d = new Date(); d.setDate(1); return d })
   const [peekId, setPeekId] = useState<string | null>(null)
+  const [dragItemId, setDragItemId] = useState<string | null>(null)
   const { data } = useQuery({
     queryKey: ['items-cal', pid],
-    queryFn: () => get<PagedResult<ItemSummary>>(`/api/v1/workspaces/${slug}/projects/${pid}/items${qs({ pageSize: 200 })}`),
+    queryFn: () => tw.getApiV1WorkspacesSlugProjectsPidItems(slug, pid, { pageSize: 200 }),
   })
 
   const days = useMemo(() => {
@@ -39,6 +41,14 @@ export function CalendarTab({ slug, pid }: { slug: string; pid: string }) {
     return m
   }, [data])
 
+  async function moveToDate(itemId: string, iso: string) {
+    try {
+      await tw.patchApiV1WorkspacesSlugProjectsPidItemsIid(slug, pid, itemId, { dueDate: iso })
+      qclient.invalidateQueries({ queryKey: ['items-cal', pid] })
+      toast.ok('Đã đổi hạn công việc.')
+    } catch { toast.err('Không đổi được hạn công việc.') }
+  }
+
   const today = new Date().toISOString().slice(0, 10)
 
   return (
@@ -57,14 +67,18 @@ export function CalendarTab({ slug, pid }: { slug: string; pid: string }) {
           const iso = d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` : ''
           const items = iso ? byDate.get(iso) ?? [] : []
           return (
-            <div key={idx} className={cx('min-h-24 bg-surface p-1.5', !d && 'opacity-40')}>
+            <div key={idx} className={cx('min-h-24 bg-surface p-1.5 transition-colors', !d && 'opacity-40')}
+              onDragOver={e => { if (d) e.preventDefault() }}
+              onDrop={() => { if (d && dragItemId) void moveToDate(dragItemId, iso); setDragItemId(null) }}>
               {d && (
                 <>
                   <div className={cx('mb-1 flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-medium', iso === today ? 'bg-dntu-600 text-white' : 'text-2')}>{d.getDate()}</div>
                   <div className="space-y-1">
                     {items.slice(0, 3).map(i => (
-                      <button key={i.id} onClick={() => setPeekId(i.id)}
-                        className="block w-full truncate rounded px-1.5 py-0.5 text-left text-[10.5px] font-medium text-white" style={{ background: i.stateColor }}>
+                      <button key={i.id} onClick={() => setPeekId(i.id)} draggable
+                        onDragStart={e => { setDragItemId(i.id); e.dataTransfer.effectAllowed = 'move' }}
+                        onDragEnd={() => setDragItemId(null)}
+                        className="block w-full cursor-grab truncate rounded px-1.5 py-0.5 text-left text-[10.5px] font-medium text-white active:cursor-grabbing" style={{ background: i.stateColor }}>
                         {i.title}
                       </button>
                     ))}

@@ -1,20 +1,20 @@
 import { useState, type FormEvent } from 'react'
+import { tw } from '../api'
 import { useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { Copy, MailPlus, Trash2 } from 'lucide-react'
-import { del, get, patch, post } from '../lib/api'
 import { useWorkspace } from '../stores/workspace'
 import { useAuth } from '../stores/auth'
 import { Avatar, Confirm, Modal, toast } from '../components/ui'
 import { timeAgo } from '../lib/utils'
-import type { MemberInfo, InviteInfo } from '../lib/types'
+import type { MemberInfo } from '../lib/types'
 
 export function MembersPage() {
-  const { slug } = useParams()
+  const { slug = '' } = useParams()
   const { current } = useWorkspace()
   const { me } = useAuth()
-  const { data: members, refetch } = useQuery({ queryKey: ['ws-members', slug], queryFn: () => get<MemberInfo[]>(`/api/v1/workspaces/${slug}/members`) })
-  const { data: invites, refetch: refetchInvites } = useQuery({ queryKey: ['ws-invites', slug], queryFn: () => get<InviteInfo[]>(`/api/v1/workspaces/${slug}/invites`) })
+  const { data: members, refetch } = useQuery({ queryKey: ['ws-members', slug], queryFn: () => tw.getApiV1WorkspacesSlugMembers(slug) })
+  const { data: invites, refetch: refetchInvites } = useQuery({ queryKey: ['ws-invites', slug], queryFn: () => tw.getApiV1WorkspacesSlugInvites(slug) })
   const [inviteOpen, setInviteOpen] = useState(false)
   const [kick, setKick] = useState<MemberInfo | null>(null)
   const isAdmin = current?.role === 'Owner' || current?.role === 'Admin'
@@ -37,7 +37,7 @@ export function MembersPage() {
               <span className="chip bg-amber-100 text-amber-700" style={{ background: '#fdf3d8', color: '#92680a' }}>Chờ chấp nhận</span>
               <span className="flex-1 text-[13px] text-2">{i.email}</span>
               <span className="text-[11px] text-3">hết hạn {timeAgo(i.expiresAt).replace('trước', 'nữa')}</span>
-              {isAdmin && <button className="text-3 hover:text-dntu-600" onClick={async () => { await del(`/api/v1/workspaces/${slug}/invites/${i.id}`); refetchInvites() }}><Trash2 size={13} /></button>}
+              {isAdmin && <button className="text-3 hover:text-dntu-600" onClick={async () => { await tw.deleteApiV1WorkspacesSlugInvitesInviteId(slug, i.id); refetchInvites() }}><Trash2 size={13} /></button>}
             </div>
           ))}
         </div>
@@ -53,7 +53,7 @@ export function MembersPage() {
             </div>
             {isAdmin && m.role !== 'Owner' ? (
               <select className="input w-auto py-1 text-xs" value={m.role}
-                onChange={async e => { await patch(`/api/v1/workspaces/${slug}/members/${m.id}`, { role: e.target.value }); refetch() }}>
+                onChange={async e => { await tw.patchApiV1WorkspacesSlugMembersMemberId(slug, m.id, { role: e.target.value }); refetch() }}>
                 <option value="Admin">Quản trị</option><option value="Member">Thành viên</option><option value="Guest">Khách</option>
               </select>
             ) : (
@@ -69,7 +69,7 @@ export function MembersPage() {
       {current?.role !== 'Owner' && (
         <button className="btn btn-outline btn-sm mt-6 text-dntu-600" onClick={async () => {
           if (!confirm('Rời khỏi workspace này?')) return
-          await post(`/api/v1/workspaces/${slug}/leave`)
+          await tw.postApiV1WorkspacesSlugLeave(slug)
           location.href = '/'
         }}>Rời workspace</button>
       )}
@@ -77,7 +77,7 @@ export function MembersPage() {
       <InviteModal open={inviteOpen} onClose={() => setInviteOpen(false)} slug={slug!} onDone={refetchInvites} />
       <Confirm open={!!kick} onClose={() => setKick(null)} title="Xóa thành viên?"
         message={`${kick?.displayName} sẽ mất quyền truy cập workspace và mọi project bên trong.`}
-        onConfirm={async () => { await del(`/api/v1/workspaces/${slug}/members/${kick!.id}`); refetch(); toast.ok('Đã xóa thành viên.') }} />
+        onConfirm={async () => { await tw.deleteApiV1WorkspacesSlugMembersMemberId(slug, kick!.id); refetch(); toast.ok('Đã xóa thành viên.') }} />
     </div>
   )
 }
@@ -91,7 +91,7 @@ function InviteModal({ open, onClose, slug, onDone }: { open: boolean; onClose: 
     e.preventDefault()
     setBusy(true)
     try {
-      await post(`/api/v1/workspaces/${slug}/invites`, { email: email.trim(), role })
+      await tw.postApiV1WorkspacesSlugInvites(slug, { email: email.trim(), role })
       toast.ok(`Đã gửi lời mời tới ${email.trim()}.`)
       setEmail('')
       onDone(); onClose()

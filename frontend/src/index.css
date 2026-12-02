@@ -149,3 +149,67 @@ body {
 .rich-text pre { background: var(--color-ink-900); color: #eef0f4; border-radius: .6rem; padding: .8rem 1rem; overflow-x: auto; margin: .6em 0; }
 .rich-text pre code { background: none; padding: 0; }
 .rich-text a { color: var(--color-dntu-600); text-decoration: underline; }
+.mention-chip { background: color-mix(in srgb, #ab1f24 10%, transparent); color: var(--color-dntu-600); border-radius: .35rem; padding: 0 .3rem; font-weight: 600; font-size: .92em; }
+.dark .mention-chip { color: #f6c3c6; }
+
+/* accessibility & polish */
+:focus-visible {
+  outline: 2px solid color-mix(in srgb, #ab1f24 70%, transparent);
+  outline-offset: 2px;
+}
+::selection { background: color-mix(in srgb, #ab1f24 22%, transparent); }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; transition-duration: .01ms !important; }
+}
+
+/* Collaborative Wiki editor — Quill được skin lại theo hệ DNTU thay vì giữ theme mặc định. */
+.collab-editor .ql-toolbar.ql-snow {
+  border: 0;
+  border-bottom: 1px solid var(--tw-border);
+  border-radius: 0;
+  padding: .45rem .6rem;
+  background: color-mix(in srgb, var(--tw-bg) 48%, var(--tw-surface));
+}
+.collab-editor .ql-container.ql-snow {
+  border: 0;
+  font-family: var(--font-sans);
+  font-size: .92rem;
+  color: var(--tw-text);
+}
+.collab-editor .ql-editor {
+  min-height: 280px;
+  padding: 1rem 1.15rem;
+  line-height: 1.7;
+}
+.collab-editor .ql-editor.ql-blank::before {
+  color: var(--tw-text-3);
+  font-style: normal;
+}
+.collab-editor .ql-snow .ql-stroke {
+  stroke: var(--tw-text-2);
+}
+.collab-editor .ql-snow .ql-fill {
+  fill: var(--tw-text-2);
+}
+.collab-editor .ql-snow .ql-picker {
+  color: var(--tw-text-2);
+}
+.collab-editor .ql-snow .ql-picker-options {
+  background: var(--tw-surface);
+  border-color: var(--tw-border);
+  color: var(--tw-text);
+}
+.collab-editor .ql-toolbar button:hover,
+.collab-editor .ql-toolbar button.ql-active,
+.collab-editor .ql-toolbar .ql-picker-label:hover,
+.collab-editor .ql-toolbar .ql-picker-item:hover {
+  color: var(--color-dntu-600);
+}
+.collab-editor .ql-toolbar button:hover .ql-stroke,
+.collab-editor .ql-toolbar button.ql-active .ql-stroke {
+  stroke: var(--color-dntu-600);
+}
+.collab-editor .ql-toolbar button:hover .ql-fill,
+.collab-editor .ql-toolbar button.ql-active .ql-fill {
+  fill: var(--color-dntu-600);
+}

@@ -1,26 +1,26 @@
 import { useState, type FormEvent } from 'react'
+import { tw } from '../api'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Clock, ExternalLink, Plus, StickyNote, Trash2 } from 'lucide-react'
-import { del, get, post } from '../lib/api'
 import { useWorkspace } from '../stores/workspace'
 import { useAuth } from '../stores/auth'
 import { Avatar, EmptyState, Modal, toast } from '../components/ui'
 import { fmtDate, priorityMeta, cx } from '../lib/utils'
-import type { HomeData } from '../lib/types'
 
 export function WorkspaceHome() {
-  const { slug } = useParams()
+  const { slug = '' } = useParams()
   const nav = useNavigate()
   const { me } = useAuth()
   const { projects } = useWorkspace()
   const qclient = useQueryClient()
   const [stickyOpen, setStickyOpen] = useState(false)
+  const [linkOpen, setLinkOpen] = useState(false)
 
-  const { data: home } = useQuery({ queryKey: ['home', slug], queryFn: () => get<HomeData>(`/api/v1/workspaces/${slug}/home`), enabled: !!slug })
-  const { data: recents } = useQuery({ queryKey: ['recents', slug], queryFn: () => get<any[]>(`/api/v1/workspaces/${slug}/recents`), enabled: !!slug })
-  const { data: stickies, refetch: refetchStickies } = useQuery({ queryKey: ['stickies', slug], queryFn: () => get<any[]>(`/api/v1/workspaces/${slug}/stickies`), enabled: !!slug })
-  const { data: links } = useQuery({ queryKey: ['quicklinks', slug], queryFn: () => get<any[]>(`/api/v1/workspaces/${slug}/quick-links`), enabled: !!slug })
+  const { data: home } = useQuery({ queryKey: ['home', slug], queryFn: () => tw.getApiV1WorkspacesSlugHome(slug), enabled: !!slug })
+  const { data: recents } = useQuery({ queryKey: ['recents', slug], queryFn: () => tw.getApiV1WorkspacesSlugRecents(slug), enabled: !!slug })
+  const { data: stickies, refetch: refetchStickies } = useQuery({ queryKey: ['stickies', slug], queryFn: () => tw.getApiV1WorkspacesSlugStickies(slug), enabled: !!slug })
+  const { data: links, refetch: refetchLinks } = useQuery({ queryKey: ['quicklinks', slug], queryFn: () => tw.getApiV1WorkspacesSlugQuickLinks(slug), enabled: !!slug })
 
   const hour = new Date().getHours()
   const greet = hour < 12 ? 'Chào buổi sáng' : hour < 18 ? 'Chào buổi chiều' : 'Chào buổi tối'
@@ -91,16 +91,24 @@ export function WorkspaceHome() {
           </div>
 
           {/* quick links */}
-          {!!links?.length && (
-            <div className="card p-5">
-              <h2 className="mb-3 flex items-center gap-2 text-[15px] font-bold text-1"><ExternalLink size={15} className="text-3" /> Liên kết nhanh</h2>
-              {links.map(l => (
-                <a key={l.id} href={l.url} target="_blank" rel="noreferrer" className="flex items-center gap-2 py-1.5 text-[13px] text-dntu-600 hover:underline">
-                  <ExternalLink size={12} /> {l.title}
-                </a>
-              ))}
+          <div className="card p-5">
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="flex items-center gap-2 text-[15px] font-bold text-1"><ExternalLink size={15} className="text-3" /> Liên kết nhanh</h2>
+              <button className="btn btn-ghost btn-sm px-1.5" onClick={() => setLinkOpen(true)} title="Thêm liên kết"><Plus size={15} /></button>
             </div>
-          )}
+            {!links?.length && <div className="text-xs text-3">Lưu tài liệu môn học, template báo cáo hoặc hệ thống nội bộ để mở nhanh.</div>}
+            {links?.map(l => (
+              <div key={l.id} className="group flex items-center gap-2 py-1.5">
+                <a href={l.url} target="_blank" rel="noreferrer" className="flex min-w-0 flex-1 items-center gap-2 text-[13px] text-dntu-600 hover:underline">
+                  <ExternalLink size={12} className="shrink-0" /> <span className="truncate">{l.title}</span>
+                </a>
+                <button className="hidden rounded p-0.5 text-3 hover:text-dntu-600 group-hover:block" title="Xóa liên kết"
+                  onClick={async () => { try { await tw.deleteApiV1WorkspacesSlugQuickLinksLid(slug, l.id); refetchLinks() } catch { toast.err('Bạn cần quyền quản trị workspace để xóa liên kết.') } }}>
+                  <Trash2 size={13} />
+                </button>
+              </div>
+            ))}
+          </div>
 
           {/* stickies */}
           <div className="card p-5">
@@ -112,7 +120,7 @@ export function WorkspaceHome() {
               {stickies?.map(s => (
                 <div key={s.id} className="group relative rounded-lg p-3 text-[13px]" style={{ background: s.color + '55' }}>
                   <button className="absolute right-1.5 top-1.5 hidden rounded p-0.5 text-3 hover:text-dntu-600 group-hover:block"
-                    onClick={async () => { await del(`/api/v1/workspaces/${slug}/stickies/${s.id}`); refetchStickies() }}>
+                    onClick={async () => { await tw.deleteApiV1WorkspacesSlugStickiesSid(slug, s.id); refetchStickies() }}>
                     <Trash2 size={13} />
                   </button>
                   <div className="font-semibold text-1">{s.title}</div>
@@ -148,7 +156,34 @@ export function WorkspaceHome() {
       )}
 
       <NewStickyModal open={stickyOpen} onClose={() => setStickyOpen(false)} slug={slug!} onSaved={() => { refetchStickies(); qclient.invalidateQueries({ queryKey: ['stickies'] }) }} />
+      <NewQuickLinkModal open={linkOpen} onClose={() => setLinkOpen(false)} slug={slug!} onSaved={refetchLinks} />
     </div>
+  )
+}
+
+function NewQuickLinkModal({ open, onClose, slug, onSaved }: { open: boolean; onClose: () => void; slug: string; onSaved: () => void }) {
+  const [title, setTitle] = useState('')
+  const [url, setUrl] = useState('')
+  async function submit(e: FormEvent) {
+    e.preventDefault()
+    try {
+      await tw.postApiV1WorkspacesSlugQuickLinks(slug, { title: title.trim(), url: url.trim() })
+      toast.ok('Đã thêm liên kết nhanh.')
+      setTitle(''); setUrl('')
+      onSaved(); onClose()
+    } catch { toast.err('Không thêm được liên kết — kiểm tra URL và quyền thành viên.') }
+  }
+  return (
+    <Modal open={open} onClose={onClose} title="Liên kết nhanh mới">
+      <form onSubmit={submit} className="space-y-3">
+        <input className="input" value={title} onChange={e => setTitle(e.target.value)} placeholder="Tên hiển thị — ví dụ: Template báo cáo" required autoFocus />
+        <input className="input" type="url" value={url} onChange={e => setUrl(e.target.value)} placeholder="https://…" required />
+        <div className="flex justify-end gap-2">
+          <button type="button" className="btn btn-outline btn-sm" onClick={onClose}>Hủy</button>
+          <button className="btn btn-primary btn-sm" disabled={!title.trim() || !url.trim()}>Thêm</button>
+        </div>
+      </form>
+    </Modal>
   )
 }
 
@@ -158,7 +193,7 @@ function NewStickyModal({ open, onClose, slug, onSaved }: { open: boolean; onClo
   const [color, setColor] = useState('#fff3cd')
   async function submit(e: FormEvent) {
     e.preventDefault()
-    await post(`/api/v1/workspaces/${slug}/stickies`, { title: title.trim(), contentHtml: content ? `<p>${content.replace(/\n/g, '<br/>')}</p>` : '', color })
+    await tw.postApiV1WorkspacesSlugStickies(slug, { title: title.trim(), contentHtml: content ? `<p>${content.replace(/\n/g, '<br/>')}</p>` : '', color })
     toast.ok('Đã lưu ghi chú.')
     setTitle(''); setContent('')
     onSaved(); onClose()
@@ -181,10 +216,10 @@ function NewStickyModal({ open, onClose, slug, onSaved }: { open: boolean; onClo
   )
 }
 
-export function RecordVisit({ type, id }: { type: string; id: string }) {
-  const { slug } = useParams()
+export function RecordVisit({ type, id }: { type: string; id: string }): null {
+  const { slug = '' } = useParams()
   const { current } = useWorkspace()
-  if (current && slug) post(`/api/v1/workspaces/${slug}/recents`, { targetType: type, targetId: id }).catch(() => {})
+  if (current && slug) tw.postApiV1WorkspacesSlugRecents(slug, { targetType: type, targetId: id }).catch(() => {})
   return null
 }
 

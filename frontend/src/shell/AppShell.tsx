@@ -1,44 +1,67 @@
+import { authApi } from '../api/auth'
+import type { NotificationItemResponse } from '../api/generated'
+import { tw } from '../api'
 import { useEffect, useState } from 'react'
 import { NavLink, Outlet, useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import {
-  Bell, ChevronDown, Home, Inbox, Layers, LogOut, Moon, Plus, Search, Settings, Sun, User, Users,
+  Activity, BarChart3, Bell, ChevronDown, FileText, FolderKanban, Home, Inbox, Keyboard, Layers, LogOut, Menu, Moon, Plus, Search, Settings, Star, Sun, User, Users,
 } from 'lucide-react'
-import { get, post } from '../lib/api'
 import { useAuth, applyTheme } from '../stores/auth'
 import { useWorkspace } from '../stores/workspace'
-import { Avatar, Dropdown, MenuItem, Spinner } from '../components/ui'
+import { Avatar, Dropdown, MenuItem, Modal, Spinner } from '../components/ui'
 import { OwlMark } from '../pages/auth/AuthLayout'
 import { cx } from '../lib/utils'
 import { CommandPalette } from './CommandPalette'
+import { useRealtime } from '../lib/realtime'
 import { CreateWorkspaceModal } from './CreateWorkspace'
-import type { AppNotification } from '../lib/types'
 import { useAbility } from '../lib/ability'
 
 export function AppShell() {
   const ability = useAbility()
-  const { slug } = useParams()
+  const { slug = '' } = useParams()
   const nav = useNavigate()
   const { me, logout, setMe } = useAuth()
   const { workspaces, current, select, loadWorkspaces, projects } = useWorkspace()
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [createWsOpen, setCreateWsOpen] = useState(false)
+  const [mobileNavOpen, setMobileNavOpen] = useState(false)
+  const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const [pendingGoKey, setPendingGoKey] = useState(false)
 
   useEffect(() => { loadWorkspaces() }, []) // eslint-disable-line
+  useRealtime(!!me)
   useEffect(() => { if (slug) select(slug) }, [slug, workspaces.length]) // eslint-disable-line
+  useEffect(() => { setMobileNavOpen(false) }, [slug])
   useEffect(() => { if (me) applyTheme(me.theme) }, [me?.theme]) // eslint-disable-line
 
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setPaletteOpen(o => !o) }
+      const t = e.target as HTMLElement | null
+      const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)
+      if (!typing && e.key === '?') { e.preventDefault(); setShortcutsOpen(true) }
+      if (!typing && current) {
+        if (e.key.toLowerCase() === 'g') { setPendingGoKey(true); window.setTimeout(() => setPendingGoKey(false), 900); return }
+        if (pendingGoKey) {
+          const dest = { h: '', m: '/my-work', i: '/intake', a: '/analytics' }[e.key.toLowerCase() as 'h' | 'm' | 'i' | 'a']
+          if (dest !== undefined) { e.preventDefault(); setPendingGoKey(false); nav(`/${current.slug}${dest}`) }
+        }
+      }
     }
     window.addEventListener('keydown', h)
     return () => window.removeEventListener('keydown', h)
-  }, [])
+  }, [pendingGoKey, current, nav])
+
+  const { data: favorites } = useQuery({
+    queryKey: ['favorites', current?.slug],
+    queryFn: () => tw.getApiV1WorkspacesSlugFavorites(current!.slug),
+    enabled: !!current?.slug,
+  })
 
   const { data: unread } = useQuery({
     queryKey: ['unread-count'],
-    queryFn: () => get<{ count: number }>('/api/v1/notifications/unread-count'),
+    queryFn: () => tw.getApiV1NotificationsUnreadCount(),
     refetchInterval: 30000,
   })
 
@@ -47,7 +70,7 @@ export function AppShell() {
     const next = me.theme === 'dark' ? 'light' : 'dark'
     applyTheme(next)
     setMe({ ...me, theme: next })
-    try { await post('/api/v1/me/theme', { theme: next }) } catch { /* ignore */ }
+    try { await authApi.updatePreferences({ theme: next }) } catch { /* ignore */ }
   }
 
   if (!current && slug) {
@@ -61,7 +84,9 @@ export function AppShell() {
   return (
     <div className="flex h-screen overflow-hidden bg-app">
       {/* ===== sidebar ===== */}
-      <aside className="flex w-[248px] shrink-0 flex-col border-r border-app bg-surface">
+      {mobileNavOpen && <button aria-label="Đóng menu" className="fixed inset-0 z-40 bg-black/45 md:hidden" onClick={() => setMobileNavOpen(false)} />}
+      <aside onClickCapture={e => { if ((e.target as HTMLElement).closest('a')) setMobileNavOpen(false) }}
+        className={cx('fixed inset-y-0 left-0 z-50 flex w-[248px] shrink-0 flex-col border-r border-app bg-surface transition-transform duration-200 md:static md:z-auto md:translate-x-0', mobileNavOpen ? 'translate-x-0' : '-translate-x-full')}>
         {/* workspace switcher */}
         <div className="border-b border-app p-3">
           <Dropdown width={248} trigger={
@@ -109,12 +134,33 @@ export function AppShell() {
             <NavLink to={`/${current.slug}/my-work`} className={({ isActive }) => cx('nav-item', isActive && 'active')}>
               <Layers size={16} /> Việc của tôi
             </NavLink>
-            <NavLink to={`/${current.slug}/intake-inbox`} className={({ isActive }) => cx('nav-item', isActive && 'active')}>
+            <NavLink to={`/${current.slug}/intake`} className={({ isActive }) => cx('nav-item', isActive && 'active')}>
               <Inbox size={16} /> Hộp thư đến
             </NavLink>
             <NavLink to={`/${current.slug}/analytics`} className={({ isActive }) => cx('nav-item', isActive && 'active')}>
-              <Users size={16} /> Phân tích
+              <BarChart3 size={16} /> Phân tích
             </NavLink>
+            <NavLink to={`/${current.slug}/activity`} className={({ isActive }) => cx('nav-item', isActive && 'active')}>
+              <Activity size={16} /> Hoạt động
+            </NavLink>
+
+            {!!favorites?.length && (
+              <>
+                <div className="mb-1 mt-4 flex items-center gap-1.5 px-2">
+                  <Star size={11} className="text-amber-500" fill="currentColor" />
+                  <span className="text-[11px] font-semibold uppercase tracking-wide text-3">Yêu thích</span>
+                </div>
+                {favorites.slice(0, 5).map(f => f.targetType === 'project' ? (
+                  <NavLink key={f.id} to={`/${current.slug}/projects/${f.targetId}`} className="nav-item">
+                    <FolderKanban size={15} className="shrink-0" /><span className="min-w-0 flex-1 truncate">{f.detail?.name ?? f.detail?.name ?? 'Project'}</span>
+                  </NavLink>
+                ) : f.targetType === 'page' && f.detail?.projectId ? (
+                  <NavLink key={f.id} to={`/${current.slug}/projects/${f.detail.projectId}?tab=pages&page=${f.targetId}`} className="nav-item">
+                    <FileText size={15} className="shrink-0" /><span className="min-w-0 flex-1 truncate">{f.detail?.name ?? f.detail?.name ?? 'Trang wiki'}</span>
+                  </NavLink>
+                ) : null)}
+              </>
+            )}
 
             <div className="mb-1 mt-5 flex items-center justify-between px-2">
               <span className="text-[11px] font-semibold uppercase tracking-wide text-3">Projects</span>
@@ -162,9 +208,10 @@ export function AppShell() {
 
       {/* ===== main ===== */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-13 shrink-0 items-center gap-3 border-b border-app bg-surface px-4 py-2.5">
+        <header className="flex h-13 shrink-0 items-center gap-2 border-b border-app bg-surface px-3 py-2.5 sm:gap-3 sm:px-4">
+          <button className="btn btn-ghost btn-sm px-2 md:hidden" title="Mở menu" onClick={() => setMobileNavOpen(true)}><Menu size={18} /></button>
           <button onClick={() => setPaletteOpen(true)}
-            className="flex w-72 items-center gap-2.5 rounded-lg border border-app bg-app px-3 py-1.5 text-[13px] text-3 transition-colors hover:border-ink-400">
+            className="flex w-40 items-center gap-2.5 rounded-lg border border-app bg-app px-3 py-1.5 text-[13px] text-3 transition-colors hover:border-ink-400 sm:w-72">
             <Search size={14} /> Tìm kiếm hoặc ra lệnh…
             <kbd className="ml-auto rounded border border-app bg-surface px-1.5 text-[10px] font-semibold text-3">Ctrl K</kbd>
           </button>
@@ -172,6 +219,7 @@ export function AppShell() {
           {current && (
             <NavLink to={`/${current.slug}/members`} className="btn btn-outline btn-sm"><Users size={14} /> Thành viên</NavLink>
           )}
+          <button className="btn btn-ghost btn-sm px-2" title="Phím tắt (?)" onClick={() => setShortcutsOpen(true)}><Keyboard size={16} /></button>
           <Dropdown align="right" width={340} trigger={
             <button className="btn btn-ghost btn-sm relative px-2">
               <Bell size={17} />
@@ -187,6 +235,23 @@ export function AppShell() {
         </main>
       </div>
 
+      <Modal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} title="Phím tắt">
+        <div className="space-y-2 text-[13px]">
+          {[
+            ['Ctrl / Cmd + K', 'Mở command palette, tìm và điều hướng'],
+            ['C', 'Tạo công việc mới khi đang ở project'],
+            ['G rồi H / M / I / A', 'Đi tới Home / My work / Intake / Analytics'],
+            ['Ctrl / Cmd + Enter', 'Gửi bình luận'],
+            ['Esc', 'Đóng modal, panel hoặc hủy nhập'],
+            ['?', 'Mở bảng phím tắt này'],
+          ].map(([key, desc]) => (
+            <div key={key} className="flex items-center gap-3 border-b border-app pb-2 last:border-0">
+              <kbd className="min-w-32 rounded-lg border border-app bg-app px-2 py-1 text-center text-[11px] font-bold text-2">{key}</kbd>
+              <span className="text-2">{desc}</span>
+            </div>
+          ))}
+        </div>
+      </Modal>
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
       <CreateWorkspaceModal open={createWsOpen} onClose={() => setCreateWsOpen(false)} />
     </div>
@@ -197,12 +262,12 @@ function NotificationPanel({ close, slug }: { close: () => void; slug?: string }
   const nav = useNavigate()
   const { data, refetch } = useQuery({
     queryKey: ['notifications-mini'],
-    queryFn: () => get<{ total: number; items: AppNotification[] }>('/api/v1/notifications?filter=unread'),
+    queryFn: () => tw.getApiV1Notifications({ filter: 'unread' }),
   })
 
-  async function open(n: AppNotification) {
+  async function open(n: NotificationItemResponse) {
     close()
-    if (!n.read) { try { await post(`/api/v1/notifications/${n.id}/read`) } catch { /* ignore */ } refetch() }
+    if (!n.read) { try { await tw.postApiV1NotificationsNidRead(n.id) } catch { /* ignore */ } refetch() }
     if (n.url) nav(n.url.startsWith('/') ? n.url : `/${slug}${n.url}`)
   }
 
@@ -210,7 +275,7 @@ function NotificationPanel({ close, slug }: { close: () => void; slug?: string }
     <div>
       <div className="flex items-center justify-between px-2.5 py-1.5">
         <span className="text-[13px] font-semibold text-1">Thông báo</span>
-        <button className="text-xs font-medium text-dntu-600 hover:underline" onClick={async () => { await post('/api/v1/notifications/mark-all-read'); refetch() }}>Đọc tất cả</button>
+        <button className="text-xs font-medium text-dntu-600 hover:underline" onClick={async () => { await tw.postApiV1NotificationsMarkAllRead(); refetch() }}>Đọc tất cả</button>
       </div>
       <div className="max-h-80 overflow-y-auto">
         {!data?.items?.length && <div className="px-3 py-6 text-center text-xs text-3">Không có thông báo mới.</div>}

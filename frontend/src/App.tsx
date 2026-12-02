@@ -1,26 +1,32 @@
-import { useEffect, useState } from 'react'
+import { Suspense, lazy, useEffect, useState } from 'react'
+import { tw } from './api'
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useNavigate } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useAuth, applyTheme } from './stores/auth'
-import { ToastHost, Spinner } from './components/ui'
+import { ToastHost, Spinner, ErrorBoundary } from './components/ui'
 import { AppShell } from './shell/AppShell'
 import LoginPage from './pages/auth/LoginPage'
 import RegisterPage from './pages/auth/RegisterPage'
 import { ForgotPasswordPage, ResetPasswordPage, VerifyEmailPage, MagicPage } from './pages/auth/MiscPages'
-import { WorkspaceHome } from './pages/HomePage'
-import { ProjectNew } from './pages/ProjectNew'
-import { ProjectPage } from './pages/ProjectPage'
-import { ItemDetailPage } from './pages/ItemDetailPage'
-import { MembersPage } from './pages/MembersPage'
-import { NotificationsPage } from './pages/NotificationsPage'
-import { InvitesPage } from './pages/InvitesPage'
-import { MyWorkPage } from './pages/MyWorkPage'
-import { AnalyticsPage } from './pages/AnalyticsPage'
-import { ProfilePage } from './pages/ProfilePage'
-import { WorkspaceSettingsPage } from './pages/WorkspaceSettingsPage'
-import { AdminPage } from './pages/AdminPage'
-import { WelcomePage } from './pages/WelcomePage'
+import { PublicSharePage } from './pages/PublicSharePage'
 import { lastWorkspace } from './lib/api'
+
+
+const WorkspaceHome = lazy(() => import('./pages/HomePage').then(m => ({ default: m.WorkspaceHome })))
+const ProjectNew = lazy(() => import('./pages/ProjectNew').then(m => ({ default: m.ProjectNew })))
+const ProjectPage = lazy(() => import('./pages/ProjectPage').then(m => ({ default: m.ProjectPage })))
+const ItemDetailPage = lazy(() => import('./pages/ItemDetailPage').then(m => ({ default: m.ItemDetailPage })))
+const MembersPage = lazy(() => import('./pages/MembersPage').then(m => ({ default: m.MembersPage })))
+const NotificationsPage = lazy(() => import('./pages/NotificationsPage').then(m => ({ default: m.NotificationsPage })))
+const InvitesPage = lazy(() => import('./pages/InvitesPage').then(m => ({ default: m.InvitesPage })))
+const MyWorkPage = lazy(() => import('./pages/MyWorkPage').then(m => ({ default: m.MyWorkPage })))
+const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage').then(m => ({ default: m.AnalyticsPage })))
+const ProfilePage = lazy(() => import('./pages/ProfilePage').then(m => ({ default: m.ProfilePage })))
+const WorkspaceSettingsPage = lazy(() => import('./pages/WorkspaceSettingsPage').then(m => ({ default: m.WorkspaceSettingsPage })))
+const AdminPage = lazy(() => import('./pages/AdminPage').then(m => ({ default: m.AdminPage })))
+const WelcomePage = lazy(() => import('./pages/WelcomePage').then(m => ({ default: m.WelcomePage })))
+const WorkspaceIntakePage = lazy(() => import('./pages/IntakeTab').then(m => ({ default: m.WorkspaceIntakePage })))
+const ActivityPage = lazy(() => import('./pages/ActivityPage').then(m => ({ default: m.ActivityPage })))
 
 const qc = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 10_000, refetchOnWindowFocus: false } } })
 
@@ -47,11 +53,9 @@ function HomeRedirect() {
   useEffect(() => {
     const last = lastWorkspace.get()
     if (last) { setTarget(`/${last}`); return }
-    import('./lib/api').then(({ get }) =>
-      get<{ slug: string }[]>('/api/v1/workspaces')
-        .then(list => setTarget(list.length ? `/${list[0].slug}` : '/invites'))
-        .catch(() => setTarget('/invites'))
-    )
+    tw.getApiV1Workspaces()
+      .then(list => setTarget(list.length ? `/${list[0].slug}` : '/invites'))
+      .catch(() => setTarget('/invites'))
   }, [])
   if (!target) return <div className="flex h-screen items-center justify-center bg-app"><Spinner size={28} /></div>
   return <Navigate to={target} replace />
@@ -61,6 +65,8 @@ export default function App() {
   return (
     <QueryClientProvider client={qc}>
       <BrowserRouter>
+        <ErrorBoundary>
+        <Suspense fallback={<div className="flex h-screen items-center justify-center bg-app"><Spinner size={28} /></div>}>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
           <Route path="/register" element={<RegisterPage />} />
@@ -68,6 +74,7 @@ export default function App() {
           <Route path="/reset-password" element={<ResetPasswordPage />} />
           <Route path="/verify-email" element={<VerifyEmailPage />} />
           <Route path="/magic" element={<MagicPage />} />
+          <Route path="/share/pages/:shareId" element={<PublicSharePage />} />
 
           <Route element={<Guard />}>
             <Route path="/welcome" element={<WelcomePage />} />
@@ -78,12 +85,14 @@ export default function App() {
               <Route path="/:slug" element={<WorkspaceHome />} />
               <Route path="/:slug/my-work" element={<MyWorkPage />} />
               <Route path="/:slug/analytics" element={<AnalyticsPage />} />
+              <Route path="/:slug/activity" element={<ActivityPage />} />
               <Route path="/:slug/members" element={<MembersPage />} />
               <Route path="/:slug/notifications" element={<NotificationsPage />} />
               <Route path="/:slug/settings" element={<WorkspaceSettingsPage />} />
               <Route path="/:slug/projects/new" element={<ProjectNew />} />
               <Route path="/:slug/projects/:pid" element={<ProjectPage />} />
               <Route path="/:slug/projects/:pid/items/:iid" element={<ItemDetailPage />} />
+              <Route path="/:slug/intake" element={<WorkspaceIntakePage />} />
               <Route path="/:slug/intake-inbox" element={<Navigate to="../intake" replace />} />
             </Route>
           </Route>
@@ -93,6 +102,8 @@ export default function App() {
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+        </Suspense>
+        </ErrorBoundary>
         <ToastHost />
       </BrowserRouter>
     </QueryClientProvider>

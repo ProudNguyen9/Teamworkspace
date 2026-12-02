@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Component, useEffect, useRef, useState, type ReactNode } from 'react'
 import { create } from 'zustand'
 import { X } from 'lucide-react'
 import { cx, initials } from '../lib/utils'
@@ -149,4 +149,25 @@ export function PriorityBadge({ value }: { value: string }) {
   const [label, color] = meta[value] ?? meta.None
   if (value === 'None') return null
   return <span className="chip" style={{ background: color + '1c', color }}><span className="h-1.5 w-1.5 rounded-full" style={{ background: color }} />{label}</span>
+}
+
+
+// ---------- error boundary toàn cục ----------
+export class ErrorBoundary extends Component<{ children: ReactNode }, { error?: Error }> {
+  override state: { error?: Error } = {}
+  static getDerivedStateFromError(error: Error) { return { error } }
+  override componentDidCatch(error: Error) { console.error('UI crash', error) }
+  override render() {
+    if (!this.state.error) return this.props.children
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-app p-6">
+        <div className="card max-w-md p-6 text-center">
+          <div className="font-display text-lg font-bold text-1">Có lỗi giao diện xảy ra</div>
+          <p className="mt-2 text-sm text-2">Cú DNTU đã ghi nhận sự cố. Hãy tải lại trang; nếu lỗi lặp lại, hãy báo cho quản trị viên.</p>
+          <pre className="mt-3 max-h-28 overflow-auto rounded-lg bg-app p-2 text-left font-mono text-[11px] text-3">{this.state.error.message}</pre>
+          <button className="btn btn-primary btn-sm mt-4" onClick={() => location.reload()}>Tải lại trang</button>
+        </div>
+      </div>
+    )
+  }
 }

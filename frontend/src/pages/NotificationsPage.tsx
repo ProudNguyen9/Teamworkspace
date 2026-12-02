@@ -1,11 +1,11 @@
 import { useState } from 'react'
+import type { NotificationItemResponse } from '../api/generated'
+import { tw } from '../api'
 import { useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { Archive, ArchiveRestore, Check } from 'lucide-react'
-import { get, post } from '../lib/api'
 import { EmptyState, cx } from '../components/ui'
 import { timeAgo } from '../lib/utils'
-import type { AppNotification } from '../lib/types'
 
 export function NotificationsPage() {
 
@@ -13,11 +13,11 @@ export function NotificationsPage() {
   const [filter, setFilter] = useState('')
   const { data, refetch } = useQuery({
     queryKey: ['notifications', filter],
-    queryFn: () => get<{ total: number; items: AppNotification[] }>(`/api/v1/notifications${filter ? `?filter=${filter}` : ''}`),
+    queryFn: () => tw.getApiV1Notifications({ filter }),
   })
 
-  async function open(n: AppNotification) {
-    if (!n.read) { await post(`/api/v1/notifications/${n.id}/read`); refetch() }
+  async function open(n: NotificationItemResponse) {
+    if (!n.read) { await tw.postApiV1NotificationsNidRead(n.id); refetch() }
     if (n.url) nav(n.url)
   }
 
@@ -31,7 +31,7 @@ export function NotificationsPage() {
               className={cx('rounded-md px-2.5 py-1 text-xs font-medium', filter === v ? 'bg-dntu-600 text-white' : 'text-2 hover:text-1')}>{l}</button>
           ))}
         </div>
-        <button className="btn btn-outline btn-sm" onClick={async () => { await post('/api/v1/notifications/mark-all-read'); refetch() }}><Check size={13} /> Đọc tất cả</button>
+        <button className="btn btn-outline btn-sm" onClick={async () => { await tw.postApiV1NotificationsMarkAllRead(); refetch() }}><Check size={13} /> Đọc tất cả</button>
       </div>
 
       {!data?.items?.length && <EmptyState title="Không có thông báo" hint="Thông báo xuất hiện khi bạn được giao việc, có bình luận mới hoặc được mời vào workspace." />}
@@ -44,11 +44,11 @@ export function NotificationsPage() {
               <div className="mt-0.5 text-[11px] text-3">{timeAgo(n.createdAt)}</div>
             </button>
             {n.read
-              ? <button className="btn btn-ghost btn-sm px-1.5" title="Đánh dấu chưa đọc" onClick={async () => { await post(`/api/v1/notifications/${n.id}/read?unread=true`); refetch() }}><Check size={13} /></button>
-              : <button className="btn btn-ghost btn-sm px-1.5" title="Đánh dấu đã đọc" onClick={async () => { await post(`/api/v1/notifications/${n.id}/read`); refetch() }}><Check size={13} className="text-mint-600" /></button>}
+              ? <button className="btn btn-ghost btn-sm px-1.5" title="Đánh dấu chưa đọc" onClick={async () => { await tw.postApiV1NotificationsNidRead(n.id, { unread: true }); refetch() }}><Check size={13} /></button>
+              : <button className="btn btn-ghost btn-sm px-1.5" title="Đánh dấu đã đọc" onClick={async () => { await tw.postApiV1NotificationsNidRead(n.id); refetch() }}><Check size={13} className="text-mint-600" /></button>}
             {filter === 'archived'
-              ? <button className="btn btn-ghost btn-sm px-1.5" onClick={async () => { await post(`/api/v1/notifications/${n.id}/archive?restore=true`); refetch() }}><ArchiveRestore size={13} /></button>
-              : <button className="btn btn-ghost btn-sm px-1.5" onClick={async () => { await post(`/api/v1/notifications/${n.id}/archive`); refetch() }}><Archive size={13} /></button>}
+              ? <button className="btn btn-ghost btn-sm px-1.5" onClick={async () => { await tw.postApiV1NotificationsNidArchive(n.id, { restore: true }); refetch() }}><ArchiveRestore size={13} /></button>
+              : <button className="btn btn-ghost btn-sm px-1.5" onClick={async () => { await tw.postApiV1NotificationsNidArchive(n.id); refetch() }}><Archive size={13} /></button>}
           </div>
         ))}
       </div>

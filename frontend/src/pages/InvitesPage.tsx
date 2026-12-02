@@ -1,11 +1,10 @@
 import { useNavigate } from 'react-router-dom'
+import { tw } from '../api'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
-import { get, post } from '../lib/api'
 import { EmptyState, toast } from '../components/ui'
 import { OwlMark } from './auth/AuthLayout'
 import { timeAgo } from '../lib/utils'
-import type { InviteInfo } from '../lib/types'
 import { useWorkspace } from '../stores/workspace'
 import { CreateWorkspaceModal } from '../shell/CreateWorkspace'
 
@@ -13,18 +12,18 @@ import { CreateWorkspaceModal } from '../shell/CreateWorkspace'
 export function InvitesPage() {
   const nav = useNavigate()
   const { loadWorkspaces } = useWorkspace()
-  const { data: invites, refetch } = useQuery({ queryKey: ['my-invites'], queryFn: () => get<InviteInfo[]>('/api/v1/invites') })
+  const { data: invites, refetch } = useQuery({ queryKey: ['my-invites'], queryFn: () => tw.getApiV1Invites() })
   const [busy, setBusy] = useState('')
   const [createOpen, setCreateOpen] = useState(false)
 
   async function respond(token: string, accept: boolean) {
     setBusy(token)
     try {
-      const res = await post<{ accepted: boolean }>('/api/v1/invites/respond', { token, accept })
+      const res = await tw.postApiV1InvitesRespond({ token, accept })
       if (res.accepted) {
         toast.ok('Đã tham gia workspace!')
         await loadWorkspaces()
-        const list = await get<{ slug: string }[]>('/api/v1/workspaces')
+        const list = await tw.getApiV1Workspaces()
         const ws = list[0]
         if (ws) { nav(`/${ws.slug}`); return }
       } else toast.info('Đã từ chối lời mời.')

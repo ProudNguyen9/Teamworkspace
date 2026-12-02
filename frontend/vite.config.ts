@@ -9,6 +9,7 @@ export default defineConfig({
     proxy: {
       '/api': { target: 'http://localhost:5215', changeOrigin: true },
       '/openapi': { target: 'http://localhost:5215', changeOrigin: true },
+      '/hubs': { target: 'http://localhost:5215', changeOrigin: true, ws: true },
     },
   },
 })

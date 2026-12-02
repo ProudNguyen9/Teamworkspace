@@ -1,6 +1,8 @@
 import { create } from 'zustand'
-import { get, post, loadTokens, saveTokens } from '../lib/api'
+import { saveTokens } from '../lib/api'
+import { authApi } from '../api/auth'
 import type { Me } from '../lib/types'
+import type { MeResponse } from '../api/generated'
 
 interface AuthState {
   me: Me | null
@@ -14,14 +16,23 @@ interface AuthState {
   setMe: (me: Me | null) => void
 }
 
+function toMe(r: MeResponse): Me {
+  const p = (r as any).profile
+  return {
+    id: r.id, email: r.email, displayName: r.displayName, avatarUrl: r.avatarUrl,
+    kind: (r as any).accountKind, studentCode: r.studentCode, lecturerCode: r.lecturerCode,
+    theme: p?.theme ?? 'system', language: p?.language ?? 'vi', timezone: p?.timezone ?? 'Asia/Ho_Chi_Minh',
+    isOnboarded: p?.isOnboarded ?? false, isSystemAdmin: (r as any).isSystemAdmin,
+  }
+}
+
 export const useAuth = create<AuthState>((set, getState) => ({
   me: null, loading: false, ready: false,
 
   async login(identifier, password) {
     set({ loading: true })
     try {
-      const tokens = await post<{ accessToken: string; refreshToken: string; expiresAt: string }>('/api/v1/auth/login', { email: identifier, password })
-      saveTokens(tokens)
+      saveTokens(await authApi.login(identifier, password))
       await getState().loadMe()
     } finally { set({ loading: false }) }
   },
@@ -29,35 +40,25 @@ export const useAuth = create<AuthState>((set, getState) => ({
   async loginWithGoogle(credential) {
     set({ loading: true })
     try {
-      const tokens = await post<any>('/api/v1/auth/google', { credential })
-      saveTokens(tokens)
+      saveTokens(await authApi.loginWithGoogle(credential))
       await getState().loadMe()
     } finally { set({ loading: false }) }
   },
 
   async consumeMagic(token) {
-    const tokens = await post<any>('/api/v1/auth/magic-link/verify', { refreshToken: token })
-    saveTokens(tokens)
+    saveTokens(await authApi.magicLinkVerify(token))
     await getState().loadMe()
   },
 
   async logout() {
-    const t = loadTokens()
-    try { if (t?.refreshToken) await post('/api/v1/auth/logout', { refreshToken: t.refreshToken }) } catch { /* ignore */ }
+    try { await authApi.logout() } catch { /* ignore */ }
     saveTokens(null)
     set({ me: null })
   },
 
   async loadMe() {
     try {
-      const r = await get<any>('/api/v1/auth/me')
-      const me: Me = {
-        id: r.id, email: r.email, displayName: r.displayName, avatarUrl: r.avatarUrl,
-        kind: r.accountKind, studentCode: r.studentCode, lecturerCode: r.lecturerCode,
-        theme: r.profile?.theme ?? 'system', language: r.profile?.language ?? 'vi', timezone: r.profile?.timezone ?? 'Asia/Ho_Chi_Minh',
-        isOnboarded: r.profile?.isOnboarded ?? false, isSystemAdmin: r.isSystemAdmin,
-      }
-      set({ me, ready: true })
+      set({ me: toMe(await authApi.me()), ready: true })
     } catch {
       set({ me: null, ready: true })
     }

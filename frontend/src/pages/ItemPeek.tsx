@@ -1,9 +1,8 @@
 import { useState, type FormEvent } from 'react'
+import { tw } from '../api'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ExternalLink, Maximize2, X } from 'lucide-react'
-import { get, post, qs } from '../lib/api'
 import { Spinner } from '../components/ui'
-import type { ItemDetail, PagedResult, ItemSummary } from '../lib/types'
 import { ItemEditor } from './ItemEditor'
 
 // Panel peek bên phải — xem/sửa nhanh công việc không rời board
@@ -12,11 +11,11 @@ export function ItemPeek({ slug, pid, itemId, onClose, onChanged, onOpenFull }: 
 }) {
   const { data: item, refetch } = useQuery({
     queryKey: ['item', itemId],
-    queryFn: () => get<ItemDetail>(`/api/v1/workspaces/${slug}/projects/${pid}/items/${itemId}`),
+    queryFn: () => tw.getApiV1WorkspacesSlugProjectsPidItemsIid(slug, pid, itemId),
   })
   const { data: subtasks } = useQuery({
     queryKey: ['subtasks', itemId],
-    queryFn: () => get<PagedResult<ItemSummary>>(`/api/v1/workspaces/${slug}/projects/${pid}/items${qs({ parentId: itemId, includeSubtasks: true })}`),
+    queryFn: () => tw.getApiV1WorkspacesSlugProjectsPidItems(slug, pid, { parentId: itemId, includeSubtasks: true }),
   })
 
   async function changed() { await refetch(); onChanged() }
@@ -57,7 +56,7 @@ function SubtaskAdd({ slug, pid, parentId, onDone }: { slug: string; pid: string
   async function submit(e: FormEvent) {
     e.preventDefault()
     if (!title.trim()) return
-    await post(`/api/v1/workspaces/${slug}/projects/${pid}/items`, { title: title.trim(), parentId })
+    await tw.postApiV1WorkspacesSlugProjectsPidItems(slug, pid, { title: title.trim(), parentId })
     setTitle('')
     qclient.invalidateQueries({ queryKey: ['subtasks', parentId] })
     onDone()

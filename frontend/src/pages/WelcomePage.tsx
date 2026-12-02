@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { post } from '../lib/api'
+import { authApi } from '../api/auth'
 import { useAuth } from '../stores/auth'
 import { OwlMark } from './auth/AuthLayout'
 import { cx } from '../lib/utils'
@@ -28,7 +28,7 @@ export function WelcomePage() {
   async function finish() {
     setBusy(true)
     try {
-      await post('/api/v1/me/onboarding', { useCase, goals, completed: true })
+      await authApi.completeOnboarding(useCase, goals)
       await loadMe()
       nav('/', { replace: true })
     } finally { setBusy(false) }

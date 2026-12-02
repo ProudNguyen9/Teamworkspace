@@ -21,6 +21,34 @@ async function api(method, path, body, token, raw) {
   return { status: res.status, data: data?.data !== undefined ? data.data : data }
 }
 
+async function realtimeRelayCheck(pageId, token, outsiderToken) {
+  try {
+    const { createRequire } = require('module')
+    const req = createRequire(__dirname + '/../frontend/package.json')
+    const signalR = req('@microsoft/signalr')
+    const url = BASE + '/hubs/notifications?access_token=' + encodeURIComponent(token)
+    const mk = () => new signalR.HubConnectionBuilder().withUrl(url, { transport: signalR.HttpTransportType.WebSockets }).build()
+    const c1 = mk(), c2 = mk()
+    let received = null
+    c2.on('event', (kind, payload) => { if (kind === 'page-update' && payload?.pageId === pageId) received = payload })
+    await c1.start(); await c2.start()
+    await c1.invoke('JoinPage', pageId, 'E2E Admin', null)
+    await c2.invoke('JoinPage', pageId, 'E2E Admin tab 2', null)
+    const update = Buffer.from('crdt-update-e2e').toString('base64')
+    await c1.invoke('BroadcastPageUpdate', pageId, update)
+    for (let i = 0; i < 30 && !received; i++) await new Promise(r => setTimeout(r, 100))
+    let deniedForNonMember = null
+    if (outsiderToken) {
+      const outsider = new signalR.HubConnectionBuilder().withUrl(BASE + '/hubs/notifications?access_token=' + encodeURIComponent(outsiderToken), { transport: signalR.HttpTransportType.WebSockets }).build()
+      await outsider.start()
+      deniedForNonMember = await outsider.invoke('JoinPage', pageId, 'Outsider', null).catch(() => null)
+      await outsider.stop().catch(() => {})
+    }
+    await c1.stop().catch(() => {}); await c2.stop().catch(() => {})
+    return { ok: received?.update === update, deniedForNonMember, detail: received ? 'received' : 'timeout' }
+  } catch (e) { return { ok: false, detail: String(e?.message ?? e) } }
+}
+
 async function main() {
   // ---- auth ----
   const login = await api('POST', '/api/v1/auth/login', { email: 'admin@teamworkspace.local', password: 'TeamWorkspace.Test#2026' })
@@ -70,6 +98,16 @@ async function main() {
   const i2 = it2.data?.id
 
   check('identifier DAE-n', /DAE-\d/.test(it1.data?.key ?? ''), JSON.stringify(it1.data).slice(0, 150))
+
+  const draft = await api('POST', pjBase + '/items', { title: 'Draft E2E', stateId: stTodo?.id, isDraft: true }, tk)
+  check('create draft item', draft.status < 300, 'status ' + draft.status)
+  const draftId = draft.data?.id
+  const normalList = await api('GET', pjBase + '/items?pageSize=200', null, tk)
+  check('draft hidden from normal list', normalList.status === 200 && !normalList.data?.items?.some?.(x => x.id === draftId))
+  const draftList = await api('GET', pjBase + '/items?drafts=true&pageSize=200', null, tk)
+  check('draft visible in drafts list', draftList.status === 200 && draftList.data?.items?.some?.(x => x.id === draftId))
+  const publishDraft = await api('PATCH', pjBase + '/items/' + draftId, { isDraft: false }, tk)
+  check('publish draft item', publishDraft.status < 300, 'status ' + publishDraft.status)
 
   // update item full fields
   const upd = await api('PATCH', `${pjBase}/items/${i1}`, {
@@ -121,6 +159,8 @@ async function main() {
   // subscribe
   const sub = await api('POST', `${pjBase}/items/${i1}/subscribe`, {}, tk)
   check('subscribe item', sub.status < 300, 'status ' + sub.status)
+  const subFilter = await api('GET', `${pjBase}/items?subscriberId=${me.data.id}&includeSubtasks=true`, null, tk)
+  check('subscriber filter items', subFilter.status === 200 && subFilter.data?.items?.some?.(x => x.id === i1), 'status ' + subFilter.status)
 
   // activity
   const act = await api('GET', `${pjBase}/items/${i1}/activity`, null, tk)
@@ -144,6 +184,16 @@ async function main() {
   const csvRes = await fetch(`${BASE}/api/v1/workspaces/${slug}/projects/${pid}/export`, { headers: { Authorization: 'Bearer ' + tk } })
   check('export CSV', csvRes.status === 200 && (csvRes.headers.get('content-type') ?? '').includes('csv'), 'status ' + csvRes.status + ' ct ' + csvRes.headers.get('content-type'))
 
+  // ---- import csv ----
+  const imp = await api('POST', `${pjBase}/import`, { csv: 'title,state,priority\n"Việc import 1",,High\n"Việc import, có phẩy",,Low\n,,\n"Việc import 2",,Medium' }, tk)
+  check('import CSV', imp.status === 200 && imp.data?.created === 3, 'status ' + imp.status + ' created ' + imp.data?.created + ' errors ' + JSON.stringify(imp.data?.errors))
+  const impBad = await api('POST', `${pjBase}/import`, { csv: '' }, tk)
+  check('import CSV rỗng bị từ chối', impBad.status === 400, 'status ' + impBad.status)
+
+  // ---- workspace activity ----
+  const actRes = await api("GET", `/api/v1/workspaces/${slug}/activity`, null, tk)
+  check("workspace activity", actRes.status === 200 && Array.isArray(actRes.data) && actRes.data.length > 0 && !!actRes.data[0].itemKey, "status " + actRes.status)
+
   // ---- sprints ----
   const sp = await api('POST', pjBase + '/sprints', { name: 'Sprint 1', startDate: '2026-01-01', endDate: '2026-01-14' }, tk)
   check('create sprint', sp.status < 300)
@@ -154,6 +204,8 @@ async function main() {
   check('assign item to sprint', spAdd.status < 300, 'status ' + spAdd.status)
   const spTrans = await api('POST', `${pjBase}/sprints/${spId}/transfer`, { targetSprintId: sp2Id }, tk)
   check('transfer sprint items', spTrans.status < 300, 'status ' + spTrans.status)
+  const bd = await api('GET', `${pjBase}/sprints/${sp2Id}/burndown`, null, tk)
+  check('sprint burndown', bd.status === 200 && Array.isArray(bd.data?.days) && bd.data.days.length > 1, 'status ' + bd.status)
   
   // ---- modules ----
   const md = await api('POST', pjBase + '/modules', { name: 'Module A' }, tk)
@@ -161,6 +213,10 @@ async function main() {
   const mdId = md.data?.id
   const mdAdd = await api('POST', `${pjBase}/modules/${mdId}/items`, { add: [i1], remove: [] }, tk)
   check('assign item to module', mdAdd.status < 300, 'status ' + mdAdd.status)
+  const mdItems = await api('GET', `${pjBase}/modules/${mdId}/items`, null, tk)
+  check('module items list', mdItems.status === 200 && mdItems.data?.some?.(x => x.id === i1), 'status ' + mdItems.status)
+  const mdLink = await api('POST', `${pjBase}/modules/${mdId}/links`, { title: 'Tài liệu module', url: 'https://example.com/spec' }, tk)
+  check('module link add', mdLink.status < 300, 'status ' + mdLink.status)
 
   // ---- pages ----
   const pg = await api('POST', pjBase + '/pages', { title: 'Tài liệu E2E' }, tk)
@@ -169,9 +225,40 @@ async function main() {
   const pgUpd = await api('PATCH', `${pjBase}/pages/${pgId}`, { contentHtml: '<h1>Nội dung wiki</h1>' }, tk)
   check('update page content', pgUpd.status < 300, 'status ' + pgUpd.status)
   const pgVer = await api('GET', `${pjBase}/pages/${pgId}/versions`, null, tk)
-  check('page versions', pgVer.status === 200 || pgVer.status === 404, 'status ' + pgVer.status)
-  const pgFav = await api('POST', `${pjBase}/pages/${pgId}/favorite`, {}, tk)
-  check('favorite page', pgFav.status < 300 || pgFav.status === 404, 'status ' + pgFav.status)
+  check('page versions', pgVer.status === 200 && Array.isArray(pgVer.data), 'status ' + pgVer.status)
+  const pgFav = await api('POST', `/api/v1/workspaces/${slug}/favorites`, { targetType: 'page', targetId: pgId }, tk)
+  check('favorite page', pgFav.status === 200, 'status ' + pgFav.status)
+  const pgLock = await api('PATCH', `${pjBase}/pages/${pgId}`, { isLocked: true }, tk)
+  check('lock page', pgLock.status === 204 || pgLock.status === 200, 'status ' + pgLock.status)
+  const pgLockedEdit = await api('PATCH', `${pjBase}/pages/${pgId}`, { contentHtml: '<p>Không được lưu</p>' }, tk)
+  check('locked page rejects edit', pgLockedEdit.status === 400, 'status ' + pgLockedEdit.status)
+  const pgUnlock = await api('PATCH', `${pjBase}/pages/${pgId}`, { isLocked: false }, tk)
+  check('unlock page', pgUnlock.status === 204 || pgUnlock.status === 200, 'status ' + pgUnlock.status)
+  const collabBefore = await api('GET', `${pjBase}/pages/${pgId}`, null, tk)
+  const baseRevision = collabBefore.data?.collabRevision ?? 0
+  const collabState1 = Buffer.from('crdt-state-v1').toString('base64')
+  const cs1 = await api('PUT', `${pjBase}/pages/${pgId}/collab-state`, { collabState: collabState1, baseRevision, contentHtml: '<p>CRDT state v1</p>' }, tk)
+  check('page collab state save', cs1.status === 200 && cs1.data?.revision === baseRevision + 1, 'status ' + cs1.status + ' body ' + JSON.stringify(cs1.data))
+  const csStale = await api('PUT', `${pjBase}/pages/${pgId}/collab-state`, { collabState: collabState1, baseRevision, contentHtml: '<p>stale</p>' }, tk)
+  check('page collab stale revision conflict', csStale.status === 409, 'status ' + csStale.status)
+  const collabState2 = Buffer.from('crdt-state-v2').toString('base64')
+  const cs2 = await api('PUT', `${pjBase}/pages/${pgId}/collab-state`, { collabState: collabState2, baseRevision: baseRevision + 1, contentHtml: '<p>CRDT state v2</p>' }, tk)
+  check('page collab state retry after merge', cs2.status === 200 && cs2.data?.revision === baseRevision + 2, 'status ' + cs2.status)
+  const pgDetail = await api('GET', `${pjBase}/pages/${pgId}`, null, tk)
+  check('page detail exposes collab state', pgDetail.status === 200 && pgDetail.data?.collabRevision === baseRevision + 2 && pgDetail.data?.collabState === collabState2, 'status ' + pgDetail.status + ' rev ' + pgDetail.data?.collabRevision)
+
+  const rt = await realtimeRelayCheck(pgId, tk, tk2)
+  check('wiki realtime editing relay', rt.ok, rt.detail)
+  check('wiki realtime blocks non-member', rt.deniedForNonMember === false, 'join result ' + rt.deniedForNonMember)
+
+  const pgShare = await api('POST', `${pjBase}/pages/${pgId}/share?enable=true`, {}, tk)
+  check('enable page share', pgShare.status === 200 && !!pgShare.data?.shareId, 'status ' + pgShare.status)
+  if (pgShare.data?.shareId) {
+    const pub = await api('GET', `/api/v1/public/pages/${pgShare.data.shareId}`, null, null)
+    check('public shared page', pub.status === 200 && pub.data?.title === 'Tài liệu E2E', 'status ' + pub.status)
+  }
+  const pgUnshare = await api('POST', `${pjBase}/pages/${pgId}/share?enable=false`, {}, tk)
+  check('disable page share', pgUnshare.status === 200 && pgUnshare.data?.enabled === false, 'status ' + pgUnshare.status)
 
   // ---- intake ----
   const ink = await api('POST', pjBase + '/intake', { title: 'Yêu cầu từ ngoài', descriptionHtml: '<p>test</p>' }, tk)
@@ -203,22 +290,39 @@ async function main() {
   // ---- search / analytics / home ----
   const srch = await api('GET', `/api/v1/workspaces/${slug}/search?q=Task`, null, tk)
   check('search', srch.status === 200)
+  const pgSearch = await api('GET', `/api/v1/workspaces/${slug}/search/pages?q=Tài liệu`, null, tk)
+  check('search wiki pages', pgSearch.status === 200 && pgSearch.data?.some?.(x => x.id === pgId), 'status ' + pgSearch.status)
   const ana = await api('GET', `/api/v1/workspaces/${slug}/analytics`, null, tk)
-  check('workspace analytics', ana.status === 200)
+  check('workspace analytics', ana.status === 200 && typeof ana.data?.totalItems === 'number' && Array.isArray(ana.data?.byState) && Array.isArray(ana.data?.velocity) && Array.isArray(ana.data?.workload), 'status ' + ana.status + ' keys ' + Object.keys(ana.data ?? {}).join(','))
+  const pan = await api('GET', `/api/v1/workspaces/${slug}/projects/${pid}/analytics`, null, tk)
+  check('project analytics shape', pan.status === 200 && typeof pan.data?.totalItems === 'number' && Array.isArray(pan.data?.byPriority), 'status ' + pan.status)
+  const esc = await api('PATCH', `/api/v1/workspaces/${slug}/projects/${pid}`, { estimateScale: 'Fibonacci' }, tk)
+  check('estimate scale patch', esc.status < 300, 'status ' + esc.status)
+  const plist = await api('GET', `/api/v1/workspaces/${slug}/projects?includeArchived=true`, null, tk)
+  check('estimate scale persisted', plist.status === 200 && plist.data?.find?.(x => x.id === pid)?.estimateScale === 'Fibonacci', 'status ' + plist.status + ' scale ' + plist.data?.find?.(x => x.id === pid)?.estimateScale)
   const home = await api('GET', `/api/v1/workspaces/${slug}/home`, null, tk)
   check('home data', home.status === 200)
+  const wsCsvRes = await fetch(BASE + '/api/v1/workspaces/' + slug + '/export', { headers: { Authorization: 'Bearer ' + tk } })
+  const wsCsvText = await wsCsvRes.text()
+  check('workspace csv export', wsCsvRes.status === 200 && wsCsvText.includes('project_key,project_name,item_key'), 'status ' + wsCsvRes.status)
+  const adm = await api('GET', '/api/v1/admin/overview', null, tk)
+  check('admin overview shape', adm.status === 200 && typeof adm.data?.totalUsers === 'number' && typeof adm.data?.totalWorkspaces === 'number', 'status ' + adm.status + ' keys ' + Object.keys(adm.data ?? {}).join(','))
 
   // ---- webhooks ----
-  const wh = await api('POST', `/api/v1/workspaces/${slug}/webhooks`, { url: 'https://example.com/hook', events: ['item.created'] }, tk)
-  check('create webhook', wh.status < 300, 'status ' + wh.status)
+  const wh = await api('POST', `/api/v1/workspaces/${slug}/webhooks`, { url: 'https://example.com/hook', onItemCreated: true, onItemUpdated: true }, tk)
+  check('create webhook', wh.status < 300 && !!wh.data?.secret, 'status ' + wh.status)
+  if (wh.data?.id) {
+    const whd = await api('GET', `/api/v1/workspaces/${slug}/webhooks/${wh.data.id}/deliveries`, null, tk)
+    check('webhook deliveries endpoint', whd.status === 200 && Array.isArray(whd.data), 'status ' + whd.status)
+  }
 
   // ---- api tokens ----
   const tok = await api('POST', `/api/v1/workspaces/${slug}/api-tokens`, { name: 'e2e token' }, tk)
   check('create api token', tok.status < 300, 'status ' + tok.status)
   const extTok = tok.data?.token ?? tok.data?.plainToken
   if (extTok) {
-    const ext = await api('GET', `/api/v1/workspaces/${slug}/projects`, null, extTok)
-    check('external api token works', ext.status === 200 || ext.status === 401, 'status ' + ext.status)
+    const ext = await api('GET', `/openapi/v1/workspaces/${slug}/work-items?projectId=${pid}`, null, extTok)
+    check('external api token works', ext.status === 200 && Array.isArray(ext.data), 'status ' + ext.status)
   }
 
   // ---- cross-user invite ----
@@ -231,6 +335,16 @@ async function main() {
       const acp = await api('POST', '/api/v1/invites/respond', { token: inv1.token, accept: true }, tk2)
       check('accept invite cross-user', acp.status < 300, 'status ' + acp.status)
     } else check('accept invite cross-user', false, 'no token in invite list')
+  }
+
+  // mention notification (user2 vừa join, admin nhắc tới user2 trong comment)
+  if (tk2) {
+    const mc = await api('POST', `${pjBase}/items/${i1}/comments`, { bodyHtml: '<p>nhờ @student1@teamworkspace.local xem giúp</p>' }, tk)
+    check('comment with mention', mc.status < 300, 'status ' + mc.status)
+    await new Promise(r => setTimeout(r, 800))
+    const notifs = await api('GET', '/api/v1/notifications', null, tk2)
+    const hasMention = notifs.data?.items?.some?.(n => n.kind === "mention")
+    check('mention notification received', !!hasMention, 'kinds: ' + (notifs.data?.map?.(n => n.kind).join(',') ?? 'none'))
   }
 
   // leave workspace (user2)

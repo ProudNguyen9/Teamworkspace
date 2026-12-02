@@ -1,16 +1,22 @@
 import { useMemo, useState } from 'react'
+import { tw } from '../api'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { get, qs } from '../lib/api'
-import type { ItemSummary, PagedResult } from '../lib/types'
+import { toast } from '../components/ui'
+import type { ItemSummary } from '../lib/types'
 import { ItemPeek } from './ItemPeek'
 
 // Timeline đơn giản — thanh ngang theo ngày bắt đầu/hạn hoàn thành
 export function GanttTab({ slug, pid }: { slug: string; pid: string }) {
   const qclient = useQueryClient()
   const [peekId, setPeekId] = useState<string | null>(null)
+  const [dragVisual, setDragVisual] = useState<{ id: string; dx: number; mode: 'move' | 'start' | 'end' } | null>(null)
   const { data } = useQuery({
     queryKey: ['items-gantt', pid],
-    queryFn: () => get<PagedResult<ItemSummary>>(`/api/v1/workspaces/${slug}/projects/${pid}/items${qs({ pageSize: 200 })}`),
+    queryFn: () => tw.getApiV1WorkspacesSlugProjectsPidItems(slug, pid, { pageSize: 200 }),
+  })
+  const { data: relations } = useQuery({
+    queryKey: ['project-relations', pid],
+    queryFn: () => tw.getApiV1WorkspacesSlugProjectsPidRelations(slug, pid),
   })
 
   const { rows, start, totalDays } = useMemo(() => {
@@ -44,6 +50,95 @@ export function GanttTab({ slug, pid }: { slug: string; pid: string }) {
 
   const todayOff = (Date.now() - start.getTime()) / 86400000
   const DAY = 26 // px mỗi ngày
+  const ROW_H = 36
+
+
+  function shiftIso(iso: string, days: number) {
+    const d = new Date(iso + 'T00:00:00')
+    d.setDate(d.getDate() + days)
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0')
+  }
+
+  async function applyDateShift(item: ItemSummary, days: number) {
+    try {
+      await tw.patchApiV1WorkspacesSlugProjectsPidItemsIid(slug, pid, item.id, {
+        startDate: item.startDate ? shiftIso(item.startDate, days) : undefined,
+        dueDate: item.dueDate ? shiftIso(item.dueDate, days) : undefined,
+      })
+      qclient.invalidateQueries({ queryKey: ['items-gantt', pid] })
+      toast.ok('Đã cập nhật mốc thời gian.')
+    } catch { toast.err('Không cập nhật được timeline.') }
+  }
+
+  function beginDragBar(e: React.PointerEvent, item: ItemSummary) {
+    if (e.button !== 0) return
+    e.preventDefault()
+    const startX = e.clientX
+    let dx = 0
+    const move = (ev: PointerEvent) => {
+      dx = ev.clientX - startX
+      setDragVisual({ id: item.id, dx, mode: 'move' })
+    }
+    const up = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      setDragVisual(null)
+      if (Math.abs(dx) < 4) { setPeekId(item.id); return }
+      const days = Math.round(dx / DAY)
+      if (days !== 0) void applyDateShift(item, days)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+  }
+
+  async function applyDateResize(item: ItemSummary, edge: 'start' | 'end', days: number) {
+    const baseStart = item.startDate ?? item.dueDate
+    const baseEnd = item.dueDate ?? item.startDate
+    if (!baseStart || !baseEnd) return
+    const next = edge === 'start' ? shiftIso(baseStart, days) : shiftIso(baseEnd, days)
+    if (edge === 'start' && next > baseEnd) { toast.err('Ngày bắt đầu không thể sau hạn hoàn thành.'); return }
+    if (edge === 'end' && next < baseStart) { toast.err('Hạn hoàn thành không thể trước ngày bắt đầu.'); return }
+    try {
+      await tw.patchApiV1WorkspacesSlugProjectsPidItemsIid(slug, pid, item.id, edge === 'start' ? { startDate: next } : { dueDate: next })
+      qclient.invalidateQueries({ queryKey: ['items-gantt', pid] })
+      toast.ok(edge === 'start' ? 'Đã đổi ngày bắt đầu.' : 'Đã đổi hạn hoàn thành.')
+    } catch { toast.err('Không cập nhật được timeline.') }
+  }
+
+  function beginResizeBar(e: React.PointerEvent, item: ItemSummary, edge: 'start' | 'end') {
+    if (e.button !== 0) return
+    e.preventDefault(); e.stopPropagation()
+    const startX = e.clientX
+    let dx = 0
+    const move = (ev: PointerEvent) => {
+      dx = ev.clientX - startX
+      setDragVisual({ id: item.id, dx, mode: edge })
+    }
+    const up = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      setDragVisual(null)
+      const days = Math.round(dx / DAY)
+      if (days !== 0) void applyDateResize(item, edge, days)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+  }
+
+  // dependencies: mũi tên từ item chặn (blocking) sang item bị chặn
+  const depArrows = useMemo(() => {
+    if (!relations?.length) return []
+    const pos = new Map(rows.map((r, idx) => [r.item.id, { idx, left: r.left, width: r.width }]))
+    return relations.filter(r => r.type === 'Blocking').flatMap(r => {
+      const a = pos.get(r.itemId), b = pos.get(r.otherItemId)
+      if (!a || !b) return []
+      return [{
+        id: r.id,
+        x1: 180 + (a.left + a.width) * DAY - 4, y1: a.idx * ROW_H + ROW_H / 2,
+        x2: 180 + b.left * DAY, y2: b.idx * ROW_H + ROW_H / 2,
+      }]
+    })
+  }, [relations, rows])
 
   return (
     <div className="flex h-full flex-col overflow-auto p-4">
@@ -66,18 +161,49 @@ export function GanttTab({ slug, pid }: { slug: string; pid: string }) {
             {todayOff >= 0 && todayOff <= totalDays && (
               <div className="absolute top-0 bottom-0 w-0.5 bg-dntu-500/70" style={{ left: 180 + todayOff * DAY }} />
             )}
-            {rows.map(({ item, left, width }) => (
+            {rows.map(({ item, left, width }) => {
+              const visual = dragVisual?.id === item.id ? dragVisual : null
+              const resizingStart = visual?.mode === 'start'
+              const resizingEnd = visual?.mode === 'end'
+              const moving = visual?.mode === 'move'
+              const barLeft = 180 + left * DAY + (resizingStart ? visual.dx : 0)
+              const barWidth = Math.max(10, width * DAY - 4 + (resizingStart ? -visual.dx : resizingEnd ? visual.dx : 0))
+              return (
               <div key={item.id} className="relative flex h-9 items-center border-b border-app/50">
                 <button className="sticky left-0 z-10 w-[180px] shrink-0 truncate bg-surface pr-2 text-left text-[12px] font-medium text-1 hover:text-dntu-600"
                   onClick={() => setPeekId(item.id)}>
                   <span className="mr-1 font-mono text-[10px] text-3">{item.key}</span>{item.title}
                 </button>
-                <div className="absolute h-5 cursor-pointer rounded-md shadow-sm transition-transform hover:scale-y-110"
-                  style={{ left: 180 + left * DAY, width: width * DAY - 4, background: item.stateColor, opacity: item.stateGroup === 'Completed' ? 0.45 : 0.9 }}
-                  title={`${item.title} (${item.startDate ?? ''} → ${item.dueDate ?? ''})`}
-                  onClick={() => setPeekId(item.id)} />
+                <div className="absolute h-5 cursor-grab touch-none rounded-md shadow-sm transition-transform hover:scale-y-110 active:cursor-grabbing"
+                  style={{
+                    left: barLeft, width: barWidth, background: item.stateColor,
+                    opacity: item.stateGroup === 'Completed' ? 0.45 : 0.9,
+                    transform: moving && visual ? `translateX(${visual.dx}px)` : undefined,
+                    zIndex: dragVisual?.id === item.id ? 20 : undefined,
+                  }}
+                  title={`${item.title} (${item.startDate ?? ''} → ${item.dueDate ?? ''}) — kéo để dời ngày`}
+                  onPointerDown={e => beginDragBar(e, item)}>
+                  <span className="absolute inset-y-0 left-0 w-2 cursor-ew-resize rounded-l-md bg-black/15 opacity-0 transition-opacity hover:opacity-100" title="Kéo đổi ngày bắt đầu" onPointerDown={e => beginResizeBar(e, item, 'start')} />
+                  <span className="absolute inset-y-0 right-0 w-2 cursor-ew-resize rounded-r-md bg-black/15 opacity-0 transition-opacity hover:opacity-100" title="Kéo đổi hạn hoàn thành" onPointerDown={e => beginResizeBar(e, item, 'end')} />
+                </div>
               </div>
-            ))}
+              )
+            })}
+            {/* dependency arrows */}
+            {depArrows.length > 0 && (
+              <svg className="pointer-events-none absolute left-0 top-0 z-[5]" width={totalDays * DAY + 180} height={rows.length * ROW_H}>
+                <defs>
+                  <marker id="dep-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                    <path d="M0,0 L8,4 L0,8 z" fill="var(--color-dntu-500)" />
+                  </marker>
+                </defs>
+                {depArrows.map(a => (
+                  <path key={a.id}
+                    d={`M ${a.x1} ${a.y1} C ${a.x1 + 18} ${a.y1}, ${a.x2 - 18} ${a.y2}, ${a.x2 - 3} ${a.y2}`}
+                    fill="none" stroke="var(--color-dntu-500)" strokeWidth="1.4" strokeDasharray="1 0" opacity="0.75" markerEnd="url(#dep-arrow)" />
+                ))}
+              </svg>
+            )}
           </div>
         </div>
       )}

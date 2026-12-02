@@ -5,17 +5,203 @@
  * OpenAPI spec version: 1.0.0
  */
 import { apiInstance } from './instance';
+export type ActivityDtoField = null | string;
+
+export type ActivityDtoOldValue = null | string;
+
+export type ActivityDtoNewValue = null | string;
+
+export interface ActivityDto {
+  id: string;
+  action: string;
+  field: ActivityDtoField;
+  oldValue: ActivityDtoOldValue;
+  newValue: ActivityDtoNewValue;
+  actorName: string;
+  createdAt: string;
+}
+
+export interface AdminOverviewResponse {
+  totalUsers: number;
+  activeUsers: number;
+  totalWorkspaces: number;
+  totalProjects: number;
+  totalItems: number;
+  emailsSent: number;
+  smtpConfigured: boolean;
+}
+
+export type AdminUserResponseLastLoginAt = null | string;
+
+export interface AdminUserResponse {
+  id: string;
+  email: string;
+  displayName: string;
+  isSystemAdmin: boolean;
+  isActive: boolean;
+  createdAt: string;
+  lastLoginAt: AdminUserResponseLastLoginAt;
+}
+
+export interface AnalyticsPriorityCount {
+  priority: string;
+  count: number;
+}
+
+export interface AnalyticsResult {
+  totalItems: number;
+  completed: number;
+  overdue: number;
+  activeSprints: number;
+  byState: AnalyticsStateCount[];
+  byPriority: AnalyticsPriorityCount[];
+  velocity: AnalyticsVelocityPoint[];
+  workload: AnalyticsWorkloadEntry[];
+}
+
+export interface AnalyticsStateCount {
+  name: string;
+  color: string;
+  count: number;
+}
+
+export interface AnalyticsVelocityPoint {
+  sprint: string;
+  done: number;
+}
+
+export interface AnalyticsWorkloadEntry {
+  name: string;
+  open: number;
+}
+
+export type ApiEnvelopeOfAuthTokensData = null | AuthTokens;
+
+export interface ApiEnvelopeOfAuthTokens {
+  data: ApiEnvelopeOfAuthTokensData;
+}
+
+export type ApiEnvelopeOfMeResponseData = null | MeResponse;
+
+export interface ApiEnvelopeOfMeResponse {
+  data: ApiEnvelopeOfMeResponseData;
+}
+
+export interface ApiEnvelopeOfObject {
+  data: unknown;
+}
+
+export interface ApiTokenCreatedResponse {
+  id: string;
+  name: string;
+  token: string;
+  warning: string;
+}
+
+export type ApiTokenResponseExpiresAt = null | string;
+
+export type ApiTokenResponseLastUsedAt = null | string;
+
+export interface ApiTokenResponse {
+  id: string;
+  name: string;
+  prefix: string;
+  expiresAt: ApiTokenResponseExpiresAt;
+  lastUsedAt: ApiTokenResponseLastUsedAt;
+  createdAt: string;
+}
+
+export interface ArchivedStateResponse {
+  archived: boolean;
+}
+
+export interface AttachmentResponse {
+  id: string;
+  assetId: string;
+  fileName: string;
+  contentType: string;
+  size: number;
+  createdAt: string;
+}
+
+export type AuthProvidersResponseGoogleClientId = null | string;
+
+export interface AuthProvidersResponse {
+  googleEnabled: boolean;
+  googleClientId: AuthProvidersResponseGoogleClientId;
+}
+
+export interface AuthTokens {
+  accessToken: string;
+  accessTokenExpiresAt: string;
+  refreshToken: string;
+  refreshTokenExpiresAt: string;
+  sessionId: string;
+  isNewUser: boolean;
+  requiresVerification: boolean;
+}
+
+export interface BulkAffectedResponse {
+  affected: number;
+}
+
 export type BulkRequestValue = null | string;
 
 export interface BulkRequest {
   ids: string[];
   action: string;
-  value: BulkRequestValue;
+  value?: BulkRequestValue;
+}
+
+export type BurndownDayResponseRemaining = null | number;
+
+export type BurndownDayResponseRemainingPoints = null | number;
+
+export interface BurndownDayResponse {
+  date: string;
+  ideal: number;
+  idealPoints: number;
+  remaining: BurndownDayResponseRemaining;
+  remainingPoints: BurndownDayResponseRemainingPoints;
+}
+
+export interface BurndownResponse {
+  total: number;
+  totalPoints: number;
+  completed: number;
+  start: string;
+  end: string;
+  days: BurndownDayResponse[];
 }
 
 export interface ChangePasswordRequest {
   currentPassword: string;
   newPassword: string;
+}
+
+export type CollabStateSaveResponseUpdatedAt = null | string;
+
+export interface CollabStateSaveResponse {
+  revision: number;
+  updatedAt: CollabStateSaveResponseUpdatedAt;
+}
+
+export type CommentDtoAuthorAvatar = null | string;
+
+export type CommentDtoParentId = null | string;
+
+export type CommentDtoEditedAt = null | string;
+
+export interface CommentDto {
+  id: string;
+  authorId: string;
+  authorName: string;
+  authorAvatar: CommentDtoAuthorAvatar;
+  bodyHtml: string;
+  parentId: CommentDtoParentId;
+  editedAt: CommentDtoEditedAt;
+  reactions: ReactionGroup[];
+  createdAt: string;
 }
 
 export type CommentRequestBodyText = null | string;
@@ -24,12 +210,72 @@ export type CommentRequestParentId = null | string;
 
 export interface CommentRequest {
   bodyHtml: string;
-  bodyText: CommentRequestBodyText;
-  parentId: CommentRequestParentId;
+  bodyText?: CommentRequestBodyText;
+  parentId?: CommentRequestParentId;
+}
+
+export type DescriptionVersionResponseText = null | string;
+
+export type DescriptionVersionResponseSavedBy = null | string;
+
+export interface DescriptionVersionResponse {
+  id: string;
+  html: string;
+  text: DescriptionVersionResponseText;
+  savedBy: DescriptionVersionResponseSavedBy;
+  createdAt: string;
 }
 
 export interface EmailRequest {
   email: string;
+}
+
+export interface ExternalCreatedResponse {
+  id: string;
+  sequence: number;
+}
+
+export interface ExternalLabelResponse {
+  id: string;
+  name: string;
+  color: string;
+}
+
+export interface ExternalStateResponse {
+  id: string;
+  name: string;
+  group: string;
+  position: number;
+}
+
+export type ExternalWorkItemResponseStartDate = null | string;
+
+export type ExternalWorkItemResponseDueDate = null | string;
+
+export interface ExternalWorkItemResponse {
+  id: string;
+  sequence: number;
+  title: string;
+  stateId: string;
+  priority: string;
+  startDate: ExternalWorkItemResponseStartDate;
+  dueDate: ExternalWorkItemResponseDueDate;
+  createdAt: string;
+}
+
+export type FavoriteDetailResponseProjectId = null | string;
+
+export interface FavoriteDetailResponse {
+  name: string;
+  key: string;
+  icon: string;
+  color: string;
+  projectId?: FavoriteDetailResponseProjectId;
+}
+
+export interface FavoriteFolderResponse {
+  id: string;
+  name: string;
 }
 
 export type FavoriteRequestFolderId = null | string;
@@ -37,7 +283,30 @@ export type FavoriteRequestFolderId = null | string;
 export interface FavoriteRequest {
   targetType: string;
   targetId: string;
-  folderId: FavoriteRequestFolderId;
+  folderId?: FavoriteRequestFolderId;
+}
+
+export type FavoriteResponseFolderId = null | string;
+
+export type FavoriteResponseDetail = null | FavoriteDetailResponse;
+
+export interface FavoriteResponse {
+  id: string;
+  targetType: string;
+  targetId: string;
+  folderId: FavoriteResponseFolderId;
+  detail: FavoriteResponseDetail;
+}
+
+export interface FavoriteStateResponse {
+  favorited: boolean;
+}
+
+export interface FileUploadResponse {
+  id: string;
+  fileName: string;
+  contentType: string;
+  size: number;
 }
 
 export interface FolderRequest {
@@ -48,7 +317,51 @@ export type GoogleLoginRequestTargetRole = null | string;
 
 export interface GoogleLoginRequest {
   credential: string;
-  targetRole: GoogleLoginRequestTargetRole;
+  targetRole?: GoogleLoginRequestTargetRole;
+}
+
+export type HomeItemResponseDueDate = null | string;
+
+export interface HomeItemResponse {
+  id: string;
+  title: string;
+  dueDate: HomeItemResponseDueDate;
+  priority: string;
+  key: string;
+  projectId: string;
+}
+
+export interface HomeResponse {
+  stats: HomeStatsResponse;
+  myItems: HomeItemResponse[];
+}
+
+export interface HomeStatsResponse {
+  assigned: number;
+  created: number;
+  completed: number;
+}
+
+export type IFormFile = Blob;
+
+export interface ImportCsvRequest {
+  csv: string;
+}
+
+export interface ImportResultResponse {
+  created: number;
+  errors: string[];
+  skipped: number;
+}
+
+export interface IntakeAcceptedResponse {
+  itemId: string;
+  sequence: number;
+}
+
+export interface IntakeCreatedResponse {
+  id: string;
+  sequence: number;
 }
 
 export type IntakeCreateRequestDescriptionHtml = null | string;
@@ -59,9 +372,49 @@ export type IntakeCreateRequestEmail = null | string;
 
 export interface IntakeCreateRequest {
   title: string;
-  descriptionHtml: IntakeCreateRequestDescriptionHtml;
-  priority: IntakeCreateRequestPriority;
-  email: IntakeCreateRequestEmail;
+  descriptionHtml?: IntakeCreateRequestDescriptionHtml;
+  priority?: IntakeCreateRequestPriority;
+  email?: IntakeCreateRequestEmail;
+}
+
+export type IntakeInboxItemResponseDescriptionText = null | string;
+
+export type IntakeInboxItemResponseCreatedByEmail = null | string;
+
+export type IntakeInboxItemResponseAcceptedItemId = null | string;
+
+export interface IntakeInboxItemResponse {
+  id: string;
+  sequence: number;
+  title: string;
+  descriptionText: IntakeInboxItemResponseDescriptionText;
+  status: string;
+  priority: string;
+  createdByEmail: IntakeInboxItemResponseCreatedByEmail;
+  acceptedItemId: IntakeInboxItemResponseAcceptedItemId;
+  createdAt: string;
+  projectId: string;
+  projectName: string;
+  projectKey: string;
+  projectColor: string;
+}
+
+export type IntakeItemResponseDescriptionText = null | string;
+
+export type IntakeItemResponseCreatedByEmail = null | string;
+
+export type IntakeItemResponseAcceptedItemId = null | string;
+
+export interface IntakeItemResponse {
+  id: string;
+  sequence: number;
+  title: string;
+  descriptionText: IntakeItemResponseDescriptionText;
+  status: string;
+  priority: string;
+  createdByEmail: IntakeItemResponseCreatedByEmail;
+  acceptedItemId: IntakeItemResponseAcceptedItemId;
+  createdAt: string;
 }
 
 export type IntakeUpdateRequestTitle = null | string;
@@ -73,10 +426,10 @@ export type IntakeUpdateRequestPriority = null | string;
 export type IntakeUpdateRequestStatus = null | string;
 
 export interface IntakeUpdateRequest {
-  title: IntakeUpdateRequestTitle;
-  descriptionHtml: IntakeUpdateRequestDescriptionHtml;
-  priority: IntakeUpdateRequestPriority;
-  status: IntakeUpdateRequestStatus;
+  title?: IntakeUpdateRequestTitle;
+  descriptionHtml?: IntakeUpdateRequestDescriptionHtml;
+  priority?: IntakeUpdateRequestPriority;
+  status?: IntakeUpdateRequestStatus;
 }
 
 export type InviteCreateRequestRole = null | string;
@@ -87,14 +440,34 @@ export type InviteCreateRequestProjectRole = null | string;
 
 export interface InviteCreateRequest {
   email: string;
-  role: InviteCreateRequestRole;
-  projectId: InviteCreateRequestProjectId;
-  projectRole: InviteCreateRequestProjectRole;
+  role?: InviteCreateRequestRole;
+  projectId?: InviteCreateRequestProjectId;
+  projectRole?: InviteCreateRequestProjectRole;
+}
+
+export type InviteInfoProjectId = null | string;
+
+export interface InviteInfo {
+  id: string;
+  email: string;
+  role: string;
+  projectId: InviteInfoProjectId;
+  workspaceName: string;
+  workspaceSlug: string;
+  invitedByName: string;
+  createdAt: string;
+  expiresAt: string;
+  status: string;
+  token: string;
 }
 
 export interface InviteRespondRequest {
   token: string;
   accept: boolean;
+}
+
+export interface InviteRespondResponse {
+  accepted: boolean;
 }
 
 export type ItemCreateRequestDescriptionHtml = null | string;
@@ -111,10 +484,7 @@ export type ItemCreateRequestStartDate = null | string;
 
 export type ItemCreateRequestDueDate = null | string;
 
-/**
- * @pattern ^-?(?:0|[1-9]\d*)$
- */
-export type ItemCreateRequestEstimatePoints = null | number | string;
+export type ItemCreateRequestEstimatePoints = null | number;
 
 export type ItemCreateRequestSprintId = null | string;
 
@@ -126,20 +496,70 @@ export type ItemCreateRequestModuleIds = null | string[];
 
 export interface ItemCreateRequest {
   title: string;
-  descriptionHtml: ItemCreateRequestDescriptionHtml;
-  stateId: ItemCreateRequestStateId;
-  kindId: ItemCreateRequestKindId;
-  priority: ItemCreateRequestPriority;
-  parentId: ItemCreateRequestParentId;
-  startDate: ItemCreateRequestStartDate;
-  dueDate: ItemCreateRequestDueDate;
-  /** @pattern ^-?(?:0|[1-9]\d*)$ */
-  estimatePoints: ItemCreateRequestEstimatePoints;
-  sprintId: ItemCreateRequestSprintId;
-  assigneeIds: ItemCreateRequestAssigneeIds;
-  labelIds: ItemCreateRequestLabelIds;
-  moduleIds: ItemCreateRequestModuleIds;
+  isDraft?: boolean;
+  descriptionHtml?: ItemCreateRequestDescriptionHtml;
+  stateId?: ItemCreateRequestStateId;
+  kindId?: ItemCreateRequestKindId;
+  priority?: ItemCreateRequestPriority;
+  parentId?: ItemCreateRequestParentId;
+  startDate?: ItemCreateRequestStartDate;
+  dueDate?: ItemCreateRequestDueDate;
+  estimatePoints?: ItemCreateRequestEstimatePoints;
+  sprintId?: ItemCreateRequestSprintId;
+  assigneeIds?: ItemCreateRequestAssigneeIds;
+  labelIds?: ItemCreateRequestLabelIds;
+  moduleIds?: ItemCreateRequestModuleIds;
+}
+
+export type ItemDetailKindId = null | string;
+
+export type ItemDetailParentId = null | string;
+
+export type ItemDetailParentKey = null | string;
+
+export type ItemDetailParentTitle = null | string;
+
+export type ItemDetailStartDate = null | string;
+
+export type ItemDetailDueDate = null | string;
+
+export type ItemDetailEstimatePoints = null | number;
+
+export type ItemDetailSprintId = null | string;
+
+export type ItemDetailSprintName = null | string;
+
+export type ItemDetailCompletedAt = null | string;
+
+export interface ItemDetail {
+  id: string;
+  sequence: number;
+  key: string;
+  title: string;
+  descriptionHtml: string;
+  stateId: string;
+  kindId: ItemDetailKindId;
+  priority: string;
+  parentId: ItemDetailParentId;
+  parentKey: ItemDetailParentKey;
+  parentTitle: ItemDetailParentTitle;
+  startDate: ItemDetailStartDate;
+  dueDate: ItemDetailDueDate;
+  estimatePoints: ItemDetailEstimatePoints;
+  sprintId: ItemDetailSprintId;
+  sprintName: ItemDetailSprintName;
   isDraft: boolean;
+  archived: boolean;
+  assignees: ItemUser[];
+  labels: LabelDto[];
+  moduleIds: string[];
+  subscribed: boolean;
+  projectId: string;
+  projectKey: string;
+  projectName: string;
+  completedAt: ItemDetailCompletedAt;
+  updatedAt: string;
+  createdAt: string;
 }
 
 export interface ItemLinkRequest {
@@ -147,15 +567,80 @@ export interface ItemLinkRequest {
   url: string;
 }
 
-/**
- * @pattern ^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$
- */
-export type ItemMoveRequestSortOrder = null | number | string;
+export type ItemLinkResponseTitle = null | string;
+
+export interface ItemLinkResponse {
+  id: string;
+  title: ItemLinkResponseTitle;
+  url: string;
+  createdAt: string;
+}
+
+export type ItemMoveRequestSortOrder = null | number;
 
 export interface ItemMoveRequest {
   stateId: string;
-  /** @pattern ^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$ */
-  sortOrder: ItemMoveRequestSortOrder;
+  sortOrder?: ItemMoveRequestSortOrder;
+}
+
+export interface ItemMoveResponse {
+  id: string;
+  stateId: string;
+  sortOrder: number;
+}
+
+export type ItemRelationResponseOtherTitle = null | string;
+
+export type ItemRelationResponseOtherSequence = null | number;
+
+export interface ItemRelationResponse {
+  id: string;
+  type: string;
+  otherId: string;
+  otherTitle: ItemRelationResponseOtherTitle;
+  otherSequence: ItemRelationResponseOtherSequence;
+}
+
+export type ItemSummaryKindId = null | string;
+
+export type ItemSummaryKindName = null | string;
+
+export type ItemSummaryParentId = null | string;
+
+export type ItemSummaryStartDate = null | string;
+
+export type ItemSummaryDueDate = null | string;
+
+export type ItemSummaryEstimatePoints = null | number;
+
+export type ItemSummarySprintId = null | string;
+
+export interface ItemSummary {
+  id: string;
+  sequence: number;
+  key: string;
+  title: string;
+  stateId: string;
+  stateName: string;
+  stateColor: string;
+  stateGroup: string;
+  kindId: ItemSummaryKindId;
+  kindName: ItemSummaryKindName;
+  priority: string;
+  parentId: ItemSummaryParentId;
+  startDate: ItemSummaryStartDate;
+  dueDate: ItemSummaryDueDate;
+  estimatePoints: ItemSummaryEstimatePoints;
+  sprintId: ItemSummarySprintId;
+  sortOrder: number;
+  isDraft: boolean;
+  archived: boolean;
+  assignees: ItemUser[];
+  labels: LabelDto[];
+  subtaskCount: number;
+  commentCount: number;
+  updatedAt: string;
+  createdAt: string;
 }
 
 export type ItemUpdateRequestTitle = null | string;
@@ -174,10 +659,7 @@ export type ItemUpdateRequestStartDate = null | string;
 
 export type ItemUpdateRequestDueDate = null | string;
 
-/**
- * @pattern ^-?(?:0|[1-9]\d*)$
- */
-export type ItemUpdateRequestEstimatePoints = null | number | string;
+export type ItemUpdateRequestEstimatePoints = null | number;
 
 export type ItemUpdateRequestSprintId = null | string;
 
@@ -190,28 +672,43 @@ export type ItemUpdateRequestModuleIds = null | string[];
 export type ItemUpdateRequestIsDraft = null | boolean;
 
 export interface ItemUpdateRequest {
-  title: ItemUpdateRequestTitle;
-  descriptionHtml: ItemUpdateRequestDescriptionHtml;
-  stateId: ItemUpdateRequestStateId;
-  kindId: ItemUpdateRequestKindId;
-  priority: ItemUpdateRequestPriority;
-  parentId: ItemUpdateRequestParentId;
-  startDate: ItemUpdateRequestStartDate;
-  dueDate: ItemUpdateRequestDueDate;
-  clearStartDate: boolean;
-  clearDueDate: boolean;
-  clearEstimate: boolean;
-  /** @pattern ^-?(?:0|[1-9]\d*)$ */
-  estimatePoints: ItemUpdateRequestEstimatePoints;
-  sprintId: ItemUpdateRequestSprintId;
-  clearSprint: boolean;
-  assigneeIds: ItemUpdateRequestAssigneeIds;
-  labelIds: ItemUpdateRequestLabelIds;
-  moduleIds: ItemUpdateRequestModuleIds;
-  isDraft: ItemUpdateRequestIsDraft;
+  title?: ItemUpdateRequestTitle;
+  descriptionHtml?: ItemUpdateRequestDescriptionHtml;
+  stateId?: ItemUpdateRequestStateId;
+  kindId?: ItemUpdateRequestKindId;
+  priority?: ItemUpdateRequestPriority;
+  parentId?: ItemUpdateRequestParentId;
+  startDate?: ItemUpdateRequestStartDate;
+  dueDate?: ItemUpdateRequestDueDate;
+  clearStartDate?: boolean;
+  clearDueDate?: boolean;
+  clearEstimate?: boolean;
+  estimatePoints?: ItemUpdateRequestEstimatePoints;
+  sprintId?: ItemUpdateRequestSprintId;
+  clearSprint?: boolean;
+  assigneeIds?: ItemUpdateRequestAssigneeIds;
+  labelIds?: ItemUpdateRequestLabelIds;
+  moduleIds?: ItemUpdateRequestModuleIds;
+  isDraft?: ItemUpdateRequestIsDraft;
+}
+
+export type ItemUserAvatarUrl = null | string;
+
+export interface ItemUser {
+  id: string;
+  displayName: string;
+  avatarUrl?: ItemUserAvatarUrl;
 }
 
 export interface JsonElement {}
+
+export interface KindDto {
+  id: string;
+  name: string;
+  icon: string;
+  color: string;
+  isDefault: boolean;
+}
 
 export type KindRequestIcon = null | string;
 
@@ -219,8 +716,29 @@ export type KindRequestColor = null | string;
 
 export interface KindRequest {
   name: string;
-  icon: KindRequestIcon;
-  color: KindRequestColor;
+  icon?: KindRequestIcon;
+  color?: KindRequestColor;
+}
+
+export type KindUpdateRequestName = null | string;
+
+export type KindUpdateRequestIcon = null | string;
+
+export type KindUpdateRequestColor = null | string;
+
+export type KindUpdateRequestIsDefault = null | boolean;
+
+export interface KindUpdateRequest {
+  name?: KindUpdateRequestName;
+  icon?: KindUpdateRequestIcon;
+  color?: KindUpdateRequestColor;
+  isDefault?: KindUpdateRequestIsDefault;
+}
+
+export interface LabelDto {
+  id: string;
+  name: string;
+  color: string;
 }
 
 export interface LabelRequest {
@@ -239,12 +757,117 @@ export type MagicLinkRequestDisplayName = null | string;
 
 export interface MagicLinkRequest {
   email: string;
-  accountType: MagicLinkRequestAccountType;
-  displayName: MagicLinkRequestDisplayName;
+  accountType?: MagicLinkRequestAccountType;
+  displayName?: MagicLinkRequestDisplayName;
+}
+
+export interface MarkAllReadResponse {
+  marked: number;
+}
+
+export type MemberInfoAvatarUrl = null | string;
+
+export interface MemberInfo {
+  id: string;
+  userId: string;
+  displayName: string;
+  email: string;
+  avatarUrl: MemberInfoAvatarUrl;
+  role: string;
+  joinedAt: string;
 }
 
 export interface MemberRoleRequest {
   role: string;
+}
+
+export interface MembershipInfo {
+  id: string;
+  name: string;
+  slugOrKey: string;
+  role: string;
+}
+
+export type MeProfileResponseUseCase = null | string;
+
+export type MeProfileResponseJobRole = null | string;
+
+export type MeProfileResponseLastWorkspaceId = null | string;
+
+export interface MeProfileResponse {
+  theme: string;
+  language: string;
+  timezone: string;
+  startOfWeek: number;
+  denseMode: boolean;
+  isOnboarded: boolean;
+  useCase: MeProfileResponseUseCase;
+  jobRole: MeProfileResponseJobRole;
+  goals: string[];
+  tourCompleted: boolean;
+  lastWorkspaceId?: MeProfileResponseLastWorkspaceId;
+}
+
+export type MeResponseStudentCode = null | string;
+
+export type MeResponseLecturerCode = null | string;
+
+export type MeResponseCompanyName = null | string;
+
+export type MeResponseAvatarUrl = null | string;
+
+export interface MeResponse {
+  id: string;
+  email: string;
+  displayName: string;
+  accountKind: string;
+  studentCode: MeResponseStudentCode;
+  lecturerCode: MeResponseLecturerCode;
+  companyName: MeResponseCompanyName;
+  avatarUrl: MeResponseAvatarUrl;
+  emailVerified: boolean;
+  isSystemAdmin: boolean;
+  profile: MeProfileResponse;
+  workspaces: MembershipInfo[];
+  projects: MembershipInfo[];
+}
+
+export type ModuleDtoStartDate = null | string;
+
+export type ModuleDtoTargetDate = null | string;
+
+export type ModuleDtoLeadId = null | string;
+
+export type ModuleDtoLeadName = null | string;
+
+export interface ModuleDto {
+  id: string;
+  name: string;
+  description: string;
+  status: string;
+  startDate: ModuleDtoStartDate;
+  targetDate: ModuleDtoTargetDate;
+  leadId: ModuleDtoLeadId;
+  leadName: ModuleDtoLeadName;
+  archived: boolean;
+  totalItems: number;
+  doneItems: number;
+  links: ModuleLinkDto[];
+  createdAt: string;
+}
+
+export type ModuleItemDtoDueDate = null | string;
+
+export interface ModuleItemDto {
+  id: string;
+  key: string;
+  title: string;
+  stateId: string;
+  stateName: string;
+  stateColor: string;
+  stateGroup: string;
+  priority: string;
+  dueDate?: ModuleItemDtoDueDate;
 }
 
 export interface ModuleItemsRequest {
@@ -252,10 +875,18 @@ export interface ModuleItemsRequest {
   remove: string[];
 }
 
+export interface ModuleLinkDto {
+  id: string;
+  title: string;
+  url: string;
+}
+
 export interface ModuleLinkRequest {
   title: string;
   url: string;
 }
+
+export type ModuleRequestName = null | string;
 
 export type ModuleRequestDescription = null | string;
 
@@ -268,12 +899,42 @@ export type ModuleRequestTargetDate = null | string;
 export type ModuleRequestLeadId = null | string;
 
 export interface ModuleRequest {
-  name: string;
-  description: ModuleRequestDescription;
-  status: ModuleRequestStatus;
-  startDate: ModuleRequestStartDate;
-  targetDate: ModuleRequestTargetDate;
-  leadId: ModuleRequestLeadId;
+  name?: ModuleRequestName;
+  description?: ModuleRequestDescription;
+  status?: ModuleRequestStatus;
+  startDate?: ModuleRequestStartDate;
+  targetDate?: ModuleRequestTargetDate;
+  leadId?: ModuleRequestLeadId;
+}
+
+export type NotificationItemResponseBody = null | string;
+
+export type NotificationItemResponseUrl = null | string;
+
+export interface NotificationItemResponse {
+  id: string;
+  kind: string;
+  title: string;
+  body: NotificationItemResponseBody;
+  url: NotificationItemResponseUrl;
+  read: boolean;
+  createdAt: string;
+}
+
+export interface NotificationListResponse {
+  total: number;
+  items: NotificationItemResponse[];
+}
+
+export interface NotificationPreference {
+  userId?: string;
+  itemAssigned?: boolean;
+  commentOnSubscribed?: boolean;
+  invites?: boolean;
+  mentions?: boolean;
+  emailNotifications?: boolean;
+  id?: string;
+  createdAt?: string;
 }
 
 export type OnboardingRequestUseCase = null | string;
@@ -283,20 +944,91 @@ export type OnboardingRequestJobRole = null | string;
 export type OnboardingRequestGoals = null | string[];
 
 export interface OnboardingRequest {
-  useCase: OnboardingRequestUseCase;
-  jobRole: OnboardingRequestJobRole;
-  goals: OnboardingRequestGoals;
-  completed: boolean;
+  useCase?: OnboardingRequestUseCase;
+  jobRole?: OnboardingRequestJobRole;
+  goals?: OnboardingRequestGoals;
+  completed?: boolean;
 }
+
+export interface PageCollabStateRequest {
+  collabState: string;
+  baseRevision: number;
+  contentHtml: string;
+  createVersion?: boolean;
+}
+
+export type PageDetailResponseParentId = null | string;
+
+export type PageDetailResponseShareId = null | string;
+
+export type PageDetailResponseCollabState = null | string;
+
+export type PageDetailResponseCollabUpdatedAt = null | string;
+
+export interface PageDetailResponse {
+  id: string;
+  title: string;
+  contentHtml: string;
+  parentId: PageDetailResponseParentId;
+  isLocked: boolean;
+  shareId: PageDetailResponseShareId;
+  updatedAt: string;
+  collabState: PageDetailResponseCollabState;
+  collabRevision: number;
+  collabUpdatedAt?: PageDetailResponseCollabUpdatedAt;
+}
+
+export interface PagedResultOfItemSummary {
+  items: ItemSummary[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+export type PageRequestTitle = null | string;
 
 export type PageRequestContentHtml = null | string;
 
 export type PageRequestParentId = null | string;
 
+export type PageRequestIsLocked = null | boolean;
+
 export interface PageRequest {
+  title?: PageRequestTitle;
+  contentHtml?: PageRequestContentHtml;
+  parentId?: PageRequestParentId;
+  isLocked?: PageRequestIsLocked;
+}
+
+export type PageShareResponseShareId = null | string;
+
+export interface PageShareResponse {
+  shareId: PageShareResponseShareId;
+  enabled: boolean;
+}
+
+export type PageSummaryResponseParentId = null | string;
+
+export interface PageSummaryResponse {
+  id: string;
   title: string;
-  contentHtml: PageRequestContentHtml;
-  parentId: PageRequestParentId;
+  parentId: PageSummaryResponseParentId;
+  position: number;
+  updatedAt: string;
+}
+
+export type PageVersionResponseSavedBy = null | string;
+
+export interface PageVersionResponse {
+  id: string;
+  html: string;
+  savedBy: PageVersionResponseSavedBy;
+  createdAt: string;
+}
+
+export interface PreferenceValueResponse {
+  key: string;
+  valueJson: string;
 }
 
 export interface PrefsRequest {
@@ -322,18 +1054,69 @@ export type ProjectCreateRequestLeadId = null | string;
 export interface ProjectCreateRequest {
   name: string;
   key: string;
-  description: ProjectCreateRequestDescription;
-  icon: ProjectCreateRequestIcon;
-  color: ProjectCreateRequestColor;
+  isPrivate?: boolean;
+  description?: ProjectCreateRequestDescription;
+  icon?: ProjectCreateRequestIcon;
+  color?: ProjectCreateRequestColor;
+  leadId?: ProjectCreateRequestLeadId;
+}
+
+export type ProjectDtoCoverUrl = null | string;
+
+export type ProjectDtoLeadId = null | string;
+
+export type ProjectDtoLeadName = null | string;
+
+export type ProjectDtoArchivedAt = null | string;
+
+export interface ProjectDto {
+  id: string;
+  name: string;
+  key: string;
+  description: string;
+  coverUrl: ProjectDtoCoverUrl;
+  icon: string;
+  color: string;
   isPrivate: boolean;
-  leadId: ProjectCreateRequestLeadId;
+  leadId: ProjectDtoLeadId;
+  leadName: ProjectDtoLeadName;
+  archivedAt: ProjectDtoArchivedAt;
+  cyclesEnabled: boolean;
+  modulesEnabled: boolean;
+  pagesEnabled: boolean;
+  viewsEnabled: boolean;
+  intakeEnabled: boolean;
+  estimateScale: string;
+  memberCount: number;
+  itemCount: number;
+  myRole: string;
+  isFavorite: boolean;
+  createdAt: string;
 }
 
 export type ProjectMemberAddRequestRole = null | string;
 
 export interface ProjectMemberAddRequest {
   userId: string;
-  role: ProjectMemberAddRequestRole;
+  role?: ProjectMemberAddRequestRole;
+}
+
+export interface ProjectProgressResponse {
+  id: string;
+  name: string;
+  key: string;
+  color: string;
+  icon: string;
+  total: number;
+  done: number;
+  rate: number;
+}
+
+export interface ProjectRelationResponse {
+  id: string;
+  itemId: string;
+  otherItemId: string;
+  type: string;
 }
 
 export type ProjectUpdateRequestName = null | string;
@@ -363,19 +1146,27 @@ export type ProjectUpdateRequestIntakeEnabled = null | boolean;
 export type ProjectUpdateRequestEstimateScale = null | string;
 
 export interface ProjectUpdateRequest {
-  name: ProjectUpdateRequestName;
-  description: ProjectUpdateRequestDescription;
-  icon: ProjectUpdateRequestIcon;
-  color: ProjectUpdateRequestColor;
-  coverUrl: ProjectUpdateRequestCoverUrl;
-  leadId: ProjectUpdateRequestLeadId;
-  isPrivate: ProjectUpdateRequestIsPrivate;
-  cyclesEnabled: ProjectUpdateRequestCyclesEnabled;
-  modulesEnabled: ProjectUpdateRequestModulesEnabled;
-  pagesEnabled: ProjectUpdateRequestPagesEnabled;
-  viewsEnabled: ProjectUpdateRequestViewsEnabled;
-  intakeEnabled: ProjectUpdateRequestIntakeEnabled;
-  estimateScale: ProjectUpdateRequestEstimateScale;
+  name?: ProjectUpdateRequestName;
+  description?: ProjectUpdateRequestDescription;
+  icon?: ProjectUpdateRequestIcon;
+  color?: ProjectUpdateRequestColor;
+  coverUrl?: ProjectUpdateRequestCoverUrl;
+  leadId?: ProjectUpdateRequestLeadId;
+  isPrivate?: ProjectUpdateRequestIsPrivate;
+  cyclesEnabled?: ProjectUpdateRequestCyclesEnabled;
+  modulesEnabled?: ProjectUpdateRequestModulesEnabled;
+  pagesEnabled?: ProjectUpdateRequestPagesEnabled;
+  viewsEnabled?: ProjectUpdateRequestViewsEnabled;
+  intakeEnabled?: ProjectUpdateRequestIntakeEnabled;
+  estimateScale?: ProjectUpdateRequestEstimateScale;
+}
+
+export interface PublicPageResponse {
+  title: string;
+  contentHtml: string;
+  updatedAt: string;
+  projectName: string;
+  workspaceName: string;
 }
 
 export interface QuickLinkRequest {
@@ -383,13 +1174,42 @@ export interface QuickLinkRequest {
   url: string;
 }
 
+export interface QuickLinkResponse {
+  id: string;
+  title: string;
+  url: string;
+}
+
+export interface ReactionGroup {
+  emoji: string;
+  count: number;
+  mine: boolean;
+}
+
 export interface ReactionRequest {
   emoji: string;
+}
+
+export interface RecentDetailResponse {
+  name: string;
+  key: string;
+  icon: string;
+  color: string;
+  url: string;
 }
 
 export interface RecentRequest {
   targetType: string;
   targetId: string;
+}
+
+export type RecentResponseDetail = null | RecentDetailResponse;
+
+export interface RecentResponse {
+  targetType: string;
+  targetId: string;
+  visitedAt: string;
+  detail: RecentResponseDetail;
 }
 
 export interface RefreshRequest {
@@ -411,11 +1231,11 @@ export interface RegisterRequest {
   displayName: string;
   password: string;
   accountType: string;
-  studentCode: RegisterRequestStudentCode;
-  lecturerCode: RegisterRequestLecturerCode;
-  companyName: RegisterRequestCompanyName;
-  taxCode: RegisterRequestTaxCode;
-  phoneNumber: RegisterRequestPhoneNumber;
+  studentCode?: RegisterRequestStudentCode;
+  lecturerCode?: RegisterRequestLecturerCode;
+  companyName?: RegisterRequestCompanyName;
+  taxCode?: RegisterRequestTaxCode;
+  phoneNumber?: RegisterRequestPhoneNumber;
 }
 
 export interface RelationRequest {
@@ -426,6 +1246,52 @@ export interface RelationRequest {
 export interface ResetPasswordRequest {
   token: string;
   newPassword: string;
+}
+
+export interface SearchItemResult {
+  id: string;
+  title: string;
+  sequence: number;
+  key: string;
+  projectId: string;
+  projectName: string;
+}
+
+export type SearchProjectResultIcon = null | string;
+
+export interface SearchProjectResult {
+  id: string;
+  name: string;
+  key: string;
+  icon: SearchProjectResultIcon;
+  color: string;
+}
+
+export interface SearchResponse {
+  items: SearchItemResult[];
+  projects: SearchProjectResult[];
+}
+
+export interface SlugCheckResponse {
+  slug: string;
+  available: boolean;
+}
+
+export type SprintDtoStartDate = null | string;
+
+export type SprintDtoEndDate = null | string;
+
+export interface SprintDto {
+  id: string;
+  name: string;
+  description: string;
+  startDate: SprintDtoStartDate;
+  endDate: SprintDtoEndDate;
+  position: number;
+  archived: boolean;
+  totalItems: number;
+  doneItems: number;
+  createdAt: string;
 }
 
 export interface SprintItemsRequest {
@@ -441,28 +1307,43 @@ export type SprintRequestEndDate = null | string;
 
 export interface SprintRequest {
   name: string;
-  description: SprintRequestDescription;
-  startDate: SprintRequestStartDate;
-  endDate: SprintRequestEndDate;
+  description?: SprintRequestDescription;
+  startDate?: SprintRequestStartDate;
+  endDate?: SprintRequestEndDate;
 }
 
 export interface SprintTransferRequest {
   targetSprintId: string;
-  moveIncompleteOnly: boolean;
+  moveIncompleteOnly?: boolean;
+}
+
+export interface SprintTransferResponse {
+  moved: number;
+}
+
+export interface StateDto {
+  id: string;
+  name: string;
+  color: string;
+  group: string;
+  position: number;
+  isDefault: boolean;
 }
 
 export interface StateReorderRequest {
   orderedIds: string[];
 }
 
+export type StateRequestName = null | string;
+
 export type StateRequestColor = null | string;
 
 export type StateRequestGroup = null | string;
 
 export interface StateRequest {
-  name: string;
-  color: StateRequestColor;
-  group: StateRequestGroup;
+  name?: StateRequestName;
+  color?: StateRequestColor;
+  group?: StateRequestGroup;
 }
 
 export type StickyRequestContentHtml = null | string;
@@ -471,19 +1352,39 @@ export type StickyRequestColor = null | string;
 
 export interface StickyRequest {
   title: string;
-  contentHtml: StickyRequestContentHtml;
-  color: StickyRequestColor;
+  contentHtml?: StickyRequestContentHtml;
+  color?: StickyRequestColor;
 }
 
-/**
- * @pattern ^-?(?:0|[1-9]\d*)$
- */
-export type TokenCreateRequestExpiresInDays = null | number | string;
+export type StickyResponseContentHtml = null | string;
+
+export interface StickyResponse {
+  id: string;
+  title: string;
+  contentHtml: StickyResponseContentHtml;
+  color: string;
+  position: number;
+  updatedAt: string;
+}
+
+export interface SubscribeStateResponse {
+  subscribed: boolean;
+}
+
+export interface TestEmailResponse {
+  sent: boolean;
+  provider: string;
+}
+
+export type TokenCreateRequestExpiresInDays = null | number;
 
 export interface TokenCreateRequest {
   name: string;
-  /** @pattern ^-?(?:0|[1-9]\d*)$ */
-  expiresInDays: TokenCreateRequestExpiresInDays;
+  expiresInDays?: TokenCreateRequestExpiresInDays;
+}
+
+export interface UnreadCountResponse {
+  count: number;
 }
 
 export type UpdatePreferencesRequestTheme = null | string;
@@ -492,20 +1393,16 @@ export type UpdatePreferencesRequestLanguage = null | string;
 
 export type UpdatePreferencesRequestTimezone = null | string;
 
-/**
- * @pattern ^-?(?:0|[1-9]\d*)$
- */
-export type UpdatePreferencesRequestStartOfWeek = null | number | string;
+export type UpdatePreferencesRequestStartOfWeek = null | number;
 
 export type UpdatePreferencesRequestDenseMode = null | boolean;
 
 export interface UpdatePreferencesRequest {
-  theme: UpdatePreferencesRequestTheme;
-  language: UpdatePreferencesRequestLanguage;
-  timezone: UpdatePreferencesRequestTimezone;
-  /** @pattern ^-?(?:0|[1-9]\d*)$ */
-  startOfWeek: UpdatePreferencesRequestStartOfWeek;
-  denseMode: UpdatePreferencesRequestDenseMode;
+  theme?: UpdatePreferencesRequestTheme;
+  language?: UpdatePreferencesRequestLanguage;
+  timezone?: UpdatePreferencesRequestTimezone;
+  startOfWeek?: UpdatePreferencesRequestStartOfWeek;
+  denseMode?: UpdatePreferencesRequestDenseMode;
 }
 
 export type UpdateProfileRequestDisplayName = null | string;
@@ -515,9 +1412,14 @@ export type UpdateProfileRequestAvatarUrl = null | string;
 export type UpdateProfileRequestPhoneNumber = null | string;
 
 export interface UpdateProfileRequest {
-  displayName: UpdateProfileRequestDisplayName;
-  avatarUrl: UpdateProfileRequestAvatarUrl;
-  phoneNumber: UpdateProfileRequestPhoneNumber;
+  displayName?: UpdateProfileRequestDisplayName;
+  avatarUrl?: UpdateProfileRequestAvatarUrl;
+  phoneNumber?: UpdateProfileRequestPhoneNumber;
+}
+
+export interface UserActiveStateResponse {
+  id: string;
+  isActive: boolean;
 }
 
 export interface VerifyEmailRequest {
@@ -525,11 +1427,42 @@ export interface VerifyEmailRequest {
   otp: string;
 }
 
+export type ViewDtoProjectId = null | string;
+
+export interface ViewDto {
+  id: string;
+  projectId: ViewDtoProjectId;
+  name: string;
+  filtersJson: string;
+  displayJson: string;
+  isShared: boolean;
+  position: number;
+}
+
 export interface ViewRequest {
   name: string;
   filtersJson: string;
   displayJson: string;
   isShared: boolean;
+}
+
+export interface WebhookCreatedResponse {
+  id: string;
+  url: string;
+  secret: string;
+}
+
+export type WebhookDeliveryResponseStatusCode = null | number;
+
+export type WebhookDeliveryResponseError = null | string;
+
+export interface WebhookDeliveryResponse {
+  id: string;
+  eventType: string;
+  statusCode: WebhookDeliveryResponseStatusCode;
+  success: boolean;
+  error: WebhookDeliveryResponseError;
+  createdAt: string;
 }
 
 export type WebhookRequestOnItemCreated = null | boolean;
@@ -542,17 +1475,109 @@ export type WebhookRequestOnComment = null | boolean;
 
 export interface WebhookRequest {
   url: string;
-  onItemCreated: WebhookRequestOnItemCreated;
-  onItemUpdated: WebhookRequestOnItemUpdated;
-  onItemDeleted: WebhookRequestOnItemDeleted;
-  onComment: WebhookRequestOnComment;
+  onItemCreated?: WebhookRequestOnItemCreated;
+  onItemUpdated?: WebhookRequestOnItemUpdated;
+  onItemDeleted?: WebhookRequestOnItemDeleted;
+  onComment?: WebhookRequestOnComment;
+}
+
+export interface WebhookResponse {
+  id: string;
+  url: string;
+  isActive: boolean;
+  onItemCreated: boolean;
+  onItemUpdated: boolean;
+  onItemDeleted: boolean;
+  onComment: boolean;
+  createdAt: string;
+}
+
+export interface WebhookSecretResponse {
+  secret: string;
+}
+
+export interface WebhookToggleResponse {
+  isActive: boolean;
+}
+
+export interface WikiPageSearchResult {
+  id: string;
+  title: string;
+  projectId: string;
+  projectName: string;
+  projectKey: string;
+}
+
+export type WorkspaceActivityResponseField = null | string;
+
+export type WorkspaceActivityResponseOldValue = null | string;
+
+export type WorkspaceActivityResponseNewValue = null | string;
+
+export type WorkspaceActivityResponseProjectId = null | string;
+
+export interface WorkspaceActivityResponse {
+  id: string;
+  action: string;
+  field: WorkspaceActivityResponseField;
+  oldValue: WorkspaceActivityResponseOldValue;
+  newValue: WorkspaceActivityResponseNewValue;
+  createdAt: string;
+  actor: string;
+  itemId: string;
+  itemKey: string;
+  projectId: WorkspaceActivityResponseProjectId;
+}
+
+export interface WorkspaceAnalyticsResponse {
+  totalItems: number;
+  completed: number;
+  overdue: number;
+  activeSprints: number;
+  byState: AnalyticsStateCount[];
+  byPriority: AnalyticsPriorityCount[];
+  velocity: AnalyticsVelocityPoint[];
+  workload: AnalyticsWorkloadEntry[];
+  totalProjects: number;
+  members: number;
+  perProject: ProjectProgressResponse[];
 }
 
 export type WorkspaceCreateRequestDescription = null | string;
 
 export interface WorkspaceCreateRequest {
   name: string;
-  description: WorkspaceCreateRequestDescription;
+  description?: WorkspaceCreateRequestDescription;
+}
+
+export type WorkspaceDetailLogoUrl = null | string;
+
+export interface WorkspaceDetail {
+  id: string;
+  name: string;
+  slug: string;
+  description: string;
+  logoUrl: WorkspaceDetailLogoUrl;
+  timezone: string;
+  myRole: string;
+  memberCount: number;
+  createdAt: string;
+}
+
+export type WorkspaceSummaryDescription = null | string;
+
+export type WorkspaceSummaryLogoUrl = null | string;
+
+export interface WorkspaceSummary {
+  id: string;
+  name: string;
+  slug: string;
+  description: WorkspaceSummaryDescription;
+  logoUrl: WorkspaceSummaryLogoUrl;
+  role: string;
+  memberCount: number;
+  projectCount: number;
+  createdAt: string;
 }
 
 export type WorkspaceUpdateRequestName = null | string;
@@ -564,10 +1589,23 @@ export type WorkspaceUpdateRequestLogoUrl = null | string;
 export type WorkspaceUpdateRequestTimezone = null | string;
 
 export interface WorkspaceUpdateRequest {
-  name: WorkspaceUpdateRequestName;
-  description: WorkspaceUpdateRequestDescription;
-  logoUrl: WorkspaceUpdateRequestLogoUrl;
-  timezone: WorkspaceUpdateRequestTimezone;
+  name?: WorkspaceUpdateRequestName;
+  description?: WorkspaceUpdateRequestDescription;
+  logoUrl?: WorkspaceUpdateRequestLogoUrl;
+  timezone?: WorkspaceUpdateRequestTimezone;
+}
+
+export type WorkspaceUpdateResponseDescription = null | string;
+
+export type WorkspaceUpdateResponseLogoUrl = null | string;
+
+export interface WorkspaceUpdateResponse {
+  id: string;
+  name: string;
+  slug: string;
+  description: WorkspaceUpdateResponseDescription;
+  logoUrl: WorkspaceUpdateResponseLogoUrl;
+  timezone: string;
 }
 
 export type GetApiV1WorkspacesSlugCheckParams = {
@@ -604,6 +1642,8 @@ sprintId?: string;
 moduleId?: string;
 kindId?: string;
 assigneeId?: string;
+createdById?: string;
+subscriberId?: string;
 labelId?: string;
 parentId?: string;
 priority?: string;
@@ -614,14 +1654,8 @@ includeSubtasks?: boolean;
 archived?: boolean;
 drafts?: boolean;
 sort?: string;
-/**
- * @pattern ^-?(?:0|[1-9]\d*)$
- */
-page?: number | string;
-/**
- * @pattern ^-?(?:0|[1-9]\d*)$
- */
-pageSize?: number | string;
+page?: number;
+pageSize?: number;
 };
 
 export type PostApiV1WorkspacesSlugProjectsPidItemsIidArchiveParams = {
@@ -632,7 +1666,19 @@ export type PostApiV1WorkspacesSlugProjectsPidItemsIidSubscribeParams = {
 unsub?: boolean;
 };
 
+export type GetApiV1WorkspacesSlugActivityParams = {
+page?: number;
+};
+
 export type GetApiV1WorkspacesSlugSearchParams = {
+q: string;
+};
+
+export type GetApiV1WorkspacesSlugIntakeInboxParams = {
+status?: string;
+};
+
+export type GetApiV1WorkspacesSlugSearchPagesParams = {
 q: string;
 };
 
@@ -643,10 +1689,7 @@ targetId: string;
 
 export type GetApiV1NotificationsParams = {
 filter?: string;
-/**
- * @pattern ^-?(?:0|[1-9]\d*)$
- */
-page?: number | string;
+page?: number;
 };
 
 export type PostApiV1NotificationsNidReadParams = {
@@ -657,8 +1700,20 @@ export type PostApiV1NotificationsNidArchiveParams = {
 restore?: boolean;
 };
 
+export type PostApiV1WorkspacesSlugProjectsPidPagesPgidShareParams = {
+enable?: boolean;
+};
+
 export type GetApiV1WorkspacesSlugProjectsPidIntakeParams = {
 status?: string;
+};
+
+export type PostApiV1WorkspacesSlugFilesBody = {
+  file: IFormFile;
+};
+
+export type PostApiV1WorkspacesSlugProjectsPidItemsIidAttachmentsBody = {
+  file: IFormFile;
 };
 
 export type GetOpenapiV1WorkspacesSlugWorkItemsParams = {
@@ -678,10 +1733,7 @@ projectId: string;
 };
 
 export type GetApiV1AdminUsersParams = {
-/**
- * @pattern ^-?(?:0|[1-9]\d*)$
- */
-page?: number | string;
+page?: number;
 };
 
 export const getTeamWorkspaceApiV1 = () => {
@@ -690,6 +1742,15 @@ const getHealth = (
  ) => {
       return apiInstance<void>(
       {url: `/health`, method: 'GET'
+    },
+      );
+    }
+  
+const getApiV1PublicPagesShareId = (
+    shareId: string,
+ ) => {
+      return apiInstance<PublicPageResponse>(
+      {url: `/api/v1/public/pages/${shareId}`, method: 'GET'
     },
       );
     }
@@ -703,10 +1764,19 @@ const getApiV1FilesId = (
       );
     }
   
+const getApiV1AuthProviders = (
+    
+ ) => {
+      return apiInstance<AuthProvidersResponse>(
+      {url: `/api/v1/auth/providers`, method: 'GET'
+    },
+      );
+    }
+  
 const postApiV1AuthRegister = (
     registerRequest: RegisterRequest,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<ApiEnvelopeOfObject>(
       {url: `/api/v1/auth/register`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: registerRequest
@@ -717,7 +1787,7 @@ const postApiV1AuthRegister = (
 const postApiV1AuthLogin = (
     loginRequest: LoginRequest,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<ApiEnvelopeOfAuthTokens>(
       {url: `/api/v1/auth/login`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: loginRequest
@@ -728,7 +1798,7 @@ const postApiV1AuthLogin = (
 const postApiV1AuthGoogle = (
     googleLoginRequest: GoogleLoginRequest,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<ApiEnvelopeOfAuthTokens>(
       {url: `/api/v1/auth/google`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: googleLoginRequest
@@ -739,7 +1809,7 @@ const postApiV1AuthGoogle = (
 const postApiV1AuthRefresh = (
     refreshRequest: RefreshRequest,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<ApiEnvelopeOfAuthTokens>(
       {url: `/api/v1/auth/refresh`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: refreshRequest
@@ -768,7 +1838,7 @@ const postApiV1AuthLogoutAll = (
 const getApiV1AuthMe = (
     
  ) => {
-      return apiInstance<void>(
+      return apiInstance<ApiEnvelopeOfMeResponse>(
       {url: `/api/v1/auth/me`, method: 'GET'
     },
       );
@@ -777,7 +1847,7 @@ const getApiV1AuthMe = (
 const getApiV1AuthSessions = (
     
  ) => {
-      return apiInstance<void>(
+      return apiInstance<ApiEnvelopeOfObject>(
       {url: `/api/v1/auth/sessions`, method: 'GET'
     },
       );
@@ -795,7 +1865,7 @@ const deleteApiV1AuthSessionsId = (
 const postApiV1AuthVerifyEmail = (
     verifyEmailRequest: VerifyEmailRequest,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<ApiEnvelopeOfAuthTokens>(
       {url: `/api/v1/auth/verify-email`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: verifyEmailRequest
@@ -861,7 +1931,7 @@ const postApiV1AuthMagicLink = (
 const postApiV1AuthMagicLinkVerify = (
     refreshRequest: RefreshRequest,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<ApiEnvelopeOfAuthTokens>(
       {url: `/api/v1/auth/magic-link/verify`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: refreshRequest
@@ -872,7 +1942,7 @@ const postApiV1AuthMagicLinkVerify = (
 const patchApiV1MeProfile = (
     updateProfileRequest: UpdateProfileRequest,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<ApiEnvelopeOfMeResponse>(
       {url: `/api/v1/me/profile`, method: 'PATCH',
       headers: {'Content-Type': 'application/json', },
       data: updateProfileRequest
@@ -883,7 +1953,7 @@ const patchApiV1MeProfile = (
 const patchApiV1MePreferences = (
     updatePreferencesRequest: UpdatePreferencesRequest,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<ApiEnvelopeOfMeResponse>(
       {url: `/api/v1/me/preferences`, method: 'PATCH',
       headers: {'Content-Type': 'application/json', },
       data: updatePreferencesRequest
@@ -894,7 +1964,7 @@ const patchApiV1MePreferences = (
 const postApiV1MeOnboarding = (
     onboardingRequest: OnboardingRequest,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<ApiEnvelopeOfMeResponse>(
       {url: `/api/v1/me/onboarding`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: onboardingRequest
@@ -914,7 +1984,7 @@ const postApiV1MeTourCompleted = (
 const postApiV1Workspaces = (
     workspaceCreateRequest: WorkspaceCreateRequest,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<WorkspaceSummary>(
       {url: `/api/v1/workspaces`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: workspaceCreateRequest
@@ -925,7 +1995,7 @@ const postApiV1Workspaces = (
 const getApiV1Workspaces = (
     
  ) => {
-      return apiInstance<void>(
+      return apiInstance<WorkspaceSummary[]>(
       {url: `/api/v1/workspaces`, method: 'GET'
     },
       );
@@ -934,7 +2004,7 @@ const getApiV1Workspaces = (
 const getApiV1WorkspacesSlugCheck = (
     params: GetApiV1WorkspacesSlugCheckParams,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<SlugCheckResponse>(
       {url: `/api/v1/workspaces/slug-check`, method: 'GET',
         params
     },
@@ -944,7 +2014,7 @@ const getApiV1WorkspacesSlugCheck = (
 const getApiV1WorkspacesSlug = (
     slug: string,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<WorkspaceDetail>(
       {url: `/api/v1/workspaces/${slug}`, method: 'GET'
     },
       );
@@ -954,7 +2024,7 @@ const patchApiV1WorkspacesSlug = (
     slug: string,
     workspaceUpdateRequest: WorkspaceUpdateRequest,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<WorkspaceUpdateResponse>(
       {url: `/api/v1/workspaces/${slug}`, method: 'PATCH',
       headers: {'Content-Type': 'application/json', },
       data: workspaceUpdateRequest
@@ -974,7 +2044,7 @@ const deleteApiV1WorkspacesSlug = (
 const getApiV1WorkspacesSlugMembers = (
     slug: string,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<MemberInfo[]>(
       {url: `/api/v1/workspaces/${slug}/members`, method: 'GET'
     },
       );
@@ -1016,7 +2086,7 @@ const postApiV1WorkspacesSlugInvites = (
     slug: string,
     inviteCreateRequest: InviteCreateRequest,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<InviteInfo>(
       {url: `/api/v1/workspaces/${slug}/invites`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: inviteCreateRequest
@@ -1027,7 +2097,7 @@ const postApiV1WorkspacesSlugInvites = (
 const getApiV1WorkspacesSlugInvites = (
     slug: string,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<InviteInfo[]>(
       {url: `/api/v1/workspaces/${slug}/invites`, method: 'GET'
     },
       );
@@ -1046,7 +2116,7 @@ const deleteApiV1WorkspacesSlugInvitesInviteId = (
 const getApiV1Invites = (
     
  ) => {
-      return apiInstance<void>(
+      return apiInstance<InviteInfo[]>(
       {url: `/api/v1/invites`, method: 'GET'
     },
       );
@@ -1055,7 +2125,7 @@ const getApiV1Invites = (
 const postApiV1InvitesRespond = (
     inviteRespondRequest: InviteRespondRequest,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<InviteRespondResponse>(
       {url: `/api/v1/invites/respond`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: inviteRespondRequest
@@ -1067,7 +2137,7 @@ const postApiV1WorkspacesSlugProjects = (
     slug: string,
     projectCreateRequest: ProjectCreateRequest,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<ProjectDto>(
       {url: `/api/v1/workspaces/${slug}/projects`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: projectCreateRequest
@@ -1079,7 +2149,7 @@ const getApiV1WorkspacesSlugProjects = (
     slug: string,
     params?: GetApiV1WorkspacesSlugProjectsParams,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<ProjectDto[]>(
       {url: `/api/v1/workspaces/${slug}/projects`, method: 'GET',
         params
     },
@@ -1090,7 +2160,7 @@ const getApiV1WorkspacesSlugProjectsPid = (
     slug: string,
     pid: string,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<ProjectDto>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}`, method: 'GET'
     },
       );
@@ -1101,7 +2171,7 @@ const patchApiV1WorkspacesSlugProjectsPid = (
     pid: string,
     projectUpdateRequest: ProjectUpdateRequest,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<ProjectDto>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}`, method: 'PATCH',
       headers: {'Content-Type': 'application/json', },
       data: projectUpdateRequest
@@ -1124,7 +2194,7 @@ const postApiV1WorkspacesSlugProjectsPidArchive = (
     pid: string,
     params?: PostApiV1WorkspacesSlugProjectsPidArchiveParams,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<ArchivedStateResponse>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}/archive`, method: 'POST',
         params
     },
@@ -1135,7 +2205,7 @@ const postApiV1WorkspacesSlugProjectsPidDuplicate = (
     slug: string,
     pid: string,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<ProjectDto>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}/duplicate`, method: 'POST'
     },
       );
@@ -1145,7 +2215,7 @@ const getApiV1WorkspacesSlugProjectsPidMembers = (
     slug: string,
     pid: string,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<MemberInfo[]>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}/members`, method: 'GET'
     },
       );
@@ -1203,7 +2273,7 @@ const getApiV1WorkspacesSlugProjectsPidStates = (
     slug: string,
     pid: string,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<StateDto[]>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}/states`, method: 'GET'
     },
       );
@@ -1214,7 +2284,7 @@ const postApiV1WorkspacesSlugProjectsPidStates = (
     pid: string,
     stateRequest: StateRequest,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<StateDto>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}/states`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: stateRequest
@@ -1275,7 +2345,7 @@ const getApiV1WorkspacesSlugProjectsPidLabels = (
     slug: string,
     pid: string,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<LabelDto[]>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}/labels`, method: 'GET'
     },
       );
@@ -1286,7 +2356,7 @@ const postApiV1WorkspacesSlugProjectsPidLabels = (
     pid: string,
     labelRequest: LabelRequest,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<LabelDto>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}/labels`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: labelRequest
@@ -1323,7 +2393,7 @@ const getApiV1WorkspacesSlugProjectsPidKinds = (
     slug: string,
     pid: string,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<KindDto[]>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}/kinds`, method: 'GET'
     },
       );
@@ -1334,10 +2404,35 @@ const postApiV1WorkspacesSlugProjectsPidKinds = (
     pid: string,
     kindRequest: KindRequest,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<KindDto>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}/kinds`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: kindRequest
+    },
+      );
+    }
+  
+const patchApiV1WorkspacesSlugProjectsPidKindsKid = (
+    slug: string,
+    pid: string,
+    kid: string,
+    kindUpdateRequest: KindUpdateRequest,
+ ) => {
+      return apiInstance<KindDto>(
+      {url: `/api/v1/workspaces/${slug}/projects/${pid}/kinds/${kid}`, method: 'PATCH',
+      headers: {'Content-Type': 'application/json', },
+      data: kindUpdateRequest
+    },
+      );
+    }
+  
+const deleteApiV1WorkspacesSlugProjectsPidKindsKid = (
+    slug: string,
+    pid: string,
+    kid: string,
+ ) => {
+      return apiInstance<void>(
+      {url: `/api/v1/workspaces/${slug}/projects/${pid}/kinds/${kid}`, method: 'DELETE'
     },
       );
     }
@@ -1347,7 +2442,7 @@ const getApiV1WorkspacesSlugProjectsPidSprints = (
     pid: string,
     params?: GetApiV1WorkspacesSlugProjectsPidSprintsParams,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<SprintDto[]>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}/sprints`, method: 'GET',
         params
     },
@@ -1359,7 +2454,7 @@ const postApiV1WorkspacesSlugProjectsPidSprints = (
     pid: string,
     sprintRequest: SprintRequest,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<SprintDto>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}/sprints`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: sprintRequest
@@ -1373,7 +2468,7 @@ const patchApiV1WorkspacesSlugProjectsPidSprintsSid = (
     sid: string,
     sprintRequest: SprintRequest,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<SprintDto>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}/sprints/${sid}`, method: 'PATCH',
       headers: {'Content-Type': 'application/json', },
       data: sprintRequest
@@ -1425,10 +2520,21 @@ const postApiV1WorkspacesSlugProjectsPidSprintsSidTransfer = (
     sid: string,
     sprintTransferRequest: SprintTransferRequest,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<SprintTransferResponse>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}/sprints/${sid}/transfer`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: sprintTransferRequest
+    },
+      );
+    }
+  
+const getApiV1WorkspacesSlugProjectsPidSprintsSidBurndown = (
+    slug: string,
+    pid: string,
+    sid: string,
+ ) => {
+      return apiInstance<BurndownResponse>(
+      {url: `/api/v1/workspaces/${slug}/projects/${pid}/sprints/${sid}/burndown`, method: 'GET'
     },
       );
     }
@@ -1438,7 +2544,7 @@ const getApiV1WorkspacesSlugProjectsPidModules = (
     pid: string,
     params?: GetApiV1WorkspacesSlugProjectsPidModulesParams,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<ModuleDto[]>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}/modules`, method: 'GET',
         params
     },
@@ -1450,7 +2556,7 @@ const postApiV1WorkspacesSlugProjectsPidModules = (
     pid: string,
     moduleRequest: ModuleRequest,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<ModuleDto>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}/modules`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: moduleRequest
@@ -1464,7 +2570,7 @@ const patchApiV1WorkspacesSlugProjectsPidModulesMid = (
     mid: string,
     moduleRequest: ModuleRequest,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<ModuleDto>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}/modules/${mid}`, method: 'PATCH',
       headers: {'Content-Type': 'application/json', },
       data: moduleRequest
@@ -1496,6 +2602,17 @@ const postApiV1WorkspacesSlugProjectsPidModulesMidArchive = (
       );
     }
   
+const getApiV1WorkspacesSlugProjectsPidModulesMidItems = (
+    slug: string,
+    pid: string,
+    mid: string,
+ ) => {
+      return apiInstance<ModuleItemDto[]>(
+      {url: `/api/v1/workspaces/${slug}/projects/${pid}/modules/${mid}/items`, method: 'GET'
+    },
+      );
+    }
+  
 const postApiV1WorkspacesSlugProjectsPidModulesMidItems = (
     slug: string,
     pid: string,
@@ -1516,7 +2633,7 @@ const postApiV1WorkspacesSlugProjectsPidModulesMidLinks = (
     mid: string,
     moduleLinkRequest: ModuleLinkRequest,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<ModuleLinkDto>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}/modules/${mid}/links`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: moduleLinkRequest
@@ -1536,11 +2653,21 @@ const deleteApiV1WorkspacesSlugProjectsPidModulesMidLinksLid = (
       );
     }
   
+const getApiV1WorkspacesSlugProjectsPidRelations = (
+    slug: string,
+    pid: string,
+ ) => {
+      return apiInstance<ProjectRelationResponse[]>(
+      {url: `/api/v1/workspaces/${slug}/projects/${pid}/relations`, method: 'GET'
+    },
+      );
+    }
+  
 const getApiV1WorkspacesSlugProjectsPidViews = (
     slug: string,
     pid: string,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<ViewDto[]>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}/views`, method: 'GET'
     },
       );
@@ -1551,7 +2678,7 @@ const postApiV1WorkspacesSlugProjectsPidViews = (
     pid: string,
     viewRequest: ViewRequest,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<ViewDto>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}/views`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: viewRequest
@@ -1589,7 +2716,7 @@ const getApiV1WorkspacesSlugProjectsPidItems = (
     pid: string,
     params?: GetApiV1WorkspacesSlugProjectsPidItemsParams,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<PagedResultOfItemSummary>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}/items`, method: 'GET',
         params
     },
@@ -1601,7 +2728,7 @@ const postApiV1WorkspacesSlugProjectsPidItems = (
     pid: string,
     itemCreateRequest: ItemCreateRequest,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<ItemDetail>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}/items`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: itemCreateRequest
@@ -1614,7 +2741,7 @@ const getApiV1WorkspacesSlugProjectsPidItemsIid = (
     pid: string,
     iid: string,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<ItemDetail>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}/items/${iid}`, method: 'GET'
     },
       );
@@ -1626,7 +2753,7 @@ const patchApiV1WorkspacesSlugProjectsPidItemsIid = (
     iid: string,
     itemUpdateRequest: ItemUpdateRequest,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<ItemDetail>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}/items/${iid}`, method: 'PATCH',
       headers: {'Content-Type': 'application/json', },
       data: itemUpdateRequest
@@ -1651,7 +2778,7 @@ const postApiV1WorkspacesSlugProjectsPidItemsIidArchive = (
     iid: string,
     params?: PostApiV1WorkspacesSlugProjectsPidItemsIidArchiveParams,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<ArchivedStateResponse>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}/items/${iid}/archive`, method: 'POST',
         params
     },
@@ -1664,7 +2791,7 @@ const postApiV1WorkspacesSlugProjectsPidItemsIidMove = (
     iid: string,
     itemMoveRequest: ItemMoveRequest,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<ItemMoveResponse>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}/items/${iid}/move`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: itemMoveRequest
@@ -1677,7 +2804,7 @@ const postApiV1WorkspacesSlugProjectsPidItemsBulk = (
     pid: string,
     bulkRequest: BulkRequest,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<BulkAffectedResponse>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}/items/bulk`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: bulkRequest
@@ -1690,7 +2817,7 @@ const getApiV1WorkspacesSlugProjectsPidItemsIidComments = (
     pid: string,
     iid: string,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<CommentDto[]>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}/items/${iid}/comments`, method: 'GET'
     },
       );
@@ -1702,7 +2829,7 @@ const postApiV1WorkspacesSlugProjectsPidItemsIidComments = (
     iid: string,
     commentRequest: CommentRequest,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<CommentDto>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}/items/${iid}/comments`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: commentRequest
@@ -1717,7 +2844,7 @@ const patchApiV1WorkspacesSlugProjectsPidItemsIidCommentsCid = (
     cid: string,
     commentRequest: CommentRequest,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<CommentDto>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}/items/${iid}/comments/${cid}`, method: 'PATCH',
       headers: {'Content-Type': 'application/json', },
       data: commentRequest
@@ -1771,7 +2898,7 @@ const getApiV1WorkspacesSlugProjectsPidItemsIidLinks = (
     pid: string,
     iid: string,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<ItemLinkResponse[]>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}/items/${iid}/links`, method: 'GET'
     },
       );
@@ -1783,7 +2910,7 @@ const postApiV1WorkspacesSlugProjectsPidItemsIidLinks = (
     iid: string,
     itemLinkRequest: ItemLinkRequest,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<ItemLinkResponse>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}/items/${iid}/links`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: itemLinkRequest
@@ -1808,7 +2935,7 @@ const getApiV1WorkspacesSlugProjectsPidItemsIidRelations = (
     pid: string,
     iid: string,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<ItemRelationResponse[]>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}/items/${iid}/relations`, method: 'GET'
     },
       );
@@ -1846,7 +2973,7 @@ const postApiV1WorkspacesSlugProjectsPidItemsIidSubscribe = (
     iid: string,
     params?: PostApiV1WorkspacesSlugProjectsPidItemsIidSubscribeParams,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<SubscribeStateResponse>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}/items/${iid}/subscribe`, method: 'POST',
         params
     },
@@ -1858,7 +2985,7 @@ const getApiV1WorkspacesSlugProjectsPidItemsIidActivity = (
     pid: string,
     iid: string,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<ActivityDto[]>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}/items/${iid}/activity`, method: 'GET'
     },
       );
@@ -1869,8 +2996,19 @@ const getApiV1WorkspacesSlugProjectsPidItemsIidDescriptionVersions = (
     pid: string,
     iid: string,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<DescriptionVersionResponse[]>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}/items/${iid}/description-versions`, method: 'GET'
+    },
+      );
+    }
+  
+const getApiV1WorkspacesSlugActivity = (
+    slug: string,
+    params?: GetApiV1WorkspacesSlugActivityParams,
+ ) => {
+      return apiInstance<WorkspaceActivityResponse[]>(
+      {url: `/api/v1/workspaces/${slug}/activity`, method: 'GET',
+        params
     },
       );
     }
@@ -1879,7 +3017,7 @@ const getApiV1WorkspacesSlugSearch = (
     slug: string,
     params: GetApiV1WorkspacesSlugSearchParams,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<SearchResponse>(
       {url: `/api/v1/workspaces/${slug}/search`, method: 'GET',
         params
     },
@@ -1890,7 +3028,7 @@ const getApiV1WorkspacesSlugProjectsPidAnalytics = (
     slug: string,
     pid: string,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<AnalyticsResult>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}/analytics`, method: 'GET'
     },
       );
@@ -1899,8 +3037,30 @@ const getApiV1WorkspacesSlugProjectsPidAnalytics = (
 const getApiV1WorkspacesSlugAnalytics = (
     slug: string,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<WorkspaceAnalyticsResponse>(
       {url: `/api/v1/workspaces/${slug}/analytics`, method: 'GET'
+    },
+      );
+    }
+  
+const getApiV1WorkspacesSlugIntakeInbox = (
+    slug: string,
+    params?: GetApiV1WorkspacesSlugIntakeInboxParams,
+ ) => {
+      return apiInstance<IntakeInboxItemResponse[]>(
+      {url: `/api/v1/workspaces/${slug}/intake-inbox`, method: 'GET',
+        params
+    },
+      );
+    }
+  
+const getApiV1WorkspacesSlugSearchPages = (
+    slug: string,
+    params: GetApiV1WorkspacesSlugSearchPagesParams,
+ ) => {
+      return apiInstance<WikiPageSearchResult[]>(
+      {url: `/api/v1/workspaces/${slug}/search/pages`, method: 'GET',
+        params
     },
       );
     }
@@ -1908,7 +3068,7 @@ const getApiV1WorkspacesSlugAnalytics = (
 const getApiV1WorkspacesSlugFavorites = (
     slug: string,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<FavoriteResponse[]>(
       {url: `/api/v1/workspaces/${slug}/favorites`, method: 'GET'
     },
       );
@@ -1918,7 +3078,7 @@ const postApiV1WorkspacesSlugFavorites = (
     slug: string,
     favoriteRequest: FavoriteRequest,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<FavoriteStateResponse>(
       {url: `/api/v1/workspaces/${slug}/favorites`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: favoriteRequest
@@ -1930,7 +3090,7 @@ const deleteApiV1WorkspacesSlugFavorites = (
     slug: string,
     params: DeleteApiV1WorkspacesSlugFavoritesParams,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<FavoriteStateResponse>(
       {url: `/api/v1/workspaces/${slug}/favorites`, method: 'DELETE',
         params
     },
@@ -1941,7 +3101,7 @@ const postApiV1WorkspacesSlugFavoriteFolders = (
     slug: string,
     folderRequest: FolderRequest,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<FavoriteFolderResponse>(
       {url: `/api/v1/workspaces/${slug}/favorite-folders`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: folderRequest
@@ -1952,7 +3112,7 @@ const postApiV1WorkspacesSlugFavoriteFolders = (
 const getApiV1WorkspacesSlugFavoriteFolders = (
     slug: string,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<FavoriteFolderResponse[]>(
       {url: `/api/v1/workspaces/${slug}/favorite-folders`, method: 'GET'
     },
       );
@@ -1973,7 +3133,7 @@ const postApiV1WorkspacesSlugRecents = (
 const getApiV1WorkspacesSlugRecents = (
     slug: string,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<RecentResponse[]>(
       {url: `/api/v1/workspaces/${slug}/recents`, method: 'GET'
     },
       );
@@ -1982,7 +3142,7 @@ const getApiV1WorkspacesSlugRecents = (
 const getApiV1WorkspacesSlugQuickLinks = (
     slug: string,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<QuickLinkResponse[]>(
       {url: `/api/v1/workspaces/${slug}/quick-links`, method: 'GET'
     },
       );
@@ -1992,7 +3152,7 @@ const postApiV1WorkspacesSlugQuickLinks = (
     slug: string,
     quickLinkRequest: QuickLinkRequest,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<QuickLinkResponse>(
       {url: `/api/v1/workspaces/${slug}/quick-links`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: quickLinkRequest
@@ -2013,7 +3173,7 @@ const deleteApiV1WorkspacesSlugQuickLinksLid = (
 const getApiV1WorkspacesSlugStickies = (
     slug: string,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<StickyResponse[]>(
       {url: `/api/v1/workspaces/${slug}/stickies`, method: 'GET'
     },
       );
@@ -2023,7 +3183,7 @@ const postApiV1WorkspacesSlugStickies = (
     slug: string,
     stickyRequest: StickyRequest,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<StickyResponse>(
       {url: `/api/v1/workspaces/${slug}/stickies`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: stickyRequest
@@ -2057,7 +3217,7 @@ const deleteApiV1WorkspacesSlugStickiesSid = (
 const getApiV1WorkspacesSlugHome = (
     slug: string,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<HomeResponse>(
       {url: `/api/v1/workspaces/${slug}/home`, method: 'GET'
     },
       );
@@ -2067,7 +3227,7 @@ const getApiV1WorkspacesSlugPreferencesKey = (
     slug: string,
     key: string,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<PreferenceValueResponse>(
       {url: `/api/v1/workspaces/${slug}/preferences/${key}`, method: 'GET'
     },
       );
@@ -2089,7 +3249,7 @@ const putApiV1WorkspacesSlugPreferencesKey = (
 const getApiV1Notifications = (
     params?: GetApiV1NotificationsParams,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<NotificationListResponse>(
       {url: `/api/v1/notifications`, method: 'GET',
         params
     },
@@ -2099,7 +3259,7 @@ const getApiV1Notifications = (
 const getApiV1NotificationsUnreadCount = (
     
  ) => {
-      return apiInstance<void>(
+      return apiInstance<UnreadCountResponse>(
       {url: `/api/v1/notifications/unread-count`, method: 'GET'
     },
       );
@@ -2130,7 +3290,7 @@ const postApiV1NotificationsNidArchive = (
 const postApiV1NotificationsMarkAllRead = (
     
  ) => {
-      return apiInstance<void>(
+      return apiInstance<MarkAllReadResponse>(
       {url: `/api/v1/notifications/mark-all-read`, method: 'POST'
     },
       );
@@ -2139,7 +3299,7 @@ const postApiV1NotificationsMarkAllRead = (
 const getApiV1NotificationsPreferences = (
     
  ) => {
-      return apiInstance<void>(
+      return apiInstance<NotificationPreference>(
       {url: `/api/v1/notifications/preferences`, method: 'GET'
     },
       );
@@ -2160,7 +3320,7 @@ const getApiV1WorkspacesSlugProjectsPidPages = (
     slug: string,
     pid: string,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<PageSummaryResponse[]>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}/pages`, method: 'GET'
     },
       );
@@ -2171,7 +3331,7 @@ const postApiV1WorkspacesSlugProjectsPidPages = (
     pid: string,
     pageRequest: PageRequest,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<PageSummaryResponse>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}/pages`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: pageRequest
@@ -2184,7 +3344,7 @@ const getApiV1WorkspacesSlugProjectsPidPagesPgid = (
     pid: string,
     pgid: string,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<PageDetailResponse>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}/pages/${pgid}`, method: 'GET'
     },
       );
@@ -2215,12 +3375,39 @@ const deleteApiV1WorkspacesSlugProjectsPidPagesPgid = (
       );
     }
   
+const putApiV1WorkspacesSlugProjectsPidPagesPgidCollabState = (
+    slug: string,
+    pid: string,
+    pgid: string,
+    pageCollabStateRequest: PageCollabStateRequest,
+ ) => {
+      return apiInstance<CollabStateSaveResponse>(
+      {url: `/api/v1/workspaces/${slug}/projects/${pid}/pages/${pgid}/collab-state`, method: 'PUT',
+      headers: {'Content-Type': 'application/json', },
+      data: pageCollabStateRequest
+    },
+      );
+    }
+  
+const postApiV1WorkspacesSlugProjectsPidPagesPgidShare = (
+    slug: string,
+    pid: string,
+    pgid: string,
+    params?: PostApiV1WorkspacesSlugProjectsPidPagesPgidShareParams,
+ ) => {
+      return apiInstance<PageShareResponse>(
+      {url: `/api/v1/workspaces/${slug}/projects/${pid}/pages/${pgid}/share`, method: 'POST',
+        params
+    },
+      );
+    }
+  
 const getApiV1WorkspacesSlugProjectsPidPagesPgidVersions = (
     slug: string,
     pid: string,
     pgid: string,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<PageVersionResponse[]>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}/pages/${pgid}/versions`, method: 'GET'
     },
       );
@@ -2231,7 +3418,7 @@ const getApiV1WorkspacesSlugProjectsPidIntake = (
     pid: string,
     params?: GetApiV1WorkspacesSlugProjectsPidIntakeParams,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<IntakeItemResponse[]>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}/intake`, method: 'GET',
         params
     },
@@ -2243,7 +3430,7 @@ const postApiV1WorkspacesSlugProjectsPidIntake = (
     pid: string,
     intakeCreateRequest: IntakeCreateRequest,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<IntakeCreatedResponse>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}/intake`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: intakeCreateRequest
@@ -2270,7 +3457,7 @@ const postApiV1WorkspacesSlugProjectsPidIntakeIidAccept = (
     pid: string,
     iid: string,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<IntakeAcceptedResponse>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}/intake/${iid}/accept`, method: 'POST'
     },
       );
@@ -2278,9 +3465,14 @@ const postApiV1WorkspacesSlugProjectsPidIntakeIidAccept = (
   
 const postApiV1WorkspacesSlugFiles = (
     slug: string,
- ) => {
-      return apiInstance<void>(
-      {url: `/api/v1/workspaces/${slug}/files`, method: 'POST'
+    postApiV1WorkspacesSlugFilesBody: PostApiV1WorkspacesSlugFilesBody,
+ ) => {const formData = new FormData();
+formData.append(`file`, postApiV1WorkspacesSlugFilesBody.file)
+
+      return apiInstance<FileUploadResponse>(
+      {url: `/api/v1/workspaces/${slug}/files`, method: 'POST',
+      headers: {'Content-Type': 'multipart/form-data', },
+       data: formData
     },
       );
     }
@@ -2289,9 +3481,14 @@ const postApiV1WorkspacesSlugProjectsPidItemsIidAttachments = (
     slug: string,
     pid: string,
     iid: string,
- ) => {
-      return apiInstance<void>(
-      {url: `/api/v1/workspaces/${slug}/projects/${pid}/items/${iid}/attachments`, method: 'POST'
+    postApiV1WorkspacesSlugProjectsPidItemsIidAttachmentsBody: PostApiV1WorkspacesSlugProjectsPidItemsIidAttachmentsBody,
+ ) => {const formData = new FormData();
+formData.append(`file`, postApiV1WorkspacesSlugProjectsPidItemsIidAttachmentsBody.file)
+
+      return apiInstance<FileUploadResponse>(
+      {url: `/api/v1/workspaces/${slug}/projects/${pid}/items/${iid}/attachments`, method: 'POST',
+      headers: {'Content-Type': 'multipart/form-data', },
+       data: formData
     },
       );
     }
@@ -2301,7 +3498,7 @@ const getApiV1WorkspacesSlugProjectsPidItemsIidAttachments = (
     pid: string,
     iid: string,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<AttachmentResponse[]>(
       {url: `/api/v1/workspaces/${slug}/projects/${pid}/items/${iid}/attachments`, method: 'GET'
     },
       );
@@ -2327,10 +3524,32 @@ const getApiV1WorkspacesSlugProjectsPidExport = (
       );
     }
   
-const getApiV1WorkspacesSlugWebhooks = (
+const getApiV1WorkspacesSlugExport = (
     slug: string,
  ) => {
       return apiInstance<void>(
+      {url: `/api/v1/workspaces/${slug}/export`, method: 'GET'
+    },
+      );
+    }
+  
+const postApiV1WorkspacesSlugProjectsPidImport = (
+    slug: string,
+    pid: string,
+    importCsvRequest: ImportCsvRequest,
+ ) => {
+      return apiInstance<ImportResultResponse>(
+      {url: `/api/v1/workspaces/${slug}/projects/${pid}/import`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: importCsvRequest
+    },
+      );
+    }
+  
+const getApiV1WorkspacesSlugWebhooks = (
+    slug: string,
+ ) => {
+      return apiInstance<WebhookResponse[]>(
       {url: `/api/v1/workspaces/${slug}/webhooks`, method: 'GET'
     },
       );
@@ -2340,7 +3559,7 @@ const postApiV1WorkspacesSlugWebhooks = (
     slug: string,
     webhookRequest: WebhookRequest,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<WebhookCreatedResponse>(
       {url: `/api/v1/workspaces/${slug}/webhooks`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: webhookRequest
@@ -2375,7 +3594,7 @@ const postApiV1WorkspacesSlugWebhooksWidRegenerateSecret = (
     slug: string,
     wid: string,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<WebhookSecretResponse>(
       {url: `/api/v1/workspaces/${slug}/webhooks/${wid}/regenerate-secret`, method: 'POST'
     },
       );
@@ -2385,7 +3604,7 @@ const postApiV1WorkspacesSlugWebhooksWidToggle = (
     slug: string,
     wid: string,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<WebhookToggleResponse>(
       {url: `/api/v1/workspaces/${slug}/webhooks/${wid}/toggle`, method: 'POST'
     },
       );
@@ -2395,7 +3614,7 @@ const getApiV1WorkspacesSlugWebhooksWidDeliveries = (
     slug: string,
     wid: string,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<WebhookDeliveryResponse[]>(
       {url: `/api/v1/workspaces/${slug}/webhooks/${wid}/deliveries`, method: 'GET'
     },
       );
@@ -2404,7 +3623,7 @@ const getApiV1WorkspacesSlugWebhooksWidDeliveries = (
 const getApiV1WorkspacesSlugApiTokens = (
     slug: string,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<ApiTokenResponse[]>(
       {url: `/api/v1/workspaces/${slug}/api-tokens`, method: 'GET'
     },
       );
@@ -2414,7 +3633,7 @@ const postApiV1WorkspacesSlugApiTokens = (
     slug: string,
     tokenCreateRequest: TokenCreateRequest,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<ApiTokenCreatedResponse>(
       {url: `/api/v1/workspaces/${slug}/api-tokens`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: tokenCreateRequest
@@ -2436,7 +3655,7 @@ const getOpenapiV1WorkspacesSlugWorkItems = (
     slug: string,
     params: GetOpenapiV1WorkspacesSlugWorkItemsParams,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<ExternalWorkItemResponse[]>(
       {url: `/openapi/v1/workspaces/${slug}/work-items`, method: 'GET',
         params
     },
@@ -2448,7 +3667,7 @@ const postOpenapiV1WorkspacesSlugWorkItems = (
     jsonElement: JsonElement,
     params: PostOpenapiV1WorkspacesSlugWorkItemsParams,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<ExternalCreatedResponse>(
       {url: `/openapi/v1/workspaces/${slug}/work-items`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: jsonElement,
@@ -2461,7 +3680,7 @@ const getOpenapiV1WorkspacesSlugStates = (
     slug: string,
     params: GetOpenapiV1WorkspacesSlugStatesParams,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<ExternalStateResponse[]>(
       {url: `/openapi/v1/workspaces/${slug}/states`, method: 'GET',
         params
     },
@@ -2472,7 +3691,7 @@ const getOpenapiV1WorkspacesSlugLabels = (
     slug: string,
     params: GetOpenapiV1WorkspacesSlugLabelsParams,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<ExternalLabelResponse[]>(
       {url: `/openapi/v1/workspaces/${slug}/labels`, method: 'GET',
         params
     },
@@ -2482,8 +3701,17 @@ const getOpenapiV1WorkspacesSlugLabels = (
 const getApiV1AdminOverview = (
     
  ) => {
-      return apiInstance<void>(
+      return apiInstance<AdminOverviewResponse>(
       {url: `/api/v1/admin/overview`, method: 'GET'
+    },
+      );
+    }
+  
+const postApiV1AdminUsersIdToggleActive = (
+    id: string,
+ ) => {
+      return apiInstance<UserActiveStateResponse>(
+      {url: `/api/v1/admin/users/${id}/toggle-active`, method: 'POST'
     },
       );
     }
@@ -2491,7 +3719,7 @@ const getApiV1AdminOverview = (
 const getApiV1AdminUsers = (
     params?: GetApiV1AdminUsersParams,
  ) => {
-      return apiInstance<void>(
+      return apiInstance<AdminUserResponse[]>(
       {url: `/api/v1/admin/users`, method: 'GET',
         params
     },
@@ -2501,7 +3729,7 @@ const getApiV1AdminUsers = (
 const postApiV1AdminTestEmail = (
     
  ) => {
-      return apiInstance<void>(
+      return apiInstance<TestEmailResponse>(
       {url: `/api/v1/admin/test-email`, method: 'POST'
     },
       );
@@ -2525,9 +3753,11 @@ const postDevReset = (
       );
     }
   
-return {getHealth,getApiV1FilesId,postApiV1AuthRegister,postApiV1AuthLogin,postApiV1AuthGoogle,postApiV1AuthRefresh,postApiV1AuthLogout,postApiV1AuthLogoutAll,getApiV1AuthMe,getApiV1AuthSessions,deleteApiV1AuthSessionsId,postApiV1AuthVerifyEmail,postApiV1AuthResendVerification,postApiV1AuthForgotPassword,postApiV1AuthResetPassword,postApiV1AuthChangePassword,postApiV1AuthMagicLink,postApiV1AuthMagicLinkVerify,patchApiV1MeProfile,patchApiV1MePreferences,postApiV1MeOnboarding,postApiV1MeTourCompleted,postApiV1Workspaces,getApiV1Workspaces,getApiV1WorkspacesSlugCheck,getApiV1WorkspacesSlug,patchApiV1WorkspacesSlug,deleteApiV1WorkspacesSlug,getApiV1WorkspacesSlugMembers,patchApiV1WorkspacesSlugMembersMemberId,deleteApiV1WorkspacesSlugMembersMemberId,postApiV1WorkspacesSlugLeave,postApiV1WorkspacesSlugInvites,getApiV1WorkspacesSlugInvites,deleteApiV1WorkspacesSlugInvitesInviteId,getApiV1Invites,postApiV1InvitesRespond,postApiV1WorkspacesSlugProjects,getApiV1WorkspacesSlugProjects,getApiV1WorkspacesSlugProjectsPid,patchApiV1WorkspacesSlugProjectsPid,deleteApiV1WorkspacesSlugProjectsPid,postApiV1WorkspacesSlugProjectsPidArchive,postApiV1WorkspacesSlugProjectsPidDuplicate,getApiV1WorkspacesSlugProjectsPidMembers,postApiV1WorkspacesSlugProjectsPidMembers,patchApiV1WorkspacesSlugProjectsPidMembersUserId,deleteApiV1WorkspacesSlugProjectsPidMembersUserId,postApiV1WorkspacesSlugProjectsPidLeave,getApiV1WorkspacesSlugProjectsPidStates,postApiV1WorkspacesSlugProjectsPidStates,patchApiV1WorkspacesSlugProjectsPidStatesSid,deleteApiV1WorkspacesSlugProjectsPidStatesSid,postApiV1WorkspacesSlugProjectsPidStatesReorder,postApiV1WorkspacesSlugProjectsPidStatesSidDefault,getApiV1WorkspacesSlugProjectsPidLabels,postApiV1WorkspacesSlugProjectsPidLabels,patchApiV1WorkspacesSlugProjectsPidLabelsLid,deleteApiV1WorkspacesSlugProjectsPidLabelsLid,getApiV1WorkspacesSlugProjectsPidKinds,postApiV1WorkspacesSlugProjectsPidKinds,getApiV1WorkspacesSlugProjectsPidSprints,postApiV1WorkspacesSlugProjectsPidSprints,patchApiV1WorkspacesSlugProjectsPidSprintsSid,deleteApiV1WorkspacesSlugProjectsPidSprintsSid,postApiV1WorkspacesSlugProjectsPidSprintsSidArchive,postApiV1WorkspacesSlugProjectsPidSprintsSidItems,postApiV1WorkspacesSlugProjectsPidSprintsSidTransfer,getApiV1WorkspacesSlugProjectsPidModules,postApiV1WorkspacesSlugProjectsPidModules,patchApiV1WorkspacesSlugProjectsPidModulesMid,deleteApiV1WorkspacesSlugProjectsPidModulesMid,postApiV1WorkspacesSlugProjectsPidModulesMidArchive,postApiV1WorkspacesSlugProjectsPidModulesMidItems,postApiV1WorkspacesSlugProjectsPidModulesMidLinks,deleteApiV1WorkspacesSlugProjectsPidModulesMidLinksLid,getApiV1WorkspacesSlugProjectsPidViews,postApiV1WorkspacesSlugProjectsPidViews,patchApiV1WorkspacesSlugProjectsPidViewsVid,deleteApiV1WorkspacesSlugProjectsPidViewsVid,getApiV1WorkspacesSlugProjectsPidItems,postApiV1WorkspacesSlugProjectsPidItems,getApiV1WorkspacesSlugProjectsPidItemsIid,patchApiV1WorkspacesSlugProjectsPidItemsIid,deleteApiV1WorkspacesSlugProjectsPidItemsIid,postApiV1WorkspacesSlugProjectsPidItemsIidArchive,postApiV1WorkspacesSlugProjectsPidItemsIidMove,postApiV1WorkspacesSlugProjectsPidItemsBulk,getApiV1WorkspacesSlugProjectsPidItemsIidComments,postApiV1WorkspacesSlugProjectsPidItemsIidComments,patchApiV1WorkspacesSlugProjectsPidItemsIidCommentsCid,deleteApiV1WorkspacesSlugProjectsPidItemsIidCommentsCid,postApiV1WorkspacesSlugProjectsPidItemsIidReactions,postApiV1WorkspacesSlugProjectsPidItemsIidCommentsCidReactions,getApiV1WorkspacesSlugProjectsPidItemsIidLinks,postApiV1WorkspacesSlugProjectsPidItemsIidLinks,deleteApiV1WorkspacesSlugProjectsPidItemsIidLinksLid,getApiV1WorkspacesSlugProjectsPidItemsIidRelations,postApiV1WorkspacesSlugProjectsPidItemsIidRelations,deleteApiV1WorkspacesSlugProjectsPidItemsIidRelationsRid,postApiV1WorkspacesSlugProjectsPidItemsIidSubscribe,getApiV1WorkspacesSlugProjectsPidItemsIidActivity,getApiV1WorkspacesSlugProjectsPidItemsIidDescriptionVersions,getApiV1WorkspacesSlugSearch,getApiV1WorkspacesSlugProjectsPidAnalytics,getApiV1WorkspacesSlugAnalytics,getApiV1WorkspacesSlugFavorites,postApiV1WorkspacesSlugFavorites,deleteApiV1WorkspacesSlugFavorites,postApiV1WorkspacesSlugFavoriteFolders,getApiV1WorkspacesSlugFavoriteFolders,postApiV1WorkspacesSlugRecents,getApiV1WorkspacesSlugRecents,getApiV1WorkspacesSlugQuickLinks,postApiV1WorkspacesSlugQuickLinks,deleteApiV1WorkspacesSlugQuickLinksLid,getApiV1WorkspacesSlugStickies,postApiV1WorkspacesSlugStickies,patchApiV1WorkspacesSlugStickiesSid,deleteApiV1WorkspacesSlugStickiesSid,getApiV1WorkspacesSlugHome,getApiV1WorkspacesSlugPreferencesKey,putApiV1WorkspacesSlugPreferencesKey,getApiV1Notifications,getApiV1NotificationsUnreadCount,postApiV1NotificationsNidRead,postApiV1NotificationsNidArchive,postApiV1NotificationsMarkAllRead,getApiV1NotificationsPreferences,putApiV1NotificationsPreferences,getApiV1WorkspacesSlugProjectsPidPages,postApiV1WorkspacesSlugProjectsPidPages,getApiV1WorkspacesSlugProjectsPidPagesPgid,patchApiV1WorkspacesSlugProjectsPidPagesPgid,deleteApiV1WorkspacesSlugProjectsPidPagesPgid,getApiV1WorkspacesSlugProjectsPidPagesPgidVersions,getApiV1WorkspacesSlugProjectsPidIntake,postApiV1WorkspacesSlugProjectsPidIntake,patchApiV1WorkspacesSlugProjectsPidIntakeIid,postApiV1WorkspacesSlugProjectsPidIntakeIidAccept,postApiV1WorkspacesSlugFiles,postApiV1WorkspacesSlugProjectsPidItemsIidAttachments,getApiV1WorkspacesSlugProjectsPidItemsIidAttachments,deleteApiV1WorkspacesSlugAttachmentsAid,getApiV1WorkspacesSlugProjectsPidExport,getApiV1WorkspacesSlugWebhooks,postApiV1WorkspacesSlugWebhooks,patchApiV1WorkspacesSlugWebhooksWid,deleteApiV1WorkspacesSlugWebhooksWid,postApiV1WorkspacesSlugWebhooksWidRegenerateSecret,postApiV1WorkspacesSlugWebhooksWidToggle,getApiV1WorkspacesSlugWebhooksWidDeliveries,getApiV1WorkspacesSlugApiTokens,postApiV1WorkspacesSlugApiTokens,deleteApiV1WorkspacesSlugApiTokensTid,getOpenapiV1WorkspacesSlugWorkItems,postOpenapiV1WorkspacesSlugWorkItems,getOpenapiV1WorkspacesSlugStates,getOpenapiV1WorkspacesSlugLabels,getApiV1AdminOverview,getApiV1AdminUsers,postApiV1AdminTestEmail,getDevMailboxEmail,postDevReset}};
+return {getHealth,getApiV1PublicPagesShareId,getApiV1FilesId,getApiV1AuthProviders,postApiV1AuthRegister,postApiV1AuthLogin,postApiV1AuthGoogle,postApiV1AuthRefresh,postApiV1AuthLogout,postApiV1AuthLogoutAll,getApiV1AuthMe,getApiV1AuthSessions,deleteApiV1AuthSessionsId,postApiV1AuthVerifyEmail,postApiV1AuthResendVerification,postApiV1AuthForgotPassword,postApiV1AuthResetPassword,postApiV1AuthChangePassword,postApiV1AuthMagicLink,postApiV1AuthMagicLinkVerify,patchApiV1MeProfile,patchApiV1MePreferences,postApiV1MeOnboarding,postApiV1MeTourCompleted,postApiV1Workspaces,getApiV1Workspaces,getApiV1WorkspacesSlugCheck,getApiV1WorkspacesSlug,patchApiV1WorkspacesSlug,deleteApiV1WorkspacesSlug,getApiV1WorkspacesSlugMembers,patchApiV1WorkspacesSlugMembersMemberId,deleteApiV1WorkspacesSlugMembersMemberId,postApiV1WorkspacesSlugLeave,postApiV1WorkspacesSlugInvites,getApiV1WorkspacesSlugInvites,deleteApiV1WorkspacesSlugInvitesInviteId,getApiV1Invites,postApiV1InvitesRespond,postApiV1WorkspacesSlugProjects,getApiV1WorkspacesSlugProjects,getApiV1WorkspacesSlugProjectsPid,patchApiV1WorkspacesSlugProjectsPid,deleteApiV1WorkspacesSlugProjectsPid,postApiV1WorkspacesSlugProjectsPidArchive,postApiV1WorkspacesSlugProjectsPidDuplicate,getApiV1WorkspacesSlugProjectsPidMembers,postApiV1WorkspacesSlugProjectsPidMembers,patchApiV1WorkspacesSlugProjectsPidMembersUserId,deleteApiV1WorkspacesSlugProjectsPidMembersUserId,postApiV1WorkspacesSlugProjectsPidLeave,getApiV1WorkspacesSlugProjectsPidStates,postApiV1WorkspacesSlugProjectsPidStates,patchApiV1WorkspacesSlugProjectsPidStatesSid,deleteApiV1WorkspacesSlugProjectsPidStatesSid,postApiV1WorkspacesSlugProjectsPidStatesReorder,postApiV1WorkspacesSlugProjectsPidStatesSidDefault,getApiV1WorkspacesSlugProjectsPidLabels,postApiV1WorkspacesSlugProjectsPidLabels,patchApiV1WorkspacesSlugProjectsPidLabelsLid,deleteApiV1WorkspacesSlugProjectsPidLabelsLid,getApiV1WorkspacesSlugProjectsPidKinds,postApiV1WorkspacesSlugProjectsPidKinds,patchApiV1WorkspacesSlugProjectsPidKindsKid,deleteApiV1WorkspacesSlugProjectsPidKindsKid,getApiV1WorkspacesSlugProjectsPidSprints,postApiV1WorkspacesSlugProjectsPidSprints,patchApiV1WorkspacesSlugProjectsPidSprintsSid,deleteApiV1WorkspacesSlugProjectsPidSprintsSid,postApiV1WorkspacesSlugProjectsPidSprintsSidArchive,postApiV1WorkspacesSlugProjectsPidSprintsSidItems,postApiV1WorkspacesSlugProjectsPidSprintsSidTransfer,getApiV1WorkspacesSlugProjectsPidSprintsSidBurndown,getApiV1WorkspacesSlugProjectsPidModules,postApiV1WorkspacesSlugProjectsPidModules,patchApiV1WorkspacesSlugProjectsPidModulesMid,deleteApiV1WorkspacesSlugProjectsPidModulesMid,postApiV1WorkspacesSlugProjectsPidModulesMidArchive,getApiV1WorkspacesSlugProjectsPidModulesMidItems,postApiV1WorkspacesSlugProjectsPidModulesMidItems,postApiV1WorkspacesSlugProjectsPidModulesMidLinks,deleteApiV1WorkspacesSlugProjectsPidModulesMidLinksLid,getApiV1WorkspacesSlugProjectsPidRelations,getApiV1WorkspacesSlugProjectsPidViews,postApiV1WorkspacesSlugProjectsPidViews,patchApiV1WorkspacesSlugProjectsPidViewsVid,deleteApiV1WorkspacesSlugProjectsPidViewsVid,getApiV1WorkspacesSlugProjectsPidItems,postApiV1WorkspacesSlugProjectsPidItems,getApiV1WorkspacesSlugProjectsPidItemsIid,patchApiV1WorkspacesSlugProjectsPidItemsIid,deleteApiV1WorkspacesSlugProjectsPidItemsIid,postApiV1WorkspacesSlugProjectsPidItemsIidArchive,postApiV1WorkspacesSlugProjectsPidItemsIidMove,postApiV1WorkspacesSlugProjectsPidItemsBulk,getApiV1WorkspacesSlugProjectsPidItemsIidComments,postApiV1WorkspacesSlugProjectsPidItemsIidComments,patchApiV1WorkspacesSlugProjectsPidItemsIidCommentsCid,deleteApiV1WorkspacesSlugProjectsPidItemsIidCommentsCid,postApiV1WorkspacesSlugProjectsPidItemsIidReactions,postApiV1WorkspacesSlugProjectsPidItemsIidCommentsCidReactions,getApiV1WorkspacesSlugProjectsPidItemsIidLinks,postApiV1WorkspacesSlugProjectsPidItemsIidLinks,deleteApiV1WorkspacesSlugProjectsPidItemsIidLinksLid,getApiV1WorkspacesSlugProjectsPidItemsIidRelations,postApiV1WorkspacesSlugProjectsPidItemsIidRelations,deleteApiV1WorkspacesSlugProjectsPidItemsIidRelationsRid,postApiV1WorkspacesSlugProjectsPidItemsIidSubscribe,getApiV1WorkspacesSlugProjectsPidItemsIidActivity,getApiV1WorkspacesSlugProjectsPidItemsIidDescriptionVersions,getApiV1WorkspacesSlugActivity,getApiV1WorkspacesSlugSearch,getApiV1WorkspacesSlugProjectsPidAnalytics,getApiV1WorkspacesSlugAnalytics,getApiV1WorkspacesSlugIntakeInbox,getApiV1WorkspacesSlugSearchPages,getApiV1WorkspacesSlugFavorites,postApiV1WorkspacesSlugFavorites,deleteApiV1WorkspacesSlugFavorites,postApiV1WorkspacesSlugFavoriteFolders,getApiV1WorkspacesSlugFavoriteFolders,postApiV1WorkspacesSlugRecents,getApiV1WorkspacesSlugRecents,getApiV1WorkspacesSlugQuickLinks,postApiV1WorkspacesSlugQuickLinks,deleteApiV1WorkspacesSlugQuickLinksLid,getApiV1WorkspacesSlugStickies,postApiV1WorkspacesSlugStickies,patchApiV1WorkspacesSlugStickiesSid,deleteApiV1WorkspacesSlugStickiesSid,getApiV1WorkspacesSlugHome,getApiV1WorkspacesSlugPreferencesKey,putApiV1WorkspacesSlugPreferencesKey,getApiV1Notifications,getApiV1NotificationsUnreadCount,postApiV1NotificationsNidRead,postApiV1NotificationsNidArchive,postApiV1NotificationsMarkAllRead,getApiV1NotificationsPreferences,putApiV1NotificationsPreferences,getApiV1WorkspacesSlugProjectsPidPages,postApiV1WorkspacesSlugProjectsPidPages,getApiV1WorkspacesSlugProjectsPidPagesPgid,patchApiV1WorkspacesSlugProjectsPidPagesPgid,deleteApiV1WorkspacesSlugProjectsPidPagesPgid,putApiV1WorkspacesSlugProjectsPidPagesPgidCollabState,postApiV1WorkspacesSlugProjectsPidPagesPgidShare,getApiV1WorkspacesSlugProjectsPidPagesPgidVersions,getApiV1WorkspacesSlugProjectsPidIntake,postApiV1WorkspacesSlugProjectsPidIntake,patchApiV1WorkspacesSlugProjectsPidIntakeIid,postApiV1WorkspacesSlugProjectsPidIntakeIidAccept,postApiV1WorkspacesSlugFiles,postApiV1WorkspacesSlugProjectsPidItemsIidAttachments,getApiV1WorkspacesSlugProjectsPidItemsIidAttachments,deleteApiV1WorkspacesSlugAttachmentsAid,getApiV1WorkspacesSlugProjectsPidExport,getApiV1WorkspacesSlugExport,postApiV1WorkspacesSlugProjectsPidImport,getApiV1WorkspacesSlugWebhooks,postApiV1WorkspacesSlugWebhooks,patchApiV1WorkspacesSlugWebhooksWid,deleteApiV1WorkspacesSlugWebhooksWid,postApiV1WorkspacesSlugWebhooksWidRegenerateSecret,postApiV1WorkspacesSlugWebhooksWidToggle,getApiV1WorkspacesSlugWebhooksWidDeliveries,getApiV1WorkspacesSlugApiTokens,postApiV1WorkspacesSlugApiTokens,deleteApiV1WorkspacesSlugApiTokensTid,getOpenapiV1WorkspacesSlugWorkItems,postOpenapiV1WorkspacesSlugWorkItems,getOpenapiV1WorkspacesSlugStates,getOpenapiV1WorkspacesSlugLabels,getApiV1AdminOverview,postApiV1AdminUsersIdToggleActive,getApiV1AdminUsers,postApiV1AdminTestEmail,getDevMailboxEmail,postDevReset}};
 export type GetHealthResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getHealth']>>>
+export type GetApiV1PublicPagesShareIdResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getApiV1PublicPagesShareId']>>>
 export type GetApiV1FilesIdResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getApiV1FilesId']>>>
+export type GetApiV1AuthProvidersResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getApiV1AuthProviders']>>>
 export type PostApiV1AuthRegisterResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['postApiV1AuthRegister']>>>
 export type PostApiV1AuthLoginResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['postApiV1AuthLogin']>>>
 export type PostApiV1AuthGoogleResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['postApiV1AuthGoogle']>>>
@@ -2587,6 +3817,8 @@ export type PatchApiV1WorkspacesSlugProjectsPidLabelsLidResult = NonNullable<Awa
 export type DeleteApiV1WorkspacesSlugProjectsPidLabelsLidResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['deleteApiV1WorkspacesSlugProjectsPidLabelsLid']>>>
 export type GetApiV1WorkspacesSlugProjectsPidKindsResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getApiV1WorkspacesSlugProjectsPidKinds']>>>
 export type PostApiV1WorkspacesSlugProjectsPidKindsResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['postApiV1WorkspacesSlugProjectsPidKinds']>>>
+export type PatchApiV1WorkspacesSlugProjectsPidKindsKidResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['patchApiV1WorkspacesSlugProjectsPidKindsKid']>>>
+export type DeleteApiV1WorkspacesSlugProjectsPidKindsKidResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['deleteApiV1WorkspacesSlugProjectsPidKindsKid']>>>
 export type GetApiV1WorkspacesSlugProjectsPidSprintsResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getApiV1WorkspacesSlugProjectsPidSprints']>>>
 export type PostApiV1WorkspacesSlugProjectsPidSprintsResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['postApiV1WorkspacesSlugProjectsPidSprints']>>>
 export type PatchApiV1WorkspacesSlugProjectsPidSprintsSidResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['patchApiV1WorkspacesSlugProjectsPidSprintsSid']>>>
@@ -2594,14 +3826,17 @@ export type DeleteApiV1WorkspacesSlugProjectsPidSprintsSidResult = NonNullable<A
 export type PostApiV1WorkspacesSlugProjectsPidSprintsSidArchiveResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['postApiV1WorkspacesSlugProjectsPidSprintsSidArchive']>>>
 export type PostApiV1WorkspacesSlugProjectsPidSprintsSidItemsResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['postApiV1WorkspacesSlugProjectsPidSprintsSidItems']>>>
 export type PostApiV1WorkspacesSlugProjectsPidSprintsSidTransferResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['postApiV1WorkspacesSlugProjectsPidSprintsSidTransfer']>>>
+export type GetApiV1WorkspacesSlugProjectsPidSprintsSidBurndownResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getApiV1WorkspacesSlugProjectsPidSprintsSidBurndown']>>>
 export type GetApiV1WorkspacesSlugProjectsPidModulesResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getApiV1WorkspacesSlugProjectsPidModules']>>>
 export type PostApiV1WorkspacesSlugProjectsPidModulesResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['postApiV1WorkspacesSlugProjectsPidModules']>>>
 export type PatchApiV1WorkspacesSlugProjectsPidModulesMidResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['patchApiV1WorkspacesSlugProjectsPidModulesMid']>>>
 export type DeleteApiV1WorkspacesSlugProjectsPidModulesMidResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['deleteApiV1WorkspacesSlugProjectsPidModulesMid']>>>
 export type PostApiV1WorkspacesSlugProjectsPidModulesMidArchiveResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['postApiV1WorkspacesSlugProjectsPidModulesMidArchive']>>>
+export type GetApiV1WorkspacesSlugProjectsPidModulesMidItemsResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getApiV1WorkspacesSlugProjectsPidModulesMidItems']>>>
 export type PostApiV1WorkspacesSlugProjectsPidModulesMidItemsResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['postApiV1WorkspacesSlugProjectsPidModulesMidItems']>>>
 export type PostApiV1WorkspacesSlugProjectsPidModulesMidLinksResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['postApiV1WorkspacesSlugProjectsPidModulesMidLinks']>>>
 export type DeleteApiV1WorkspacesSlugProjectsPidModulesMidLinksLidResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['deleteApiV1WorkspacesSlugProjectsPidModulesMidLinksLid']>>>
+export type GetApiV1WorkspacesSlugProjectsPidRelationsResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getApiV1WorkspacesSlugProjectsPidRelations']>>>
 export type GetApiV1WorkspacesSlugProjectsPidViewsResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getApiV1WorkspacesSlugProjectsPidViews']>>>
 export type PostApiV1WorkspacesSlugProjectsPidViewsResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['postApiV1WorkspacesSlugProjectsPidViews']>>>
 export type PatchApiV1WorkspacesSlugProjectsPidViewsVidResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['patchApiV1WorkspacesSlugProjectsPidViewsVid']>>>
@@ -2629,9 +3864,12 @@ export type DeleteApiV1WorkspacesSlugProjectsPidItemsIidRelationsRidResult = Non
 export type PostApiV1WorkspacesSlugProjectsPidItemsIidSubscribeResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['postApiV1WorkspacesSlugProjectsPidItemsIidSubscribe']>>>
 export type GetApiV1WorkspacesSlugProjectsPidItemsIidActivityResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getApiV1WorkspacesSlugProjectsPidItemsIidActivity']>>>
 export type GetApiV1WorkspacesSlugProjectsPidItemsIidDescriptionVersionsResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getApiV1WorkspacesSlugProjectsPidItemsIidDescriptionVersions']>>>
+export type GetApiV1WorkspacesSlugActivityResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getApiV1WorkspacesSlugActivity']>>>
 export type GetApiV1WorkspacesSlugSearchResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getApiV1WorkspacesSlugSearch']>>>
 export type GetApiV1WorkspacesSlugProjectsPidAnalyticsResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getApiV1WorkspacesSlugProjectsPidAnalytics']>>>
 export type GetApiV1WorkspacesSlugAnalyticsResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getApiV1WorkspacesSlugAnalytics']>>>
+export type GetApiV1WorkspacesSlugIntakeInboxResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getApiV1WorkspacesSlugIntakeInbox']>>>
+export type GetApiV1WorkspacesSlugSearchPagesResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getApiV1WorkspacesSlugSearchPages']>>>
 export type GetApiV1WorkspacesSlugFavoritesResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getApiV1WorkspacesSlugFavorites']>>>
 export type PostApiV1WorkspacesSlugFavoritesResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['postApiV1WorkspacesSlugFavorites']>>>
 export type DeleteApiV1WorkspacesSlugFavoritesResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['deleteApiV1WorkspacesSlugFavorites']>>>
@@ -2661,6 +3899,8 @@ export type PostApiV1WorkspacesSlugProjectsPidPagesResult = NonNullable<Awaited<
 export type GetApiV1WorkspacesSlugProjectsPidPagesPgidResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getApiV1WorkspacesSlugProjectsPidPagesPgid']>>>
 export type PatchApiV1WorkspacesSlugProjectsPidPagesPgidResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['patchApiV1WorkspacesSlugProjectsPidPagesPgid']>>>
 export type DeleteApiV1WorkspacesSlugProjectsPidPagesPgidResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['deleteApiV1WorkspacesSlugProjectsPidPagesPgid']>>>
+export type PutApiV1WorkspacesSlugProjectsPidPagesPgidCollabStateResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['putApiV1WorkspacesSlugProjectsPidPagesPgidCollabState']>>>
+export type PostApiV1WorkspacesSlugProjectsPidPagesPgidShareResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['postApiV1WorkspacesSlugProjectsPidPagesPgidShare']>>>
 export type GetApiV1WorkspacesSlugProjectsPidPagesPgidVersionsResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getApiV1WorkspacesSlugProjectsPidPagesPgidVersions']>>>
 export type GetApiV1WorkspacesSlugProjectsPidIntakeResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getApiV1WorkspacesSlugProjectsPidIntake']>>>
 export type PostApiV1WorkspacesSlugProjectsPidIntakeResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['postApiV1WorkspacesSlugProjectsPidIntake']>>>
@@ -2671,6 +3911,8 @@ export type PostApiV1WorkspacesSlugProjectsPidItemsIidAttachmentsResult = NonNul
 export type GetApiV1WorkspacesSlugProjectsPidItemsIidAttachmentsResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getApiV1WorkspacesSlugProjectsPidItemsIidAttachments']>>>
 export type DeleteApiV1WorkspacesSlugAttachmentsAidResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['deleteApiV1WorkspacesSlugAttachmentsAid']>>>
 export type GetApiV1WorkspacesSlugProjectsPidExportResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getApiV1WorkspacesSlugProjectsPidExport']>>>
+export type GetApiV1WorkspacesSlugExportResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getApiV1WorkspacesSlugExport']>>>
+export type PostApiV1WorkspacesSlugProjectsPidImportResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['postApiV1WorkspacesSlugProjectsPidImport']>>>
 export type GetApiV1WorkspacesSlugWebhooksResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getApiV1WorkspacesSlugWebhooks']>>>
 export type PostApiV1WorkspacesSlugWebhooksResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['postApiV1WorkspacesSlugWebhooks']>>>
 export type PatchApiV1WorkspacesSlugWebhooksWidResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['patchApiV1WorkspacesSlugWebhooksWid']>>>
@@ -2686,6 +3928,7 @@ export type PostOpenapiV1WorkspacesSlugWorkItemsResult = NonNullable<Awaited<Ret
 export type GetOpenapiV1WorkspacesSlugStatesResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getOpenapiV1WorkspacesSlugStates']>>>
 export type GetOpenapiV1WorkspacesSlugLabelsResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getOpenapiV1WorkspacesSlugLabels']>>>
 export type GetApiV1AdminOverviewResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getApiV1AdminOverview']>>>
+export type PostApiV1AdminUsersIdToggleActiveResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['postApiV1AdminUsersIdToggleActive']>>>
 export type GetApiV1AdminUsersResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getApiV1AdminUsers']>>>
 export type PostApiV1AdminTestEmailResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['postApiV1AdminTestEmail']>>>
 export type GetDevMailboxEmailResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getDevMailboxEmail']>>>

@@ -1,6 +1,7 @@
+import { authApi } from '../../api/auth'
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { post, ApiError } from '../../lib/api'
+import { ApiError } from '../../lib/api'
 import { useAuth } from '../../stores/auth'
 import { AuthLayout, Field } from './AuthLayout'
 
@@ -13,7 +14,7 @@ export function ForgotPasswordPage() {
   async function submit(e: FormEvent) {
     e.preventDefault()
     setBusy(true); setError('')
-    try { await post('/api/v1/auth/forgot-password', { email: email.trim() }); setSent(true) }
+    try { await authApi.forgotPassword(email.trim()); setSent(true) }
     catch (err) { setError(err instanceof ApiError ? err.message : 'Có lỗi xảy ra.') }
     finally { setBusy(false) }
   }
@@ -56,7 +57,7 @@ export function ResetPasswordPage() {
     if (password !== confirm) { setError('Mật khẩu nhập lại không khớp.'); return }
     setBusy(true); setError('')
     try {
-      await post('/api/v1/auth/reset-password', { token, newPassword: password })
+      await authApi.resetPassword(token, password)
       nav('/login?reset=1')
     } catch (err) { setError(err instanceof ApiError ? err.message : 'Liên kết không hợp lệ hoặc đã hết hạn.') }
     finally { setBusy(false) }
@@ -91,7 +92,7 @@ export function VerifyEmailPage() {
     e.preventDefault()
     setBusy(true); setError('')
     try {
-      const tokens = await post<any>('/api/v1/auth/verify-email', { email, otp: code.trim() })
+      const tokens = await authApi.verifyEmail(email, code.trim())
       const { saveTokens } = await import('../../lib/api')
       saveTokens(tokens)
       nav('/')
@@ -100,7 +101,7 @@ export function VerifyEmailPage() {
   }
 
   async function resend() {
-    try { await post('/api/v1/auth/resend-verification', { email }); setResent(true) } catch { /* ignore */ }
+    try { await authApi.resendVerification(email); setResent(true) } catch { /* ignore */ }
   }
 
   return (

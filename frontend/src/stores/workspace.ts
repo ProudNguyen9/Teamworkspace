@@ -1,5 +1,6 @@
 import { create } from 'zustand'
-import { get, lastWorkspace } from '../lib/api'
+import { tw } from '../api'
+import { lastWorkspace } from '../lib/api'
 import type { WorkspaceSummary, Project } from '../lib/types'
 
 interface WsState {
@@ -17,7 +18,7 @@ export const useWorkspace = create<WsState>((set, getState) => ({
   workspaces: [], current: null, projects: [], loaded: false,
 
   async loadWorkspaces() {
-    const list = await get<WorkspaceSummary[]>('/api/v1/workspaces')
+    const list = await tw.getApiV1Workspaces()
     set({ workspaces: list, loaded: true })
     return list
   },
@@ -36,7 +37,7 @@ export const useWorkspace = create<WsState>((set, getState) => ({
   async reloadProjects() {
     const ws = getState().current
     if (!ws) return
-    const projects = await get<Project[]>(`/api/v1/workspaces/${ws.slug}/projects`)
+    const projects = await tw.getApiV1WorkspacesSlugProjects(ws.slug)
     set({ projects })
   },
 
