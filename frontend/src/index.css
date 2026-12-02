@@ -36,7 +36,7 @@
   --color-ink-900: #17191d;
   --color-ink-950: #0e1013;
 
-  --radius-xl: 1rem;
+  --radius-xl: .65rem;
 }
 
 @theme inline {
@@ -96,8 +96,8 @@ body {
 
 /* input focus ring đỏ DNTU */
 .input {
-  width: 100%; border-radius: .65rem; border: 1px solid var(--tw-border);
-  background: var(--tw-surface); padding: .55rem .8rem; font-size: .875rem; color: var(--tw-text);
+  width: 100%; border-radius: .45rem; border: 1px solid var(--tw-border);
+  background: var(--tw-surface); padding: .45rem .7rem; font-size: .8125rem; color: var(--tw-text);
   outline: none; transition: border-color .15s, box-shadow .15s;
 }
 .input:focus { border-color: var(--color-dntu-600); box-shadow: 0 0 0 3px color-mix(in srgb, #ab1f24 15%, transparent); }
@@ -105,7 +105,7 @@ body {
 
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: .45rem;
-  border-radius: .65rem; font-size: .875rem; font-weight: 600; padding: .55rem 1rem;
+  border-radius: .45rem; font-size: .8125rem; font-weight: 600; padding: .45rem .85rem;
   transition: all .15s; cursor: pointer; border: 1px solid transparent; white-space: nowrap;
 }
 .btn:disabled { opacity: .55; cursor: not-allowed; }
@@ -117,9 +117,9 @@ body {
 .btn-ghost:hover:not(:disabled) { background: color-mix(in srgb, var(--tw-border) 40%, transparent); color: var(--tw-text); }
 .btn-danger { background: #e5484d; color: #fff; }
 .btn-danger:hover:not(:disabled) { background: #c93a3f; }
-.btn-sm { padding: .3rem .65rem; font-size: .8rem; border-radius: .5rem; }
+.btn-sm { padding: .28rem .6rem; font-size: .78rem; border-radius: .4rem; }
 
-.card { background: var(--tw-surface); border: 1px solid var(--tw-border); border-radius: .85rem; }
+.card { background: var(--tw-surface); border: 1px solid var(--tw-border); border-radius: .5rem; }
 
 .chip { display: inline-flex; align-items: center; gap: .3rem; border-radius: 999px; padding: .1rem .55rem; font-size: .72rem; font-weight: 600; }
 
@@ -128,8 +128,8 @@ body {
 
 /* nav item sidebar */
 .nav-item {
-  display: flex; align-items: center; gap: .6rem; border-radius: .55rem;
-  padding: .42rem .65rem; font-size: .84rem; font-weight: 500; color: var(--tw-text-2);
+  display: flex; align-items: center; gap: .55rem; border-radius: .4rem;
+  padding: .34rem .6rem; font-size: .82rem; font-weight: 500; color: var(--tw-text-2);
   transition: all .12s; cursor: pointer;
 }
 .nav-item:hover { background: color-mix(in srgb, var(--tw-border) 40%, transparent); color: var(--tw-text); }
@@ -213,3 +213,32 @@ body {
 .collab-editor .ql-toolbar button.ql-active .ql-fill {
   fill: var(--color-dntu-600);
 }
+
+/* Màn đăng nhập: ảnh cổng trường làm nền ở màn rộng, banner trên đầu ở màn hẹp */
+.dntu-auth { --dntu-w: max(100vw, 206.3vh); --dntu-h: max(48.47vw, 100vh); }
+.dntu-auth-backdrop { display: none; }
+.dntu-auth .dntu-auth-heading {
+  font-family: "Fraunces", Georgia, serif;
+  font-size: clamp(1.875rem, 1.6vw + 0.5rem, 2.25rem);
+  font-weight: 540;
+  letter-spacing: -0.01em;
+}
+@media (min-width: 1200px) and (min-aspect-ratio: 3/2) {
+  .dntu-auth-hero { display: none; }
+  .dntu-auth-backdrop {
+    display: block; position: fixed; inset: 0; width: 100%; height: 100%;
+    object-fit: cover; object-position: 60% 100%; pointer-events: none; user-select: none;
+  }
+  .dntu-auth-panel {
+    position: absolute; top: 0; left: calc(80vw + 0.025 * var(--dntu-w)); transform: translateX(-50%);
+    display: flex; flex-direction: column; justify-content: safe center;
+    height: calc(100vh - 0.24 * var(--dntu-h)); margin: 0; padding: 2rem 0;
+    width: min(26rem, calc(40vw - 0.05 * var(--dntu-w) - 3rem)); max-width: none;
+  }
+  .dntu-auth-panel::before {
+    content: ""; position: absolute; inset: 12% -4rem; z-index: -1; border-radius: 9999px;
+    background: radial-gradient(closest-side, rgb(255 255 255 / 0.92), rgb(255 255 255 / 0)); pointer-events: none;
+  }
+}
+
+.dntu-auth input:focus-visible { outline: none; }

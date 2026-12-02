@@ -27,39 +27,36 @@ export function WorkspaceHome() {
   const firstName = me?.displayName.trim().split(/\s+/).pop() ?? ''
 
   return (
-    <div className="mx-auto max-w-6xl px-6 py-8">
-      {/* hero */}
-      <div className="relative overflow-hidden rounded-2xl p-7 text-white" style={{ background: 'linear-gradient(120deg, #8e191e, #ab1f24 60%, #711419)' }}>
-        <div className="absolute inset-0 opacity-10" style={{ backgroundImage: 'radial-gradient(circle at 80% 20%, #fff 1px, transparent 1px)', backgroundSize: '22px 22px' }} />
-        <div className="relative">
-          <div className="text-[13px] font-medium uppercase tracking-widest text-white/70">{new Date().toLocaleDateString('vi-VN', { weekday: 'long', day: 'numeric', month: 'long' })}</div>
-          <h1 className="font-display mt-1 text-2xl font-bold">{greet}, {firstName}!</h1>
-          <p className="mt-1 text-sm text-white/75">
-            {home?.stats.assigned ? `Bạn đang phụ trách ${home.stats.assigned} công việc — ${home.stats.completed} đã hoàn thành.` : 'Hôm nay là một ngày tốt để bắt đầu.'}
-          </p>
-        </div>
+    <div className="mx-auto max-w-6xl px-6 py-6">
+      {/* greeting — tối giản, typography làm chủ thay vì banner màu */}
+      <div>
+        <h1 className="font-display text-[24px] font-bold text-1">{greet}, {firstName}</h1>
+        <p className="mt-1 text-[13px] text-3">
+          {new Date().toLocaleDateString('vi-VN', { weekday: 'long', day: 'numeric', month: 'long' })}
+          {home?.stats.assigned ? ` · Bạn đang phụ trách ${home.stats.assigned} công việc — ${home.stats.completed} đã hoàn thành` : ' · Hôm nay là một ngày tốt để bắt đầu'}
+        </p>
       </div>
 
-      {/* stats */}
-      <div className="mt-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
+      {/* stats — hàng compact thay vì thẻ lớn */}
+      <div className="mt-5 flex flex-wrap gap-x-8 gap-y-2 border-y border-app py-3">
         {[
           { label: 'Được giao', value: home?.stats.assigned ?? '—' },
           { label: 'Đã tạo', value: home?.stats.created ?? '—' },
           { label: 'Hoàn thành', value: home?.stats.completed ?? '—' },
           { label: 'Projects', value: projects.length },
         ].map(s => (
-          <div key={s.label} className="card p-4">
-            <div className="text-2xl font-bold text-1">{s.value}</div>
-            <div className="mt-0.5 text-xs font-medium text-3">{s.label}</div>
+          <div key={s.label} className="flex items-baseline gap-2">
+            <span className="text-lg font-bold text-1">{s.value}</span>
+            <span className="text-xs font-medium text-3">{s.label}</span>
           </div>
         ))}
       </div>
 
       <div className="mt-6 grid gap-6 lg:grid-cols-3">
         {/* my items */}
-        <div className="card p-5 lg:col-span-2">
+        <div className="card p-4 lg:col-span-2">
           <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-[15px] font-bold text-1">Việc của tôi — sắp đến hạn</h2>
+            <h2 className="text-[13.5px] font-bold text-1">Việc của tôi — sắp đến hạn</h2>
             <Link to={`/${slug}/my-work`} className="text-xs font-semibold text-dntu-600 hover:underline">Xem tất cả</Link>
           </div>
           {!home?.myItems?.length && <EmptyState title="Chưa có việc nào được giao" hint="Khi ai đó giao công việc cho bạn, nó sẽ xuất hiện ở đây." />}
@@ -79,8 +76,8 @@ export function WorkspaceHome() {
         {/* right column */}
         <div className="space-y-6">
           {/* recents */}
-          <div className="card p-5">
-            <h2 className="mb-3 flex items-center gap-2 text-[15px] font-bold text-1"><Clock size={15} className="text-3" /> Gần đây</h2>
+          <div className="card p-4">
+            <h2 className="mb-3 flex items-center gap-2 text-[13.5px] font-bold text-1"><Clock size={15} className="text-3" /> Gần đây</h2>
             {!recents?.length && <div className="text-xs text-3">Chưa có mục nào — hãy mở một project hoặc công việc.</div>}
             {recents?.slice(0, 5).map((r, i) => (
               <div key={i} className="flex items-center gap-2.5 py-1.5 text-[13px]">
@@ -91,9 +88,9 @@ export function WorkspaceHome() {
           </div>
 
           {/* quick links */}
-          <div className="card p-5">
+          <div className="card p-4">
             <div className="mb-3 flex items-center justify-between">
-              <h2 className="flex items-center gap-2 text-[15px] font-bold text-1"><ExternalLink size={15} className="text-3" /> Liên kết nhanh</h2>
+              <h2 className="flex items-center gap-2 text-[13.5px] font-bold text-1"><ExternalLink size={15} className="text-3" /> Liên kết nhanh</h2>
               <button className="btn btn-ghost btn-sm px-1.5" onClick={() => setLinkOpen(true)} title="Thêm liên kết"><Plus size={15} /></button>
             </div>
             {!links?.length && <div className="text-xs text-3">Lưu tài liệu môn học, template báo cáo hoặc hệ thống nội bộ để mở nhanh.</div>}
@@ -111,9 +108,9 @@ export function WorkspaceHome() {
           </div>
 
           {/* stickies */}
-          <div className="card p-5">
+          <div className="card p-4">
             <div className="mb-3 flex items-center justify-between">
-              <h2 className="flex items-center gap-2 text-[15px] font-bold text-1"><StickyNote size={15} className="text-3" /> Ghi chú nhanh</h2>
+              <h2 className="flex items-center gap-2 text-[13.5px] font-bold text-1"><StickyNote size={15} className="text-3" /> Ghi chú nhanh</h2>
               <button className="btn btn-ghost btn-sm px-1.5" onClick={() => setStickyOpen(true)}><Plus size={15} /></button>
             </div>
             <div className="space-y-2">
@@ -134,16 +131,16 @@ export function WorkspaceHome() {
       </div>
 
       {/* projects */}
-      <h2 className="mb-3 mt-8 text-[15px] font-bold text-1">Projects trong workspace</h2>
+      <h2 className="mb-3 mt-8 text-[13.5px] font-bold text-1">Projects trong workspace</h2>
       {projects.length === 0 ? (
         <EmptyState title="Chưa có project nào" hint="Tạo project đầu tiên — cho đồ án, môn học hoặc team của bạn."
           action={<Link to={`/${slug}/projects/new`} className="btn btn-primary btn-sm"><Plus size={14} /> Tạo project</Link>} />
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {projects.map(p => (
-            <Link key={p.id} to={`/${slug}/projects/${p.id}`} className="card group p-5 transition-all hover:-translate-y-0.5 hover:shadow-lg">
+            <Link key={p.id} to={`/${slug}/projects/${p.id}`} className="card group p-4 transition-colors hover:border-ink-400">
               <div className="flex items-center gap-3">
-                <span className="flex h-10 w-10 items-center justify-center rounded-xl text-xs font-bold text-white" style={{ background: p.color }}>{p.key}</span>
+                <span className="flex h-8 w-8 items-center justify-center rounded-md text-[10px] font-bold text-white" style={{ background: p.color }}>{p.key}</span>
                 <div className="min-w-0">
                   <div className="truncate text-[14.5px] font-bold text-1 group-hover:text-dntu-600">{p.name}</div>
                   <div className="text-xs text-3">{p.itemCount} công việc · {p.memberCount} thành viên</div>

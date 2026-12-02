@@ -396,12 +396,12 @@ function KanbanCard({ item, onOpen, dragId, setDragId }: { item: ItemSummary; on
   const due = dueState(item.dueDate, item.stateGroup === 'Completed')
   return (
     <div draggable onDragStart={() => setDragId(item.id)} onDragEnd={() => setDragId(null)} onClick={onOpen}
-      className={cx('card cursor-pointer p-3 transition-all hover:shadow-md active:cursor-grabbing', dragId === item.id && 'opacity-40')}>
-      <div className="flex items-start justify-between gap-2">
+      className={cx('card cursor-pointer px-3 py-2.5 transition-all hover:border-ink-400 active:cursor-grabbing', dragId === item.id && 'opacity-40')}>
+      <div className="font-mono text-[10px] text-3">{item.key}</div>
+      <div className="mt-0.5 flex items-start justify-between gap-2">
         <span className="min-w-0 flex-1 text-[13px] font-medium leading-snug text-1">{item.title}</span>
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-1.5">
-        <span className="chip bg-ink-100 font-mono text-[9.5px] text-3 dark:bg-ink-800">{item.key}</span>
         <PriorityBadge value={item.priority} />
         {item.kindName && <span className="chip bg-ink-100 text-2 dark:bg-ink-800">{item.kindName}</span>}
         {item.teamName && <span className="chip" style={{ background: (item.teamColor ?? '#9ca3af') + '1c', color: item.teamColor ?? '#9ca3af' }}>{item.teamName}</span>}

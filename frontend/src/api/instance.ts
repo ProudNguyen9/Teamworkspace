@@ -56,6 +56,16 @@ async function request<T>(config: AxiosRequestConfig, retried = false): Promise<
 // Mutator duy nhất cho Orval. Không unwrap envelope ở đây để type generated khớp đúng OpenAPI;
 // facade auth sẽ unwrap {data} ở đúng các endpoint auth dùng envelope.
 export function apiInstance<T>(config: AxiosRequestConfig): Promise<T> {
+  // backend minimal-api không bind được empty string vào Guid?/DateTime? — param rỗng đồng nghĩa
+  // "không lọc" ở mọi endpoint nên strip ở đây một lần thay vì từng call-site.
+  if (config.params && typeof config.params === 'object') {
+    const clean: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(config.params)) {
+      if (v === '' || v === undefined || v === null) continue
+      clean[k] = v
+    }
+    config = { ...config, params: clean }
+  }
   return request<T>(config)
 }
 
