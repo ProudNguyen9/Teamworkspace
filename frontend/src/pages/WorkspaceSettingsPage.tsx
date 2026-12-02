@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { downloadFile } from '../lib/api'
 import { useWorkspace } from '../stores/workspace'
 import { Confirm, toast } from '../components/ui'
+import { TeamsSection } from './TeamsSection'
 
 const EVENT_FLAGS = [
   ['onItemCreated', 'Công việc tạo mới'],
@@ -83,6 +84,8 @@ export function WorkspaceSettingsPage() {
           catch { toast.err('Không xuất được dữ liệu workspace.') }
         }}>Tải CSV workspace</button>
       </section>
+
+      <TeamsSection slug={slug} isAdmin={isAdmin} />
 
       {isAdmin && (
         <section className="card mb-6 p-5">

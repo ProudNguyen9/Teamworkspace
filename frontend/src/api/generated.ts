@@ -488,6 +488,8 @@ export type ItemCreateRequestEstimatePoints = null | number;
 
 export type ItemCreateRequestSprintId = null | string;
 
+export type ItemCreateRequestTeamId = null | string;
+
 export type ItemCreateRequestAssigneeIds = null | string[];
 
 export type ItemCreateRequestLabelIds = null | string[];
@@ -506,6 +508,7 @@ export interface ItemCreateRequest {
   dueDate?: ItemCreateRequestDueDate;
   estimatePoints?: ItemCreateRequestEstimatePoints;
   sprintId?: ItemCreateRequestSprintId;
+  teamId?: ItemCreateRequestTeamId;
   assigneeIds?: ItemCreateRequestAssigneeIds;
   labelIds?: ItemCreateRequestLabelIds;
   moduleIds?: ItemCreateRequestModuleIds;
@@ -529,6 +532,12 @@ export type ItemDetailSprintId = null | string;
 
 export type ItemDetailSprintName = null | string;
 
+export type ItemDetailTeamId = null | string;
+
+export type ItemDetailTeamName = null | string;
+
+export type ItemDetailTeamColor = null | string;
+
 export type ItemDetailCompletedAt = null | string;
 
 export interface ItemDetail {
@@ -548,6 +557,9 @@ export interface ItemDetail {
   estimatePoints: ItemDetailEstimatePoints;
   sprintId: ItemDetailSprintId;
   sprintName: ItemDetailSprintName;
+  teamId: ItemDetailTeamId;
+  teamName: ItemDetailTeamName;
+  teamColor: ItemDetailTeamColor;
   isDraft: boolean;
   archived: boolean;
   assignees: ItemUser[];
@@ -615,6 +627,12 @@ export type ItemSummaryEstimatePoints = null | number;
 
 export type ItemSummarySprintId = null | string;
 
+export type ItemSummaryTeamId = null | string;
+
+export type ItemSummaryTeamName = null | string;
+
+export type ItemSummaryTeamColor = null | string;
+
 export interface ItemSummary {
   id: string;
   sequence: number;
@@ -632,6 +650,9 @@ export interface ItemSummary {
   dueDate: ItemSummaryDueDate;
   estimatePoints: ItemSummaryEstimatePoints;
   sprintId: ItemSummarySprintId;
+  teamId: ItemSummaryTeamId;
+  teamName: ItemSummaryTeamName;
+  teamColor: ItemSummaryTeamColor;
   sortOrder: number;
   isDraft: boolean;
   archived: boolean;
@@ -663,6 +684,8 @@ export type ItemUpdateRequestEstimatePoints = null | number;
 
 export type ItemUpdateRequestSprintId = null | string;
 
+export type ItemUpdateRequestTeamId = null | string;
+
 export type ItemUpdateRequestAssigneeIds = null | string[];
 
 export type ItemUpdateRequestLabelIds = null | string[];
@@ -686,6 +709,8 @@ export interface ItemUpdateRequest {
   estimatePoints?: ItemUpdateRequestEstimatePoints;
   sprintId?: ItemUpdateRequestSprintId;
   clearSprint?: boolean;
+  teamId?: ItemUpdateRequestTeamId;
+  clearTeam?: boolean;
   assigneeIds?: ItemUpdateRequestAssigneeIds;
   labelIds?: ItemUpdateRequestLabelIds;
   moduleIds?: ItemUpdateRequestModuleIds;
@@ -1371,6 +1396,57 @@ export interface SubscribeStateResponse {
   subscribed: boolean;
 }
 
+export interface TeamDetailDto {
+  id: string;
+  name: string;
+  description: string;
+  color: string;
+  icon: string;
+  members: TeamMemberDto[];
+  createdAt: string;
+}
+
+export interface TeamDto {
+  id: string;
+  name: string;
+  description: string;
+  color: string;
+  icon: string;
+  memberCount: number;
+  createdAt: string;
+}
+
+export type TeamMemberAddRequestRole = null | string;
+
+export interface TeamMemberAddRequest {
+  userId: string;
+  role?: TeamMemberAddRequestRole;
+}
+
+export type TeamMemberDtoAvatarUrl = null | string;
+
+export interface TeamMemberDto {
+  id: string;
+  userId: string;
+  displayName: string;
+  email: string;
+  avatarUrl: TeamMemberDtoAvatarUrl;
+  role: string;
+}
+
+export type TeamUpsertRequestDescription = null | string;
+
+export type TeamUpsertRequestColor = null | string;
+
+export type TeamUpsertRequestIcon = null | string;
+
+export interface TeamUpsertRequest {
+  name: string;
+  description?: TeamUpsertRequestDescription;
+  color?: TeamUpsertRequestColor;
+  icon?: TeamUpsertRequestIcon;
+}
+
 export interface TestEmailResponse {
   sent: boolean;
   provider: string;
@@ -1646,6 +1722,7 @@ createdById?: string;
 subscriberId?: string;
 labelId?: string;
 parentId?: string;
+teamId?: string;
 priority?: string;
 stateGroup?: string;
 q?: string;
@@ -2078,6 +2155,84 @@ const postApiV1WorkspacesSlugLeave = (
  ) => {
       return apiInstance<void>(
       {url: `/api/v1/workspaces/${slug}/leave`, method: 'POST'
+    },
+      );
+    }
+  
+const getApiV1WorkspacesSlugTeams = (
+    slug: string,
+ ) => {
+      return apiInstance<TeamDto[]>(
+      {url: `/api/v1/workspaces/${slug}/teams`, method: 'GET'
+    },
+      );
+    }
+  
+const postApiV1WorkspacesSlugTeams = (
+    slug: string,
+    teamUpsertRequest: TeamUpsertRequest,
+ ) => {
+      return apiInstance<TeamDto>(
+      {url: `/api/v1/workspaces/${slug}/teams`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: teamUpsertRequest
+    },
+      );
+    }
+  
+const getApiV1WorkspacesSlugTeamsTid = (
+    slug: string,
+    tid: string,
+ ) => {
+      return apiInstance<TeamDetailDto>(
+      {url: `/api/v1/workspaces/${slug}/teams/${tid}`, method: 'GET'
+    },
+      );
+    }
+  
+const patchApiV1WorkspacesSlugTeamsTid = (
+    slug: string,
+    tid: string,
+    teamUpsertRequest: TeamUpsertRequest,
+ ) => {
+      return apiInstance<TeamDto>(
+      {url: `/api/v1/workspaces/${slug}/teams/${tid}`, method: 'PATCH',
+      headers: {'Content-Type': 'application/json', },
+      data: teamUpsertRequest
+    },
+      );
+    }
+  
+const deleteApiV1WorkspacesSlugTeamsTid = (
+    slug: string,
+    tid: string,
+ ) => {
+      return apiInstance<void>(
+      {url: `/api/v1/workspaces/${slug}/teams/${tid}`, method: 'DELETE'
+    },
+      );
+    }
+  
+const postApiV1WorkspacesSlugTeamsTidMembers = (
+    slug: string,
+    tid: string,
+    teamMemberAddRequest: TeamMemberAddRequest,
+ ) => {
+      return apiInstance<void>(
+      {url: `/api/v1/workspaces/${slug}/teams/${tid}/members`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: teamMemberAddRequest
+    },
+      );
+    }
+  
+const deleteApiV1WorkspacesSlugTeamsTidMembersMid = (
+    slug: string,
+    tid: string,
+    mid: string,
+ ) => {
+      return apiInstance<void>(
+      {url: `/api/v1/workspaces/${slug}/teams/${tid}/members/${mid}`, method: 'DELETE'
     },
       );
     }
@@ -3753,7 +3908,7 @@ const postDevReset = (
       );
     }
   
-return {getHealth,getApiV1PublicPagesShareId,getApiV1FilesId,getApiV1AuthProviders,postApiV1AuthRegister,postApiV1AuthLogin,postApiV1AuthGoogle,postApiV1AuthRefresh,postApiV1AuthLogout,postApiV1AuthLogoutAll,getApiV1AuthMe,getApiV1AuthSessions,deleteApiV1AuthSessionsId,postApiV1AuthVerifyEmail,postApiV1AuthResendVerification,postApiV1AuthForgotPassword,postApiV1AuthResetPassword,postApiV1AuthChangePassword,postApiV1AuthMagicLink,postApiV1AuthMagicLinkVerify,patchApiV1MeProfile,patchApiV1MePreferences,postApiV1MeOnboarding,postApiV1MeTourCompleted,postApiV1Workspaces,getApiV1Workspaces,getApiV1WorkspacesSlugCheck,getApiV1WorkspacesSlug,patchApiV1WorkspacesSlug,deleteApiV1WorkspacesSlug,getApiV1WorkspacesSlugMembers,patchApiV1WorkspacesSlugMembersMemberId,deleteApiV1WorkspacesSlugMembersMemberId,postApiV1WorkspacesSlugLeave,postApiV1WorkspacesSlugInvites,getApiV1WorkspacesSlugInvites,deleteApiV1WorkspacesSlugInvitesInviteId,getApiV1Invites,postApiV1InvitesRespond,postApiV1WorkspacesSlugProjects,getApiV1WorkspacesSlugProjects,getApiV1WorkspacesSlugProjectsPid,patchApiV1WorkspacesSlugProjectsPid,deleteApiV1WorkspacesSlugProjectsPid,postApiV1WorkspacesSlugProjectsPidArchive,postApiV1WorkspacesSlugProjectsPidDuplicate,getApiV1WorkspacesSlugProjectsPidMembers,postApiV1WorkspacesSlugProjectsPidMembers,patchApiV1WorkspacesSlugProjectsPidMembersUserId,deleteApiV1WorkspacesSlugProjectsPidMembersUserId,postApiV1WorkspacesSlugProjectsPidLeave,getApiV1WorkspacesSlugProjectsPidStates,postApiV1WorkspacesSlugProjectsPidStates,patchApiV1WorkspacesSlugProjectsPidStatesSid,deleteApiV1WorkspacesSlugProjectsPidStatesSid,postApiV1WorkspacesSlugProjectsPidStatesReorder,postApiV1WorkspacesSlugProjectsPidStatesSidDefault,getApiV1WorkspacesSlugProjectsPidLabels,postApiV1WorkspacesSlugProjectsPidLabels,patchApiV1WorkspacesSlugProjectsPidLabelsLid,deleteApiV1WorkspacesSlugProjectsPidLabelsLid,getApiV1WorkspacesSlugProjectsPidKinds,postApiV1WorkspacesSlugProjectsPidKinds,patchApiV1WorkspacesSlugProjectsPidKindsKid,deleteApiV1WorkspacesSlugProjectsPidKindsKid,getApiV1WorkspacesSlugProjectsPidSprints,postApiV1WorkspacesSlugProjectsPidSprints,patchApiV1WorkspacesSlugProjectsPidSprintsSid,deleteApiV1WorkspacesSlugProjectsPidSprintsSid,postApiV1WorkspacesSlugProjectsPidSprintsSidArchive,postApiV1WorkspacesSlugProjectsPidSprintsSidItems,postApiV1WorkspacesSlugProjectsPidSprintsSidTransfer,getApiV1WorkspacesSlugProjectsPidSprintsSidBurndown,getApiV1WorkspacesSlugProjectsPidModules,postApiV1WorkspacesSlugProjectsPidModules,patchApiV1WorkspacesSlugProjectsPidModulesMid,deleteApiV1WorkspacesSlugProjectsPidModulesMid,postApiV1WorkspacesSlugProjectsPidModulesMidArchive,getApiV1WorkspacesSlugProjectsPidModulesMidItems,postApiV1WorkspacesSlugProjectsPidModulesMidItems,postApiV1WorkspacesSlugProjectsPidModulesMidLinks,deleteApiV1WorkspacesSlugProjectsPidModulesMidLinksLid,getApiV1WorkspacesSlugProjectsPidRelations,getApiV1WorkspacesSlugProjectsPidViews,postApiV1WorkspacesSlugProjectsPidViews,patchApiV1WorkspacesSlugProjectsPidViewsVid,deleteApiV1WorkspacesSlugProjectsPidViewsVid,getApiV1WorkspacesSlugProjectsPidItems,postApiV1WorkspacesSlugProjectsPidItems,getApiV1WorkspacesSlugProjectsPidItemsIid,patchApiV1WorkspacesSlugProjectsPidItemsIid,deleteApiV1WorkspacesSlugProjectsPidItemsIid,postApiV1WorkspacesSlugProjectsPidItemsIidArchive,postApiV1WorkspacesSlugProjectsPidItemsIidMove,postApiV1WorkspacesSlugProjectsPidItemsBulk,getApiV1WorkspacesSlugProjectsPidItemsIidComments,postApiV1WorkspacesSlugProjectsPidItemsIidComments,patchApiV1WorkspacesSlugProjectsPidItemsIidCommentsCid,deleteApiV1WorkspacesSlugProjectsPidItemsIidCommentsCid,postApiV1WorkspacesSlugProjectsPidItemsIidReactions,postApiV1WorkspacesSlugProjectsPidItemsIidCommentsCidReactions,getApiV1WorkspacesSlugProjectsPidItemsIidLinks,postApiV1WorkspacesSlugProjectsPidItemsIidLinks,deleteApiV1WorkspacesSlugProjectsPidItemsIidLinksLid,getApiV1WorkspacesSlugProjectsPidItemsIidRelations,postApiV1WorkspacesSlugProjectsPidItemsIidRelations,deleteApiV1WorkspacesSlugProjectsPidItemsIidRelationsRid,postApiV1WorkspacesSlugProjectsPidItemsIidSubscribe,getApiV1WorkspacesSlugProjectsPidItemsIidActivity,getApiV1WorkspacesSlugProjectsPidItemsIidDescriptionVersions,getApiV1WorkspacesSlugActivity,getApiV1WorkspacesSlugSearch,getApiV1WorkspacesSlugProjectsPidAnalytics,getApiV1WorkspacesSlugAnalytics,getApiV1WorkspacesSlugIntakeInbox,getApiV1WorkspacesSlugSearchPages,getApiV1WorkspacesSlugFavorites,postApiV1WorkspacesSlugFavorites,deleteApiV1WorkspacesSlugFavorites,postApiV1WorkspacesSlugFavoriteFolders,getApiV1WorkspacesSlugFavoriteFolders,postApiV1WorkspacesSlugRecents,getApiV1WorkspacesSlugRecents,getApiV1WorkspacesSlugQuickLinks,postApiV1WorkspacesSlugQuickLinks,deleteApiV1WorkspacesSlugQuickLinksLid,getApiV1WorkspacesSlugStickies,postApiV1WorkspacesSlugStickies,patchApiV1WorkspacesSlugStickiesSid,deleteApiV1WorkspacesSlugStickiesSid,getApiV1WorkspacesSlugHome,getApiV1WorkspacesSlugPreferencesKey,putApiV1WorkspacesSlugPreferencesKey,getApiV1Notifications,getApiV1NotificationsUnreadCount,postApiV1NotificationsNidRead,postApiV1NotificationsNidArchive,postApiV1NotificationsMarkAllRead,getApiV1NotificationsPreferences,putApiV1NotificationsPreferences,getApiV1WorkspacesSlugProjectsPidPages,postApiV1WorkspacesSlugProjectsPidPages,getApiV1WorkspacesSlugProjectsPidPagesPgid,patchApiV1WorkspacesSlugProjectsPidPagesPgid,deleteApiV1WorkspacesSlugProjectsPidPagesPgid,putApiV1WorkspacesSlugProjectsPidPagesPgidCollabState,postApiV1WorkspacesSlugProjectsPidPagesPgidShare,getApiV1WorkspacesSlugProjectsPidPagesPgidVersions,getApiV1WorkspacesSlugProjectsPidIntake,postApiV1WorkspacesSlugProjectsPidIntake,patchApiV1WorkspacesSlugProjectsPidIntakeIid,postApiV1WorkspacesSlugProjectsPidIntakeIidAccept,postApiV1WorkspacesSlugFiles,postApiV1WorkspacesSlugProjectsPidItemsIidAttachments,getApiV1WorkspacesSlugProjectsPidItemsIidAttachments,deleteApiV1WorkspacesSlugAttachmentsAid,getApiV1WorkspacesSlugProjectsPidExport,getApiV1WorkspacesSlugExport,postApiV1WorkspacesSlugProjectsPidImport,getApiV1WorkspacesSlugWebhooks,postApiV1WorkspacesSlugWebhooks,patchApiV1WorkspacesSlugWebhooksWid,deleteApiV1WorkspacesSlugWebhooksWid,postApiV1WorkspacesSlugWebhooksWidRegenerateSecret,postApiV1WorkspacesSlugWebhooksWidToggle,getApiV1WorkspacesSlugWebhooksWidDeliveries,getApiV1WorkspacesSlugApiTokens,postApiV1WorkspacesSlugApiTokens,deleteApiV1WorkspacesSlugApiTokensTid,getOpenapiV1WorkspacesSlugWorkItems,postOpenapiV1WorkspacesSlugWorkItems,getOpenapiV1WorkspacesSlugStates,getOpenapiV1WorkspacesSlugLabels,getApiV1AdminOverview,postApiV1AdminUsersIdToggleActive,getApiV1AdminUsers,postApiV1AdminTestEmail,getDevMailboxEmail,postDevReset}};
+return {getHealth,getApiV1PublicPagesShareId,getApiV1FilesId,getApiV1AuthProviders,postApiV1AuthRegister,postApiV1AuthLogin,postApiV1AuthGoogle,postApiV1AuthRefresh,postApiV1AuthLogout,postApiV1AuthLogoutAll,getApiV1AuthMe,getApiV1AuthSessions,deleteApiV1AuthSessionsId,postApiV1AuthVerifyEmail,postApiV1AuthResendVerification,postApiV1AuthForgotPassword,postApiV1AuthResetPassword,postApiV1AuthChangePassword,postApiV1AuthMagicLink,postApiV1AuthMagicLinkVerify,patchApiV1MeProfile,patchApiV1MePreferences,postApiV1MeOnboarding,postApiV1MeTourCompleted,postApiV1Workspaces,getApiV1Workspaces,getApiV1WorkspacesSlugCheck,getApiV1WorkspacesSlug,patchApiV1WorkspacesSlug,deleteApiV1WorkspacesSlug,getApiV1WorkspacesSlugMembers,patchApiV1WorkspacesSlugMembersMemberId,deleteApiV1WorkspacesSlugMembersMemberId,postApiV1WorkspacesSlugLeave,getApiV1WorkspacesSlugTeams,postApiV1WorkspacesSlugTeams,getApiV1WorkspacesSlugTeamsTid,patchApiV1WorkspacesSlugTeamsTid,deleteApiV1WorkspacesSlugTeamsTid,postApiV1WorkspacesSlugTeamsTidMembers,deleteApiV1WorkspacesSlugTeamsTidMembersMid,postApiV1WorkspacesSlugInvites,getApiV1WorkspacesSlugInvites,deleteApiV1WorkspacesSlugInvitesInviteId,getApiV1Invites,postApiV1InvitesRespond,postApiV1WorkspacesSlugProjects,getApiV1WorkspacesSlugProjects,getApiV1WorkspacesSlugProjectsPid,patchApiV1WorkspacesSlugProjectsPid,deleteApiV1WorkspacesSlugProjectsPid,postApiV1WorkspacesSlugProjectsPidArchive,postApiV1WorkspacesSlugProjectsPidDuplicate,getApiV1WorkspacesSlugProjectsPidMembers,postApiV1WorkspacesSlugProjectsPidMembers,patchApiV1WorkspacesSlugProjectsPidMembersUserId,deleteApiV1WorkspacesSlugProjectsPidMembersUserId,postApiV1WorkspacesSlugProjectsPidLeave,getApiV1WorkspacesSlugProjectsPidStates,postApiV1WorkspacesSlugProjectsPidStates,patchApiV1WorkspacesSlugProjectsPidStatesSid,deleteApiV1WorkspacesSlugProjectsPidStatesSid,postApiV1WorkspacesSlugProjectsPidStatesReorder,postApiV1WorkspacesSlugProjectsPidStatesSidDefault,getApiV1WorkspacesSlugProjectsPidLabels,postApiV1WorkspacesSlugProjectsPidLabels,patchApiV1WorkspacesSlugProjectsPidLabelsLid,deleteApiV1WorkspacesSlugProjectsPidLabelsLid,getApiV1WorkspacesSlugProjectsPidKinds,postApiV1WorkspacesSlugProjectsPidKinds,patchApiV1WorkspacesSlugProjectsPidKindsKid,deleteApiV1WorkspacesSlugProjectsPidKindsKid,getApiV1WorkspacesSlugProjectsPidSprints,postApiV1WorkspacesSlugProjectsPidSprints,patchApiV1WorkspacesSlugProjectsPidSprintsSid,deleteApiV1WorkspacesSlugProjectsPidSprintsSid,postApiV1WorkspacesSlugProjectsPidSprintsSidArchive,postApiV1WorkspacesSlugProjectsPidSprintsSidItems,postApiV1WorkspacesSlugProjectsPidSprintsSidTransfer,getApiV1WorkspacesSlugProjectsPidSprintsSidBurndown,getApiV1WorkspacesSlugProjectsPidModules,postApiV1WorkspacesSlugProjectsPidModules,patchApiV1WorkspacesSlugProjectsPidModulesMid,deleteApiV1WorkspacesSlugProjectsPidModulesMid,postApiV1WorkspacesSlugProjectsPidModulesMidArchive,getApiV1WorkspacesSlugProjectsPidModulesMidItems,postApiV1WorkspacesSlugProjectsPidModulesMidItems,postApiV1WorkspacesSlugProjectsPidModulesMidLinks,deleteApiV1WorkspacesSlugProjectsPidModulesMidLinksLid,getApiV1WorkspacesSlugProjectsPidRelations,getApiV1WorkspacesSlugProjectsPidViews,postApiV1WorkspacesSlugProjectsPidViews,patchApiV1WorkspacesSlugProjectsPidViewsVid,deleteApiV1WorkspacesSlugProjectsPidViewsVid,getApiV1WorkspacesSlugProjectsPidItems,postApiV1WorkspacesSlugProjectsPidItems,getApiV1WorkspacesSlugProjectsPidItemsIid,patchApiV1WorkspacesSlugProjectsPidItemsIid,deleteApiV1WorkspacesSlugProjectsPidItemsIid,postApiV1WorkspacesSlugProjectsPidItemsIidArchive,postApiV1WorkspacesSlugProjectsPidItemsIidMove,postApiV1WorkspacesSlugProjectsPidItemsBulk,getApiV1WorkspacesSlugProjectsPidItemsIidComments,postApiV1WorkspacesSlugProjectsPidItemsIidComments,patchApiV1WorkspacesSlugProjectsPidItemsIidCommentsCid,deleteApiV1WorkspacesSlugProjectsPidItemsIidCommentsCid,postApiV1WorkspacesSlugProjectsPidItemsIidReactions,postApiV1WorkspacesSlugProjectsPidItemsIidCommentsCidReactions,getApiV1WorkspacesSlugProjectsPidItemsIidLinks,postApiV1WorkspacesSlugProjectsPidItemsIidLinks,deleteApiV1WorkspacesSlugProjectsPidItemsIidLinksLid,getApiV1WorkspacesSlugProjectsPidItemsIidRelations,postApiV1WorkspacesSlugProjectsPidItemsIidRelations,deleteApiV1WorkspacesSlugProjectsPidItemsIidRelationsRid,postApiV1WorkspacesSlugProjectsPidItemsIidSubscribe,getApiV1WorkspacesSlugProjectsPidItemsIidActivity,getApiV1WorkspacesSlugProjectsPidItemsIidDescriptionVersions,getApiV1WorkspacesSlugActivity,getApiV1WorkspacesSlugSearch,getApiV1WorkspacesSlugProjectsPidAnalytics,getApiV1WorkspacesSlugAnalytics,getApiV1WorkspacesSlugIntakeInbox,getApiV1WorkspacesSlugSearchPages,getApiV1WorkspacesSlugFavorites,postApiV1WorkspacesSlugFavorites,deleteApiV1WorkspacesSlugFavorites,postApiV1WorkspacesSlugFavoriteFolders,getApiV1WorkspacesSlugFavoriteFolders,postApiV1WorkspacesSlugRecents,getApiV1WorkspacesSlugRecents,getApiV1WorkspacesSlugQuickLinks,postApiV1WorkspacesSlugQuickLinks,deleteApiV1WorkspacesSlugQuickLinksLid,getApiV1WorkspacesSlugStickies,postApiV1WorkspacesSlugStickies,patchApiV1WorkspacesSlugStickiesSid,deleteApiV1WorkspacesSlugStickiesSid,getApiV1WorkspacesSlugHome,getApiV1WorkspacesSlugPreferencesKey,putApiV1WorkspacesSlugPreferencesKey,getApiV1Notifications,getApiV1NotificationsUnreadCount,postApiV1NotificationsNidRead,postApiV1NotificationsNidArchive,postApiV1NotificationsMarkAllRead,getApiV1NotificationsPreferences,putApiV1NotificationsPreferences,getApiV1WorkspacesSlugProjectsPidPages,postApiV1WorkspacesSlugProjectsPidPages,getApiV1WorkspacesSlugProjectsPidPagesPgid,patchApiV1WorkspacesSlugProjectsPidPagesPgid,deleteApiV1WorkspacesSlugProjectsPidPagesPgid,putApiV1WorkspacesSlugProjectsPidPagesPgidCollabState,postApiV1WorkspacesSlugProjectsPidPagesPgidShare,getApiV1WorkspacesSlugProjectsPidPagesPgidVersions,getApiV1WorkspacesSlugProjectsPidIntake,postApiV1WorkspacesSlugProjectsPidIntake,patchApiV1WorkspacesSlugProjectsPidIntakeIid,postApiV1WorkspacesSlugProjectsPidIntakeIidAccept,postApiV1WorkspacesSlugFiles,postApiV1WorkspacesSlugProjectsPidItemsIidAttachments,getApiV1WorkspacesSlugProjectsPidItemsIidAttachments,deleteApiV1WorkspacesSlugAttachmentsAid,getApiV1WorkspacesSlugProjectsPidExport,getApiV1WorkspacesSlugExport,postApiV1WorkspacesSlugProjectsPidImport,getApiV1WorkspacesSlugWebhooks,postApiV1WorkspacesSlugWebhooks,patchApiV1WorkspacesSlugWebhooksWid,deleteApiV1WorkspacesSlugWebhooksWid,postApiV1WorkspacesSlugWebhooksWidRegenerateSecret,postApiV1WorkspacesSlugWebhooksWidToggle,getApiV1WorkspacesSlugWebhooksWidDeliveries,getApiV1WorkspacesSlugApiTokens,postApiV1WorkspacesSlugApiTokens,deleteApiV1WorkspacesSlugApiTokensTid,getOpenapiV1WorkspacesSlugWorkItems,postOpenapiV1WorkspacesSlugWorkItems,getOpenapiV1WorkspacesSlugStates,getOpenapiV1WorkspacesSlugLabels,getApiV1AdminOverview,postApiV1AdminUsersIdToggleActive,getApiV1AdminUsers,postApiV1AdminTestEmail,getDevMailboxEmail,postDevReset}};
 export type GetHealthResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getHealth']>>>
 export type GetApiV1PublicPagesShareIdResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getApiV1PublicPagesShareId']>>>
 export type GetApiV1FilesIdResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getApiV1FilesId']>>>
@@ -3788,6 +3943,13 @@ export type GetApiV1WorkspacesSlugMembersResult = NonNullable<Awaited<ReturnType
 export type PatchApiV1WorkspacesSlugMembersMemberIdResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['patchApiV1WorkspacesSlugMembersMemberId']>>>
 export type DeleteApiV1WorkspacesSlugMembersMemberIdResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['deleteApiV1WorkspacesSlugMembersMemberId']>>>
 export type PostApiV1WorkspacesSlugLeaveResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['postApiV1WorkspacesSlugLeave']>>>
+export type GetApiV1WorkspacesSlugTeamsResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getApiV1WorkspacesSlugTeams']>>>
+export type PostApiV1WorkspacesSlugTeamsResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['postApiV1WorkspacesSlugTeams']>>>
+export type GetApiV1WorkspacesSlugTeamsTidResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getApiV1WorkspacesSlugTeamsTid']>>>
+export type PatchApiV1WorkspacesSlugTeamsTidResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['patchApiV1WorkspacesSlugTeamsTid']>>>
+export type DeleteApiV1WorkspacesSlugTeamsTidResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['deleteApiV1WorkspacesSlugTeamsTid']>>>
+export type PostApiV1WorkspacesSlugTeamsTidMembersResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['postApiV1WorkspacesSlugTeamsTidMembers']>>>
+export type DeleteApiV1WorkspacesSlugTeamsTidMembersMidResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['deleteApiV1WorkspacesSlugTeamsTidMembersMid']>>>
 export type PostApiV1WorkspacesSlugInvitesResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['postApiV1WorkspacesSlugInvites']>>>
 export type GetApiV1WorkspacesSlugInvitesResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getApiV1WorkspacesSlugInvites']>>>
 export type DeleteApiV1WorkspacesSlugInvitesInviteIdResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['deleteApiV1WorkspacesSlugInvitesInviteId']>>>

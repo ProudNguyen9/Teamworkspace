@@ -16,6 +16,11 @@ public sealed record WorkspaceUpdateRequest(string? Name = null, string? Descrip
 public sealed record InviteCreateRequest(string Email, string? Role = null, Guid? ProjectId = null, string? ProjectRole = null);
 public sealed record InviteRespondRequest(string Token, bool Accept);
 public sealed record MemberRoleRequest(string Role);
+public sealed record TeamDto(Guid Id, string Name, string Description, string Color, string Icon, int MemberCount, DateTimeOffset CreatedAt);
+public sealed record TeamMemberDto(Guid Id, Guid UserId, string DisplayName, string Email, string? AvatarUrl, string Role);
+public sealed record TeamDetailDto(Guid Id, string Name, string Description, string Color, string Icon, TeamMemberDto[] Members, DateTimeOffset CreatedAt);
+public sealed record TeamUpsertRequest(string Name, string? Description = null, string? Color = null, string? Icon = null);
+public sealed record TeamMemberAddRequest(Guid UserId, string? Role = null);
 
 public sealed record WorkspaceSummary(Guid Id, string Name, string Slug, string? Description, string? LogoUrl, string Role, int MemberCount, int ProjectCount, DateTimeOffset CreatedAt);
 public sealed record WorkspaceDetail(Guid Id, string Name, string Slug, string Description, string? LogoUrl, string Timezone, string MyRole, int MemberCount, DateTimeOffset CreatedAt);
@@ -42,6 +47,8 @@ public sealed class WorkspacesModule : IModule
             e.HasIndex(m => new { m.UserId, m.WorkspaceId });
         });
         model.Entity<Invite>(e => { e.HasIndex(i => i.Token).IsUnique(); e.HasIndex(i => i.Email); });
+        model.Entity<Team>(e => e.HasIndex(t => new { t.WorkspaceId, t.Name }).IsUnique().HasFilter("[DeletedAt] IS NULL"));
+        model.Entity<TeamMember>(e => { e.HasIndex(m => new { m.TeamId, m.UserId }).IsUnique(); e.HasIndex(m => m.UserId); });
     }
 
     public void MapEndpoints(IEndpointRouteBuilder root)
@@ -145,6 +152,85 @@ public sealed class WorkspacesModule : IModule
             var (w, member) = await WsAccess.RequireAsync(db, slug, me.RequiredUserId, WsRole.Guest, ct);
             if (member.Role == WsRole.Owner) throw ApiException.BadRequest("Chủ workspace không thể rời. Hãy xóa workspace hoặc chuyển quyền sở hữu.");
             member.DeletedAt = DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync(ct);
+            return TypedResults.NoContent();
+        });
+
+
+        // ---- teams ----
+        ws.MapGet("/{slug}/teams", async (string slug, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
+        {
+            var (w, _) = await WsAccess.RequireAsync(db, slug, me.RequiredUserId, WsRole.Guest, ct);
+            var rows = await db.Set<Team>().Where(t => t.WorkspaceId == w.Id).OrderBy(t => t.Name).ToListAsync(ct);
+            var counts = await db.Set<TeamMember>().Where(m => rows.Select(r => r.Id).Contains(m.TeamId))
+                .GroupBy(m => m.TeamId).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count, ct);
+            return TypedResults.Ok(rows.Select(t => new TeamDto(t.Id, t.Name, t.Description, t.Color, t.Icon, counts.GetValueOrDefault(t.Id), t.CreatedAt)).ToArray());
+        });
+
+        ws.MapPost("/{slug}/teams", async (string slug, TeamUpsertRequest r, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
+        {
+            var (w, _) = await WsAccess.RequireAsync(db, slug, me.RequiredUserId, WsRole.Admin, ct);
+            new Validation().Required(r.Name, "name", "Tên team", 80, 2).ThrowIfInvalid();
+            var t = new Team { WorkspaceId = w.Id, Name = r.Name.Trim(), Description = r.Description?.Trim() ?? "", Color = r.Color ?? "#AB1F24", Icon = r.Icon?.Trim() ?? "" };
+            db.Add(t);
+            db.Add(new TeamMember { TeamId = t.Id, UserId = me.RequiredUserId, Role = TeamMemberRole.Lead });
+            await db.SaveChangesAsync(ct);
+            return TypedResults.Created("/api/v1/workspaces/" + slug + "/teams/" + t.Id, new TeamDto(t.Id, t.Name, t.Description, t.Color, t.Icon, 1, t.CreatedAt));
+        });
+
+        ws.MapGet("/{slug}/teams/{tid:guid}", async (string slug, Guid tid, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
+        {
+            var (w, _) = await WsAccess.RequireAsync(db, slug, me.RequiredUserId, WsRole.Guest, ct);
+            var t = await db.Set<Team>().FirstOrDefaultAsync(x => x.Id == tid && x.WorkspaceId == w.Id, ct) ?? throw ApiException.NotFound();
+            var members = await (from m in db.Set<TeamMember>().Where(x => x.TeamId == t.Id)
+                                 join u in db.Set<Modules.Identity.User>() on m.UserId equals u.Id
+                                 orderby m.Role descending, u.DisplayName
+                                 select new TeamMemberDto(m.Id, u.Id, u.DisplayName, u.Email, u.AvatarUrl, m.Role.ToString())).ToListAsync(ct);
+            return TypedResults.Ok(new TeamDetailDto(t.Id, t.Name, t.Description, t.Color, t.Icon, members.ToArray(), t.CreatedAt));
+        });
+
+        ws.MapPatch("/{slug}/teams/{tid:guid}", async (string slug, Guid tid, TeamUpsertRequest r, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
+        {
+            var (w, _) = await WsAccess.RequireAsync(db, slug, me.RequiredUserId, WsRole.Admin, ct);
+            var t = await db.Set<Team>().FirstOrDefaultAsync(x => x.Id == tid && x.WorkspaceId == w.Id, ct) ?? throw ApiException.NotFound();
+            if (!string.IsNullOrWhiteSpace(r.Name)) { new Validation().Required(r.Name, "name", "Tên team", 80, 2).ThrowIfInvalid(); t.Name = r.Name.Trim(); }
+            if (r.Description is not null) t.Description = r.Description.Trim();
+            if (r.Color is not null) t.Color = r.Color;
+            if (r.Icon is not null) t.Icon = r.Icon.Trim();
+            await db.SaveChangesAsync(ct);
+            var count = await db.Set<TeamMember>().CountAsync(m => m.TeamId == t.Id, ct);
+            return TypedResults.Ok(new TeamDto(t.Id, t.Name, t.Description, t.Color, t.Icon, count, t.CreatedAt));
+        });
+
+        ws.MapDelete("/{slug}/teams/{tid:guid}", async (string slug, Guid tid, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
+        {
+            var (w, _) = await WsAccess.RequireAsync(db, slug, me.RequiredUserId, WsRole.Admin, ct);
+            var t = await db.Set<Team>().FirstOrDefaultAsync(x => x.Id == tid && x.WorkspaceId == w.Id, ct) ?? throw ApiException.NotFound();
+            t.DeletedAt = DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync(ct);
+            return TypedResults.NoContent();
+        });
+
+        ws.MapPost("/{slug}/teams/{tid:guid}/members", async (string slug, Guid tid, TeamMemberAddRequest r, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
+        {
+            var (w, _) = await WsAccess.RequireAsync(db, slug, me.RequiredUserId, WsRole.Admin, ct);
+            var t = await db.Set<Team>().FirstOrDefaultAsync(x => x.Id == tid && x.WorkspaceId == w.Id, ct) ?? throw ApiException.NotFound();
+            if (!await db.Set<WorkspaceMember>().AnyAsync(m => m.WorkspaceId == w.Id && m.UserId == r.UserId, ct))
+                throw ApiException.BadRequest("Người này chưa là thành viên workspace.");
+            if (await db.Set<TeamMember>().AnyAsync(m => m.TeamId == t.Id && m.UserId == r.UserId, ct))
+                throw ApiException.BadRequest("Đã có trong team.");
+            var role = Enum.TryParse<TeamMemberRole>(r.Role, true, out var rr) ? rr : TeamMemberRole.Member;
+            var tm = new TeamMember { TeamId = t.Id, UserId = r.UserId, Role = role };
+            db.Add(tm);
+            await db.SaveChangesAsync(ct);
+            return TypedResults.NoContent();
+        });
+
+        ws.MapDelete("/{slug}/teams/{tid:guid}/members/{mid:guid}", async (string slug, Guid tid, Guid mid, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
+        {
+            var (w, _) = await WsAccess.RequireAsync(db, slug, me.RequiredUserId, WsRole.Admin, ct);
+            var tm = await db.Set<TeamMember>().FirstOrDefaultAsync(x => x.Id == mid && x.TeamId == tid, ct) ?? throw ApiException.NotFound();
+            db.Remove(tm);
             await db.SaveChangesAsync(ct);
             return TypedResults.NoContent();
         });

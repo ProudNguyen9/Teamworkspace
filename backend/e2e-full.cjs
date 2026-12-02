@@ -347,6 +347,32 @@ async function main() {
     check('mention notification received', !!hasMention, 'kinds: ' + (notifs.data?.map?.(n => n.kind).join(',') ?? 'none'))
   }
 
+  // ---- teams ----
+  const team = await api('POST', `/api/v1/workspaces/${slug}/teams`, { name: 'E2E Team', color: '#3366ff', description: 'test team' }, tk)
+  check('create team', team.status === 201 && team.data?.id, 'status ' + team.status)
+  const teamId = team.data?.id
+  if (teamId) {
+    const tlist = await api('GET', `/api/v1/workspaces/${slug}/teams`, null, tk)
+    check('list teams', tlist.status === 200 && tlist.data?.some?.(t => t.id === teamId && t.memberCount >= 1), 'status ' + tlist.status)
+    const tdetail = await api('GET', `/api/v1/workspaces/${slug}/teams/${teamId}`, null, tk)
+    check('team detail has members', tdetail.status === 200 && tdetail.data?.members?.length >= 1, 'status ' + tdetail.status)
+    const tpatch = await api('PATCH', `/api/v1/workspaces/${slug}/teams/${teamId}`, { description: 'updated' }, tk)
+    check('update team', tpatch.status === 200 && tpatch.data?.description === 'updated', 'status ' + tpatch.status)
+    const itTeam = await api('POST', pjBase + '/items', { title: 'Team assigned task', stateId: stTodo?.id, teamId }, tk)
+    check('create item with team', itTeam.status === 201, 'status ' + itTeam.status)
+    if (itTeam.data?.id) {
+      const itGot = await api('GET', pjBase + '/items/' + itTeam.data.id, null, tk)
+      check('item detail includes team', itGot.data?.teamId === teamId && itGot.data?.teamName === 'E2E Team', 'team: ' + itGot.data?.teamName)
+      const itFilter = await api('GET', pjBase + '/items?teamId=' + teamId, null, tk)
+      check('filter items by team', itFilter.status === 200 && itFilter.data?.items?.some?.(x => x.id === itTeam.data.id), 'status ' + itFilter.status)
+      await api('PATCH', pjBase + '/items/' + itTeam.data.id, { clearTeam: true }, tk)
+      const itGot2 = await api('GET', pjBase + '/items/' + itTeam.data.id, null, tk)
+      check('clear item team', itGot2.data?.teamId == null, 'teamId: ' + itGot2.data?.teamId)
+    }
+    const tdel = await api('DELETE', `/api/v1/workspaces/${slug}/teams/${teamId}`, null, tk)
+    check('delete team', tdel.status < 300, 'status ' + tdel.status)
+  }
+
   // leave workspace (user2)
   if (tk2) {
     const lv = await api('POST', `/api/v1/workspaces/${slug}/leave`, {}, tk2)

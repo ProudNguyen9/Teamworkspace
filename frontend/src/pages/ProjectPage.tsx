@@ -112,8 +112,8 @@ export function ProjectPage() {
 function ItemsView({ mode, slug, pid, states }: { mode: 'kanban' | 'list'; slug: string; pid: string; states: State[] }) {
   const nav = useNavigate()
   const [peekId, setPeekId] = useState<string | null>(null)
-  const [filter, setFilter] = useState({ q: '', priority: '', stateGroup: '', sort: 'created', labelId: '', drafts: false })
-  const [groupBy, setGroupBy] = useState<'state' | 'priority' | 'assignee'>('state')
+  const [filter, setFilter] = useState({ q: '', priority: '', stateGroup: '', sort: 'created', labelId: '', teamId: '', drafts: false })
+  const [groupBy, setGroupBy] = useState<'state' | 'priority' | 'assignee' | 'team'>('state')
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [dragId, setDragId] = useState<string | null>(null)
   const [dragOver, setDragOver] = useState<string | null>(null)
@@ -131,7 +131,12 @@ function ItemsView({ mode, slug, pid, states }: { mode: 'kanban' | 'list'; slug:
     enabled: mode === 'kanban',
   })
 
-  const itemParams = { q: filter.q, priority: filter.priority, stateGroup: filter.stateGroup, labelId: filter.labelId, drafts: filter.drafts, sort: mode === 'list' ? filter.sort : '', pageSize: 200 }
+  const { data: teams } = useQuery({
+    queryKey: ['teams', slug],
+    queryFn: () => tw.getApiV1WorkspacesSlugTeams(slug),
+  })
+
+  const itemParams = { q: filter.q, priority: filter.priority, stateGroup: filter.stateGroup, labelId: filter.labelId, teamId: filter.teamId, drafts: filter.drafts, sort: mode === 'list' ? filter.sort : '', pageSize: 200 }
   const { data, refetch } = useQuery({
     queryKey: ['items', pid, filter],
     queryFn: () => tw.getApiV1WorkspacesSlugProjectsPidItems(slug, pid, itemParams),
@@ -163,8 +168,18 @@ function ItemsView({ mode, slug, pid, states }: { mode: 'kanban' | 'list'; slug:
         items: items.filter(i => !i.assignees.length).sort((a, b) => a.sortOrder - b.sortOrder),
       }, ...memberCols]
     }
+    if (groupBy === 'team') {
+      const teamCols = (teams ?? []).map(t => ({
+        id: 'tm-' + t.id, name: t.name, color: t.color, groupKey: t.id, kind: 'team' as const,
+        items: items.filter(i => i.teamId === t.id).sort((a, b) => a.sortOrder - b.sortOrder),
+      }))
+      return [{
+        id: 'tm-none', name: 'Không thuộc team', color: '#9ca3af', groupKey: '', kind: 'team' as const,
+        items: items.filter(i => !i.teamId).sort((a, b) => a.sortOrder - b.sortOrder),
+      }, ...teamCols]
+    }
     return states.map(s => ({ id: s.id, name: s.name, color: s.color, groupKey: s.id, kind: 'state' as const, items: byState.get(s.id) ?? [] }))
-  }, [groupBy, states, byState, items, projectMembers])
+  }, [groupBy, states, byState, items, projectMembers, teams])
 
   async function move(itemId: string, stateId: string, sortOrder?: number) {
     try {
@@ -173,7 +188,7 @@ function ItemsView({ mode, slug, pid, states }: { mode: 'kanban' | 'list'; slug:
     } catch { toast.err('Không di chuyển được.') }
   }
 
-  async function onDrop(col: { groupKey: string; kind: 'state' | 'priority' | 'assignee' }) {
+  async function onDrop(col: { groupKey: string; kind: 'state' | 'priority' | 'assignee' | 'team' }) {
     if (!dragId) return
     const item = items.find(i => i.id === dragId)
     if (col.kind === 'state') {
@@ -191,6 +206,11 @@ function ItemsView({ mode, slug, pid, states }: { mode: 'kanban' | 'list'; slug:
         await tw.patchApiV1WorkspacesSlugProjectsPidItemsIid(slug, pid, dragId, { assigneeIds: col.groupKey ? [col.groupKey] : [] })
         refetch()
       } catch { toast.err('Không đổi được người thực hiện.') }
+    } else if (col.kind === 'team' && item && (item.teamId ?? '') !== col.groupKey) {
+      try {
+        await tw.patchApiV1WorkspacesSlugProjectsPidItemsIid(slug, pid, dragId, col.groupKey ? { teamId: col.groupKey } : { clearTeam: true })
+        refetch()
+      } catch { toast.err('Không đổi được team.') }
     }
     setDragId(null); setDragOver(null)
   }
@@ -221,6 +241,12 @@ function ItemsView({ mode, slug, pid, states }: { mode: 'kanban' | 'list'; slug:
           <option value="">Mọi nhãn</option>
           {(filterLabels ?? []).map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
         </select>
+        {!!teams?.length && (
+          <select className="input w-auto py-1.5 text-[13px]" value={filter.teamId} onChange={e => setFilter(f => ({ ...f, teamId: e.target.value }))} title="Lọc theo team">
+            <option value="">Mọi team</option>
+            {teams.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+          </select>
+        )}
         <select className="input w-auto py-1.5 text-[13px]" value={filter.stateGroup} onChange={e => setFilter(f => ({ ...f, stateGroup: e.target.value }))}>
           <option value="">Mọi nhóm trạng thái</option>
           <option value="Backlog">Tồn đọng</option><option value="Unstarted">Chưa làm</option>
@@ -236,14 +262,15 @@ function ItemsView({ mode, slug, pid, states }: { mode: 'kanban' | 'list'; slug:
           </select>
         )}
         {mode === 'kanban' && (
-          <select className="input w-auto py-1.5 text-[13px]" value={groupBy} onChange={e => setGroupBy(e.target.value as 'state' | 'priority' | 'assignee')} title="Nhóm cột theo">
+          <select className="input w-auto py-1.5 text-[13px]" value={groupBy} onChange={e => setGroupBy(e.target.value as 'state' | 'priority' | 'assignee' | 'team')} title="Nhóm cột theo">
             <option value="state">Nhóm: trạng thái</option>
             <option value="priority">Nhóm: độ ưu tiên</option>
             <option value="assignee">Nhóm: người thực hiện</option>
+            {!!teams?.length && <option value="team">Nhóm: team</option>}
           </select>
         )}
-        {(filter.q || filter.priority || filter.stateGroup || filter.labelId) && (
-          <button className="btn btn-ghost btn-sm px-2 text-xs" title="Xóa bộ lọc" onClick={() => setFilter(f => ({ ...f, q: '', priority: '', stateGroup: '', labelId: '', drafts: false }))}>Xóa lọc</button>
+        {(filter.q || filter.priority || filter.stateGroup || filter.labelId || filter.teamId) && (
+          <button className="btn btn-ghost btn-sm px-2 text-xs" title="Xóa bộ lọc" onClick={() => setFilter(f => ({ ...f, q: '', priority: '', stateGroup: '', labelId: '', teamId: '', drafts: false }))}>Xóa lọc</button>
         )}
         <Dropdown trigger={<button className="btn btn-ghost btn-sm px-2 text-xs">Views</button>}>
           {close => <>
@@ -372,6 +399,7 @@ function KanbanCard({ item, onOpen, dragId, setDragId }: { item: ItemSummary; on
         <span className="chip bg-ink-100 font-mono text-[9.5px] text-3 dark:bg-ink-800">{item.key}</span>
         <PriorityBadge value={item.priority} />
         {item.kindName && <span className="chip bg-ink-100 text-2 dark:bg-ink-800">{item.kindName}</span>}
+        {item.teamName && <span className="chip" style={{ background: (item.teamColor ?? '#9ca3af') + '1c', color: item.teamColor ?? '#9ca3af' }}>{item.teamName}</span>}
         {item.labels.slice(0, 2).map(l => <span key={l.id} className="chip" style={{ background: l.color + '1c', color: l.color }}>{l.name}</span>)}
         <div className="flex-1" />
         {item.dueDate && <span className={cx('text-[10.5px] font-medium', due === 'over' ? 'text-dntu-600' : due === 'soon' ? 'text-[#e8833a]' : 'text-3')}>{fmtDate(item.dueDate)}</span>}

@@ -24,11 +24,11 @@ public sealed record WorkspaceAnalyticsResponse(int TotalItems, int Completed, i
     List<AnalyticsStateCount> ByState, List<AnalyticsPriorityCount> ByPriority, List<AnalyticsVelocityPoint> Velocity, List<AnalyticsWorkloadEntry> Workload,
     int TotalProjects, int Members, List<ProjectProgressResponse> PerProject);
 public sealed record ItemCreateRequest(string Title, bool IsDraft = false, string? DescriptionHtml = null, Guid? StateId = null, Guid? KindId = null, string? Priority = null,
-    Guid? ParentId = null, DateOnly? StartDate = null, DateOnly? DueDate = null, int? EstimatePoints = null, Guid? SprintId = null,
+    Guid? ParentId = null, DateOnly? StartDate = null, DateOnly? DueDate = null, int? EstimatePoints = null, Guid? SprintId = null, Guid? TeamId = null,
     List<Guid>? AssigneeIds = null, List<Guid>? LabelIds = null, List<Guid>? ModuleIds = null);
 public sealed record ItemUpdateRequest(string? Title = null, string? DescriptionHtml = null, Guid? StateId = null, Guid? KindId = null, string? Priority = null,
     Guid? ParentId = null, DateOnly? StartDate = null, DateOnly? DueDate = null, bool ClearStartDate = false, bool ClearDueDate = false, bool ClearEstimate = false,
-    int? EstimatePoints = null, Guid? SprintId = null, bool ClearSprint = false, List<Guid>? AssigneeIds = null, List<Guid>? LabelIds = null, List<Guid>? ModuleIds = null, bool? IsDraft = null);
+    int? EstimatePoints = null, Guid? SprintId = null, bool ClearSprint = false, Guid? TeamId = null, bool ClearTeam = false, List<Guid>? AssigneeIds = null, List<Guid>? LabelIds = null, List<Guid>? ModuleIds = null, bool? IsDraft = null);
 public sealed record ItemMoveRequest(Guid StateId, double? SortOrder = null);
 public sealed record BulkRequest(List<Guid> Ids, string Action, string? Value = null);
 public sealed record CommentRequest(string BodyHtml, string? BodyText = null, Guid? ParentId = null);
@@ -38,11 +38,11 @@ public sealed record RelationRequest(Guid OtherItemId, string Type);
 
 public sealed record ItemSummary(Guid Id, int Sequence, string Key, string Title, Guid StateId, string StateName, string StateColor, string StateGroup,
     Guid? KindId, string? KindName, string Priority, Guid? ParentId, DateOnly? StartDate, DateOnly? DueDate, int? EstimatePoints,
-    Guid? SprintId, double SortOrder, bool IsDraft, bool Archived, List<ItemUser> Assignees, List<LabelDto> Labels,
+    Guid? SprintId, Guid? TeamId, string? TeamName, string? TeamColor, double SortOrder, bool IsDraft, bool Archived, List<ItemUser> Assignees, List<LabelDto> Labels,
     int SubtaskCount, int CommentCount, DateTimeOffset UpdatedAt, DateTimeOffset CreatedAt);
 public sealed record ItemDetail(Guid Id, int Sequence, string Key, string Title, string DescriptionHtml, Guid StateId, Guid? KindId,
     string Priority, Guid? ParentId, string? ParentKey, string? ParentTitle, DateOnly? StartDate, DateOnly? DueDate, int? EstimatePoints,
-    Guid? SprintId, string? SprintName, bool IsDraft, bool Archived, List<ItemUser> Assignees, List<LabelDto> Labels, List<Guid> ModuleIds,
+    Guid? SprintId, string? SprintName, Guid? TeamId, string? TeamName, string? TeamColor, bool IsDraft, bool Archived, List<ItemUser> Assignees, List<LabelDto> Labels, List<Guid> ModuleIds,
     bool Subscribed, Guid ProjectId, string ProjectKey, string ProjectName, DateTimeOffset? CompletedAt, DateTimeOffset UpdatedAt, DateTimeOffset CreatedAt);
 public sealed record ItemUser(Guid Id, string DisplayName, string? AvatarUrl = null);
 public sealed record CommentDto(Guid Id, Guid AuthorId, string AuthorName, string? AuthorAvatar, string BodyHtml, Guid? ParentId,
@@ -62,7 +62,7 @@ public sealed partial class WorkModule
 
         // ---------- list + filter ----------
         g.MapGet("/", async (string slug, Guid pid, ICurrentUser me, TwDbContext db, CancellationToken ct,
-            Guid? stateId, Guid? sprintId, Guid? moduleId, Guid? kindId, Guid? assigneeId, Guid? createdById, Guid? subscriberId, Guid? labelId, Guid? parentId,
+            Guid? stateId, Guid? sprintId, Guid? moduleId, Guid? kindId, Guid? assigneeId, Guid? createdById, Guid? subscriberId, Guid? labelId, Guid? parentId, Guid? teamId,
             string? priority, string? stateGroup, string? q, bool? subtasksOnly, bool? includeSubtasks, bool? archived, bool? drafts,
             string? sort, int? page, int? pageSize) =>
         {
@@ -74,6 +74,7 @@ public sealed partial class WorkModule
             if (subtasksOnly == true) query = query.Where(i => i.ParentId != null);
             if (stateId is not null) query = query.Where(i => i.StateId == stateId);
             if (sprintId is not null) query = query.Where(i => i.SprintId == sprintId);
+            if (teamId is not null) query = query.Where(i => i.TeamId == teamId);
             if (kindId is not null) query = query.Where(i => i.KindId == kindId);
             if (parentId is not null) query = query.Where(i => i.ParentId == parentId);
             if (Enum.TryParse<Priority>(priority, true, out var pr)) query = query.Where(i => i.Priority == pr);
@@ -131,7 +132,7 @@ public sealed partial class WorkModule
                 DescriptionText = StripHtml(r.DescriptionHtml ?? ""), StateId = stateId.Value, KindId = r.KindId,
                 Priority = Enum.TryParse<Priority>(r.Priority, true, out var pri) ? pri : Priority.None,
                 ParentId = r.ParentId, StartDate = r.StartDate, DueDate = r.DueDate, EstimatePoints = r.EstimatePoints,
-                SprintId = r.SprintId, SortOrder = minSort - 1024, IsDraft = r.IsDraft, CreatedBy = uid,
+                SprintId = r.SprintId, TeamId = r.TeamId, SortOrder = minSort - 1024, IsDraft = r.IsDraft, CreatedBy = uid,
             };
             db.Add(item);
             db.Add(new ItemSubscriber { ItemId = item.Id, UserId = uid });
@@ -190,6 +191,8 @@ public sealed partial class WorkModule
             if (r.ClearEstimate) { item.EstimatePoints = null; Log("estimate", "set", null); }
             if (r.SprintId is not null) { Log("sprint", item.SprintId, r.SprintId); item.SprintId = r.SprintId == Guid.Empty ? null : r.SprintId; }
             if (r.ClearSprint) { item.SprintId = null; Log("sprint", "set", null); }
+            if (r.TeamId is not null) { Log("team", item.TeamId, r.TeamId); item.TeamId = r.TeamId == Guid.Empty ? null : r.TeamId; }
+            if (r.ClearTeam) { item.TeamId = null; Log("team", "set", null); }
             if (r.IsDraft is not null && item.IsDraft != r.IsDraft) { item.IsDraft = r.IsDraft.Value; Log("draft", !r.IsDraft, r.IsDraft); }
 
             List<Guid>? prevAssignees = null;
@@ -647,13 +650,16 @@ public sealed partial class WorkModule
         var labelDefs = await db.Set<Label>().Where(l => l.ProjectId == p.Id).ToDictionaryAsync(l => l.Id, ct);
         var subCounts = await db.Set<WorkItem>().Where(i => i.ParentId != null && ids.Contains(i.ParentId.Value)).GroupBy(i => i.ParentId!.Value).Select(g => new { g.Key, Count = g.Count() }).ToListAsync(ct);
         var commentCounts = await db.Set<Comment>().Where(c => ids.Contains(c.ItemId)).GroupBy(c => c.ItemId).Select(g => new { g.Key, Count = g.Count() }).ToListAsync(ct);
+        var teamIds = rows.Where(r => r.TeamId != null).Select(r => r.TeamId!.Value).Distinct().ToList();
+        var teams = await db.Set<Modules.Workspaces.Team>().Where(t => teamIds.Contains(t.Id)).ToDictionaryAsync(t => t.Id, ct);
 
         return rows.Select(i =>
         {
             states.TryGetValue(i.StateId, out var st);
             return new ItemSummary(i.Id, i.Sequence, p.Key + "-" + i.Sequence, i.Title, i.StateId, st?.Name ?? "?", st?.Color ?? "#8a8f98",
                 st?.Group.ToString() ?? "Unstarted", i.KindId, i.KindId is not null && kinds.TryGetValue(i.KindId.Value, out var k) ? k.Name : null,
-                i.Priority.ToString(), i.ParentId, i.StartDate, i.DueDate, i.EstimatePoints, i.SprintId, i.SortOrder, i.IsDraft,
+                i.Priority.ToString(), i.ParentId, i.StartDate, i.DueDate, i.EstimatePoints, i.SprintId,
+                i.TeamId, i.TeamId is not null && teams.TryGetValue(i.TeamId.Value, out var tm) ? tm.Name : null, i.TeamId is not null && teams.TryGetValue(i.TeamId.Value, out var tm2) ? tm2.Color : null, i.SortOrder, i.IsDraft,
                 i.ArchivedAt is not null,
                 assignees.Where(a => a.ItemId == i.Id && users.ContainsKey(a.UserId)).Select(a => new ItemUser(a.UserId, users[a.UserId].DisplayName, users[a.UserId].AvatarUrl)).ToList(),
                 labels.Where(l => l.ItemId == i.Id && labelDefs.ContainsKey(l.LabelId)).Select(l => new LabelDto(l.LabelId, labelDefs[l.LabelId].Name, labelDefs[l.LabelId].Color)).ToList(),
@@ -673,10 +679,11 @@ public sealed partial class WorkModule
         var moduleIds = await db.Set<WorkItemModule>().Where(m => m.ItemId == i.Id).Select(m => m.ModuleId).ToListAsync(ct);
         var parent = i.ParentId is null ? null : await db.Set<WorkItem>().FirstOrDefaultAsync(x => x.Id == i.ParentId, ct);
         var sprint = i.SprintId is null ? null : await db.Set<Sprint>().FirstOrDefaultAsync(x => x.Id == i.SprintId, ct);
+        var team = i.TeamId is null ? null : await db.Set<Modules.Workspaces.Team>().FirstOrDefaultAsync(x => x.Id == i.TeamId, ct);
         var subscribed = await db.Set<ItemSubscriber>().AnyAsync(s => s.ItemId == i.Id && s.UserId == uid, ct);
         return new ItemDetail(i.Id, i.Sequence, p.Key + "-" + i.Sequence, i.Title, i.DescriptionHtml, i.StateId, i.KindId, i.Priority.ToString(),
             i.ParentId, parent is null ? null : p.Key + "-" + parent.Sequence, parent?.Title, i.StartDate, i.DueDate, i.EstimatePoints,
-            i.SprintId, sprint?.Name, i.IsDraft, i.ArchivedAt is not null,
+            i.SprintId, sprint?.Name, i.TeamId, team?.Name, team?.Color, i.IsDraft, i.ArchivedAt is not null,
             users.Select(u => new ItemUser(u.Id, u.DisplayName, u.AvatarUrl)).ToList(), labels, moduleIds, subscribed,
             p.Id, p.Key, p.Name, i.CompletedAt, i.UpdatedAt, i.CreatedAt);
     }

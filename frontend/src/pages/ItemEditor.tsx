@@ -23,6 +23,7 @@ export function ItemEditor({ slug, pid, item, onChanged, compact }: {
   const { data: modules } = useQuery({ queryKey: ['modules', pid], queryFn: () => tw.getApiV1WorkspacesSlugProjectsPidModules(slug, pid) })
   const { data: members } = useQuery({ queryKey: ['project-members', pid], queryFn: () => tw.getApiV1WorkspacesSlugProjectsPidMembers(slug, pid) })
   const { data: projects } = useQuery({ queryKey: ['projects', slug], queryFn: () => tw.getApiV1WorkspacesSlugProjects(slug) })
+  const { data: teams } = useQuery({ queryKey: ['teams', slug], queryFn: () => tw.getApiV1WorkspacesSlugTeams(slug) })
   const estimateScale = projects?.find(p => p.id === pid)?.estimateScale ?? 'Points'
   const { data: links, refetch: refetchLinks } = useQuery({ queryKey: ['item-links', item.id], queryFn: () => tw.getApiV1WorkspacesSlugProjectsPidItemsIidLinks(slug, pid, item.id) })
   const { data: relations, refetch: refetchRelations } = useQuery({ queryKey: ['item-relations', item.id], queryFn: () => tw.getApiV1WorkspacesSlugProjectsPidItemsIidRelations(slug!, pid!, item.id) })
@@ -214,6 +215,15 @@ export function ItemEditor({ slug, pid, item, onChanged, compact }: {
             <select className="input py-1.5 text-[13px]" value={item.sprintId ?? ''} onChange={e => update(e.target.value ? { sprintId: e.target.value } : { clearSprint: true })}>
               <option value="">— Không thuộc sprint —</option>
               {sprints.filter(s => !s.archived).map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </select>
+          </Prop>
+        )}
+
+        {!!teams?.length && (
+          <Prop label="Team phụ trách">
+            <select className="input py-1.5 text-[13px]" value={item.teamId ?? ''} onChange={e => update(e.target.value ? { teamId: e.target.value } : { clearTeam: true })}>
+              <option value="">— Không gán team —</option>
+              {teams.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
             </select>
           </Prop>
         )}

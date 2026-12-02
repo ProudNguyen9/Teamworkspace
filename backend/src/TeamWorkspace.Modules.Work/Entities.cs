@@ -115,6 +115,7 @@ public sealed class WorkItem : Entity, ISoftDelete, IUpdatable
     public DateOnly? DueDate { get; set; }
     public int? EstimatePoints { get; set; }
     public Guid? SprintId { get; set; }
+    public Guid? TeamId { get; set; }
     public double SortOrder { get; set; } = 65535;
     public bool IsDraft { get; set; }
     public Guid? CreatedBy { get; set; }

@@ -43,6 +43,7 @@ export interface ItemSummary {
   id: string; sequence: number; key: string; title: string; stateId: string; stateName: string; stateColor: string; stateGroup: string;
   kindId?: string | null; kindName?: string | null; priority: string; parentId?: string | null;
   startDate?: string | null; dueDate?: string | null; estimatePoints?: number | null; sprintId?: string | null;
+  teamId?: string | null; teamName?: string | null; teamColor?: string | null;
   sortOrder: number; isDraft: boolean; archived: boolean; assignees: ItemUser[]; labels: Label[];
   subtaskCount: number; commentCount: number; updatedAt: string; createdAt: string;
 }
@@ -50,7 +51,7 @@ export interface ItemDetail {
   id: string; sequence: number; key: string; title: string; descriptionHtml: string; stateId: string; kindId?: string | null;
   priority: string; parentId?: string | null; parentKey?: string | null; parentTitle?: string | null;
   startDate?: string | null; dueDate?: string | null; estimatePoints?: number | null;
-  sprintId?: string | null; sprintName?: string | null; isDraft: boolean; archived: boolean;
+  sprintId?: string | null; sprintName?: string | null; teamId?: string | null; teamName?: string | null; teamColor?: string | null; isDraft: boolean; archived: boolean;
   assignees: ItemUser[]; labels: Label[]; moduleIds: string[]; subscribed: boolean;
   projectId: string; projectKey: string; projectName: string; completedAt?: string | null; updatedAt: string; createdAt: string;
 }

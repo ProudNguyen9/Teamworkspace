@@ -50,3 +50,24 @@ public sealed class Invite : Entity
     public DateTimeOffset? AcceptedAt { get; set; }
     public DateTimeOffset? DeclinedAt { get; set; }
 }
+
+public enum TeamMemberRole { Member = 10, Lead = 20 }
+
+/// <summary>Team — nhóm người trong workspace, gán việc theo team thay vì từng cá nhân.</summary>
+public sealed class Team : Entity, ISoftDelete, IUpdatable
+{
+    public Guid WorkspaceId { get; set; }
+    public string Name { get; set; } = "";
+    public string Description { get; set; } = "";
+    public string Color { get; set; } = "#AB1F24";
+    public string Icon { get; set; } = "";
+    public DateTimeOffset UpdatedAt { get; set; }
+    public DateTimeOffset? DeletedAt { get; set; }
+}
+
+public sealed class TeamMember : Entity
+{
+    public Guid TeamId { get; set; }
+    public Guid UserId { get; set; }
+    public TeamMemberRole Role { get; set; } = TeamMemberRole.Member;
+}
