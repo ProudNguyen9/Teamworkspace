@@ -64,7 +64,7 @@ public sealed partial class WorkModule
         g.MapGet("/", async (string slug, Guid pid, ICurrentUser me, TwDbContext db, CancellationToken ct,
             Guid? stateId, Guid? sprintId, Guid? moduleId, Guid? kindId, Guid? assigneeId, Guid? createdById, Guid? subscriberId, Guid? labelId, Guid? parentId, Guid? teamId,
             string? priority, string? stateGroup, string? q, bool? subtasksOnly, bool? includeSubtasks, bool? archived, bool? drafts,
-            string? sort, int? page, int? pageSize) =>
+            string? sort, bool? sortDesc, int? page, int? pageSize) =>
         {
             var (_, p, _, _) = await ProjectAccess.RequireReadAsync(db, slug, pid, me.RequiredUserId, ct);
             var query = db.Set<WorkItem>().Where(i => i.ProjectId == p.Id);
@@ -91,13 +91,15 @@ public sealed partial class WorkModule
             if (moduleId is not null) { var ids = db.Set<WorkItemModule>().Where(m => m.ModuleId == moduleId).Select(m => m.ItemId); query = query.Where(i => ids.Contains(i.Id)); }
 
             var total = await query.CountAsync(ct);
+            var desc = sortDesc == true;
             query = sort switch
             {
-                "due" => query.OrderBy(i => i.DueDate == null).ThenBy(i => i.DueDate),
-                "priority" => query.OrderByDescending(i => i.Priority),
-                "created" => query.OrderByDescending(i => i.CreatedAt),
-                "updated" => query.OrderByDescending(i => i.UpdatedAt),
-                "title" => query.OrderBy(i => i.Title),
+                "due" => desc ? query.OrderByDescending(i => i.DueDate == null).ThenByDescending(i => i.DueDate) : query.OrderBy(i => i.DueDate == null).ThenBy(i => i.DueDate),
+                "priority" => desc ? query.OrderBy(i => i.Priority) : query.OrderByDescending(i => i.Priority),
+                "created" => desc ? query.OrderBy(i => i.CreatedAt) : query.OrderByDescending(i => i.CreatedAt),
+                "updated" => desc ? query.OrderBy(i => i.UpdatedAt) : query.OrderByDescending(i => i.UpdatedAt),
+                "title" => desc ? query.OrderByDescending(i => i.Title) : query.OrderBy(i => i.Title),
+                "sequence" => desc ? query.OrderByDescending(i => i.Sequence) : query.OrderBy(i => i.Sequence),
                 _ => query.OrderBy(i => i.SortOrder),
             };
             var size = pageSize is null or < 1 or > 200 ? 100 : pageSize.Value;

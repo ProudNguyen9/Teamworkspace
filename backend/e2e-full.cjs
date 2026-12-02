@@ -314,6 +314,11 @@ async function main() {
   if (wh.data?.id) {
     const whd = await api('GET', `/api/v1/workspaces/${slug}/webhooks/${wh.data.id}/deliveries`, null, tk)
     check('webhook deliveries endpoint', whd.status === 200 && Array.isArray(whd.data), 'status ' + whd.status)
+    // retry endpoint — delivery có thể chưa tồn tại nên chỉ kiểm tra endpoint phản hồi đúng contract khi có delivery
+    if (whd.data?.length) {
+      const retry = await api('POST', `/api/v1/workspaces/${slug}/webhooks/${wh.data.id}/deliveries/${whd.data[0].id}/retry`, {}, tk)
+      check('webhook retry endpoint', retry.status === 200 && !!retry.data?.id, 'status ' + retry.status)
+    }
   }
 
   // ---- api tokens ----
@@ -324,6 +329,19 @@ async function main() {
     const ext = await api('GET', `/openapi/v1/workspaces/${slug}/work-items?projectId=${pid}`, null, extTok)
     check('external api token works', ext.status === 200 && Array.isArray(ext.data), 'status ' + ext.status)
   }
+
+  // ---- token scopes ----
+  const roTok = await api('POST', `/api/v1/workspaces/${slug}/api-tokens`, { name: 'e2e readonly', scopes: ['read'] }, tk)
+  check('create read-only token', roTok.status < 300, 'status ' + roTok.status)
+  if (roTok.data?.token) {
+    const roRead = await api('GET', `/openapi/v1/workspaces/${slug}/work-items?projectId=${pid}`, null, roTok.data.token)
+    check('read-only token reads', roRead.status === 200, 'status ' + roRead.status)
+    const roWrite = await api('POST', `/openapi/v1/workspaces/${slug}/work-items?projectId=${pid}`, { title: 'x' }, roTok.data.token)
+    check('read-only token write blocked (403)', roWrite.status === 403, 'status ' + roWrite.status)
+  }
+  const tokList = await api('GET', `/api/v1/workspaces/${slug}/api-tokens`, null, tk)
+  const roEntry = tokList.data?.find?.(t => t.name === 'e2e readonly')
+  check('token list exposes scopes', Array.isArray(roEntry?.scopes) && roEntry.scopes.length === 1 && roEntry.scopes[0] === 'read', JSON.stringify(roEntry?.scopes))
 
   // ---- cross-user invite ----
   const inv = await api('POST', `/api/v1/workspaces/${slug}/invites`, { email: 'student1@teamworkspace.local', role: 'member' }, tk)

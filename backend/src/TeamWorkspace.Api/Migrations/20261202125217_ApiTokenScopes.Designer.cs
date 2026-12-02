@@ -12,8 +12,8 @@ using TeamWorkspace.SharedKernel;
 namespace TeamWorkspace.Api.Migrations
 {
     [DbContext(typeof(TwDbContext))]
-    [Migration("20261202122825_TeamSupport")]
-    partial class TeamSupport
+    [Migration("20261202125217_ApiTokenScopes")]
+    partial class ApiTokenScopes
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -760,6 +760,11 @@ namespace TeamWorkspace.Api.Migrations
                         .HasColumnType("nvarchar(512)");
 
                     b.Property<string>("Prefix")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("nvarchar(512)");
+
+                    b.Property<string>("Scopes")
                         .IsRequired()
                         .HasMaxLength(512)
                         .HasColumnType("nvarchar(512)");

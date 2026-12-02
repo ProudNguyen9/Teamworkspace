@@ -51,6 +51,8 @@ public sealed class ApiToken : Entity, ISoftDelete
     public string Name { get; set; } = "";
     public string TokenHash { get; set; } = "";
     public string Prefix { get; set; } = "";
+    /// <summary>Quyền của token, phân tách bằng dấu phẩy: read (đọc dữ liệu), write (tạo/sửa).</summary>
+    public string Scopes { get; set; } = "read,write";
     public DateTimeOffset? ExpiresAt { get; set; }
     public DateTimeOffset? LastUsedAt { get; set; }
     public DateTimeOffset? DeletedAt { get; set; }

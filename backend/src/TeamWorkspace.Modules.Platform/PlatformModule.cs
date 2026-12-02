@@ -22,7 +22,7 @@ public sealed record WebhookCreatedResponse(Guid Id, string Url, string Secret);
 public sealed record WebhookSecretResponse(string Secret);
 public sealed record WebhookToggleResponse(bool IsActive);
 public sealed record WebhookDeliveryResponse(Guid Id, string EventType, int? StatusCode, bool Success, string? Error, DateTimeOffset CreatedAt);
-public sealed record ApiTokenResponse(Guid Id, string Name, string Prefix, DateTimeOffset? ExpiresAt, DateTimeOffset? LastUsedAt, DateTimeOffset CreatedAt);
+public sealed record ApiTokenResponse(Guid Id, string Name, string Prefix, List<string> Scopes, DateTimeOffset? ExpiresAt, DateTimeOffset? LastUsedAt, DateTimeOffset CreatedAt);
 public sealed record ApiTokenCreatedResponse(Guid Id, string Name, string Token, string Warning);
 public sealed record ExternalWorkItemResponse(Guid Id, int Sequence, string Title, Guid StateId, string Priority, DateOnly? StartDate, DateOnly? DueDate, DateTimeOffset CreatedAt);
 public sealed record ExternalCreatedResponse(Guid Id, int Sequence);
@@ -34,7 +34,7 @@ public sealed record UserActiveStateResponse(Guid Id, bool IsActive);
 public sealed record TestEmailResponse(bool Sent, string Provider);
 public sealed record WebhookRequest(string Url, bool? OnItemCreated = null, bool? OnItemUpdated = null, bool? OnItemDeleted = null, bool? OnComment = null);
 public sealed record ImportCsvRequest(string Csv);
-public sealed record TokenCreateRequest(string Name, int? ExpiresInDays = null);
+public sealed record TokenCreateRequest(string Name, int? ExpiresInDays = null, List<string>? Scopes = null);
 
 public sealed class WebhookDispatcher(TwDbContext db, IHttpClientFactory http)
 {
@@ -54,21 +54,29 @@ public sealed class WebhookDispatcher(TwDbContext db, IHttpClientFactory http)
         foreach (var hook in hooks)
         {
             var body = JsonSerializer.Serialize(new { type = eventType, timestamp = DateTimeOffset.UtcNow, data = payload });
-            var sig = Convert.ToHexString(HMACSHA256.HashData(Encoding.UTF8.GetBytes(hook.Secret), Encoding.UTF8.GetBytes(body))).ToLowerInvariant();
-            var delivery = new WebhookDelivery { WebhookId = hook.Id, EventType = eventType, PayloadJson = body };
-            try
-            {
-                var req = new HttpRequestMessage(HttpMethod.Post, hook.Url) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
-                req.Headers.Add("X-TW-Event", eventType);
-                req.Headers.Add("X-TW-Signature", sig);
-                var res = await client.SendAsync(req, ct);
-                delivery.StatusCode = (int)res.StatusCode;
-                delivery.Success = res.IsSuccessStatusCode;
-            }
-            catch (Exception ex) { delivery.Error = ex.Message[..Math.Min(300, ex.Message.Length)]; }
-            db.Add(delivery);
+            db.Add(await SendAsync(client, hook, eventType, body, ct));
         }
         await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>Gửi một delivery tới endpoint của webhook, ký HMAC theo secret. Trả về bản ghi delivery (chưa save).
+    /// Không mutate client — caller cấu hình timeout một lần khi tạo.</summary>
+    public static async Task<WebhookDelivery> SendAsync(HttpClient client, Webhook hook, string eventType, string body, CancellationToken ct)
+    {
+        var sig = Convert.ToHexString(HMACSHA256.HashData(Encoding.UTF8.GetBytes(hook.Secret), Encoding.UTF8.GetBytes(body))).ToLowerInvariant();
+        var delivery = new WebhookDelivery { WebhookId = hook.Id, EventType = eventType, PayloadJson = body };
+        try
+        {
+            var req = new HttpRequestMessage(HttpMethod.Post, hook.Url) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+            req.Headers.Add("X-TW-Event", eventType);
+            req.Headers.Add("X-TW-Signature", sig);
+            var res = await client.SendAsync(req, ct);
+            delivery.StatusCode = (int)res.StatusCode;
+            delivery.Success = res.IsSuccessStatusCode;
+            if (!delivery.Success) delivery.Error = $"HTTP {(int)res.StatusCode} {res.ReasonPhrase}";
+        }
+        catch (Exception ex) { delivery.Error = ex.Message[..Math.Min(300, ex.Message.Length)]; }
+        return delivery;
     }
 }
 
@@ -314,12 +322,26 @@ public sealed class PlatformModule : IModule
                 .Select(d => new WebhookDeliveryResponse(d.Id, d.EventType, d.StatusCode, d.Success, d.Error, d.CreatedAt)).ToListAsync(ct));
         });
 
+        // gửi lại một delivery đã thất bại — tạo bản ghi delivery mới để giữ lịch sử đầy đủ
+        ws.MapPost("/webhooks/{wid:guid}/deliveries/{did:guid}/retry", async (string slug, Guid wid, Guid did, ICurrentUser me, TwDbContext db, IHttpClientFactory http, CancellationToken ct) =>
+        {
+            var (w, _) = await WsAccess.RequireAsync(db, slug, me.RequiredUserId, WsRole.Admin, ct);
+            var hook = await db.Set<Webhook>().FirstOrDefaultAsync(x => x.Id == wid && x.WorkspaceId == w.Id, ct) ?? throw ApiException.NotFound();
+            var original = await db.Set<WebhookDelivery>().FirstOrDefaultAsync(d => d.Id == did && d.WebhookId == wid, ct) ?? throw ApiException.NotFound();
+            var client = http.CreateClient();
+            client.Timeout = TimeSpan.FromSeconds(10);
+            var delivery = await WebhookDispatcher.SendAsync(client, hook, original.EventType, original.PayloadJson, ct);
+            db.Add(delivery);
+            await db.SaveChangesAsync(ct);
+            return TypedResults.Ok(new WebhookDeliveryResponse(delivery.Id, delivery.EventType, delivery.StatusCode, delivery.Success, delivery.Error, delivery.CreatedAt));
+        });
+
         // ---------- api tokens ----------
         ws.MapGet("/api-tokens", async (string slug, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
         {
             var (w, _) = await WsAccess.RequireAsync(db, slug, me.RequiredUserId, WsRole.Guest, ct);
-            return TypedResults.Ok(await db.Set<ApiToken>().Where(t => t.WorkspaceId == w.Id && t.UserId == me.RequiredUserId)
-                .Select(t => new ApiTokenResponse(t.Id, t.Name, t.Prefix, t.ExpiresAt, t.LastUsedAt, t.CreatedAt)).ToListAsync(ct));
+            var rows = await db.Set<ApiToken>().Where(t => t.WorkspaceId == w.Id && t.UserId == me.RequiredUserId).ToListAsync(ct);
+            return TypedResults.Ok(rows.Select(t => new ApiTokenResponse(t.Id, t.Name, t.Prefix, t.Scopes.Split(',', StringSplitOptions.RemoveEmptyEntries).ToList(), t.ExpiresAt, t.LastUsedAt, t.CreatedAt)).ToList());
         });
 
         ws.MapPost("/api-tokens", async (string slug, TokenCreateRequest r, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
@@ -327,11 +349,14 @@ public sealed class PlatformModule : IModule
             var uid = me.RequiredUserId;
             var (w, _) = await WsAccess.RequireAsync(db, slug, uid, WsRole.Guest, ct);
             new Validation().Required(r.Name, "name", "Tên token", 80, 2).ThrowIfInvalid();
+            var scopes = (r.Scopes is { Count: > 0 } ? r.Scopes : ["read", "write"]).Select(s => s.Trim().ToLowerInvariant()).Where(s => s is "read" or "write").Distinct().ToList();
+            if (!scopes.Any()) throw ApiException.BadRequest("Token phải có ít nhất quyền read hoặc write.");
             var token = "twt_" + Hashes.RandomToken(32);
             var t = new ApiToken
             {
                 WorkspaceId = w.Id, UserId = uid, Name = r.Name.Trim(), TokenHash = Hashes.Sha256(token),
-                Prefix = token[..10], ExpiresAt = r.ExpiresInDays is not null ? DateTimeOffset.UtcNow.AddDays(r.ExpiresInDays.Value) : null,
+                Prefix = token[..10], Scopes = string.Join(',', scopes),
+                ExpiresAt = r.ExpiresInDays is not null ? DateTimeOffset.UtcNow.AddDays(r.ExpiresInDays.Value) : null,
             };
             db.Add(t);
             await db.SaveChangesAsync(ct);
@@ -360,7 +385,7 @@ public sealed class PlatformModule : IModule
 
         ext.MapPost("/work-items", async (string slug, Guid projectId, HttpRequest req, JsonElement body, TwDbContext db, CancellationToken ct) =>
         {
-            var auth = await TokenAuth(db, req, slug, ct);
+            var auth = await TokenAuth(db, req, slug, ct, "write");
             if (auth is null) throw ApiException.Unauthorized();
             var title = body.TryGetProperty("title", out var tp) ? tp.GetString() : null;
             if (string.IsNullOrWhiteSpace(title)) throw ApiException.BadRequest("title is required");
@@ -446,7 +471,7 @@ public sealed class PlatformModule : IModule
         });
     }
 
-    private static async Task<(Guid wsId, Guid userId)?> TokenAuth(TwDbContext db, HttpRequest req, string slug, CancellationToken ct)
+    private static async Task<(Guid wsId, Guid userId)?> TokenAuth(TwDbContext db, HttpRequest req, string slug, CancellationToken ct, string requiredScope = "read")
     {
         var header = req.Headers.Authorization.ToString();
         if (!header.StartsWith("Bearer twt_", StringComparison.Ordinal)) return null;
@@ -456,6 +481,10 @@ public sealed class PlatformModule : IModule
         if (t is null || (t.ExpiresAt is not null && t.ExpiresAt < DateTimeOffset.UtcNow)) return null;
         var ws = await db.Set<Workspace>().FirstOrDefaultAsync(w => w.Slug == slug && w.Id == t.WorkspaceId, ct);
         if (ws is null) return null;
+        // token cũ (trước khi có scopes) được coi như full quyền để không phá tương thích
+        var scopes = string.IsNullOrEmpty(t.Scopes) ? "read,write" : t.Scopes;
+        if (!scopes.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Contains(requiredScope))
+            throw ApiException.Forbidden($"Token không có quyền {requiredScope}.");
         t.LastUsedAt = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(ct);
         return (ws.Id, t.UserId);

@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace TeamWorkspace.Api.Migrations
 {
     /// <inheritdoc />
-    public partial class TeamSupport : Migration
+    public partial class ApiTokenScopes : Migration
     {
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
@@ -16,6 +16,14 @@ namespace TeamWorkspace.Api.Migrations
                 table: "WorkItems",
                 type: "uniqueidentifier",
                 nullable: true);
+
+            migrationBuilder.AddColumn<string>(
+                name: "Scopes",
+                table: "ApiTokens",
+                type: "nvarchar(512)",
+                maxLength: 512,
+                nullable: false,
+                defaultValue: "");
 
             migrationBuilder.CreateTable(
                 name: "TeamMembers",
@@ -82,6 +90,10 @@ namespace TeamWorkspace.Api.Migrations
             migrationBuilder.DropColumn(
                 name: "TeamId",
                 table: "WorkItems");
+
+            migrationBuilder.DropColumn(
+                name: "Scopes",
+                table: "ApiTokens");
         }
     }
 }

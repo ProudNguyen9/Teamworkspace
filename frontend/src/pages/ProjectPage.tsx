@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent, Suspense, lazy } from 'react'
 import { tw } from '../api'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -10,14 +10,17 @@ import { Avatar, Confirm, Dropdown, EmptyState, MenuItem, Modal, PriorityBadge, 
 import { cx, fmtDate, priorityMeta, dueState, PRIORITIES } from '../lib/utils'
 import type { ItemSummary, State, Sprint } from '../lib/types'
 import { ItemPeek } from './ItemPeek'
-import { PagesTab } from './PagesTab'
-import { IntakeTab } from './IntakeTab'
-import { ProjectSettingsTab } from './ProjectSettingsTab'
-import { CalendarTab } from './CalendarTab'
-import { TableTab } from './TableTab'
-import { GanttTab } from './GanttTab'
-import { EpicsTab } from './EpicsTab'
 import { ModuleDetailDrawer } from './ModuleDetailDrawer'
+
+// lazy-load các tab nặng — đặc biệt PagesTab kéo theo Quill/Yjs ~300kB,
+// chỉ tải khi người dùng thực sự mở tab đó thay vì chặn màn board mặc định
+const PagesTab = lazy(() => import('./PagesTab').then(m => ({ default: m.PagesTab })))
+const IntakeTab = lazy(() => import('./IntakeTab').then(m => ({ default: m.IntakeTab })))
+const ProjectSettingsTab = lazy(() => import('./ProjectSettingsTab').then(m => ({ default: m.ProjectSettingsTab })))
+const CalendarTab = lazy(() => import('./CalendarTab').then(m => ({ default: m.CalendarTab })))
+const TableTab = lazy(() => import('./TableTab').then(m => ({ default: m.TableTab })))
+const GanttTab = lazy(() => import('./GanttTab').then(m => ({ default: m.GanttTab })))
+const EpicsTab = lazy(() => import('./EpicsTab').then(m => ({ default: m.EpicsTab })))
 
 type Tab = 'kanban' | 'list' | 'table' | 'calendar' | 'gantt' | 'sprints' | 'modules' | 'epics' | 'pages' | 'intake' | 'settings'
 
@@ -94,15 +97,17 @@ export function ProjectPage() {
 
       <div className="min-h-0 flex-1 overflow-hidden">
         {(tab === 'kanban' || tab === 'list') && <ItemsView key={tab} mode={tab} slug={slug!} pid={pid!} states={states ?? []} />}
-        {tab === 'table' && <TableTab slug={slug!} pid={pid!} />}
-        {tab === 'calendar' && <CalendarTab slug={slug!} pid={pid!} />}
-        {tab === 'gantt' && <GanttTab slug={slug!} pid={pid!} />}
-        {tab === 'sprints' && <SprintsTab slug={slug!} pid={pid!} />}
-        {tab === 'modules' && <ModulesTab slug={slug!} pid={pid!} />}
-        {tab === 'epics' && <EpicsTab slug={slug!} pid={pid!} />}
-        {tab === 'pages' && <PagesTab slug={slug!} pid={pid!} />}
-        {tab === 'intake' && <IntakeTab slug={slug!} pid={pid!} />}
-        {tab === 'settings' && <ProjectSettingsTab slug={slug!} pid={pid!} project={project} />}
+        <Suspense fallback={<div className="flex h-full items-center justify-center"><Spinner /></div>}>
+          {tab === 'table' && <TableTab slug={slug!} pid={pid!} />}
+          {tab === 'calendar' && <CalendarTab slug={slug!} pid={pid!} />}
+          {tab === 'gantt' && <GanttTab slug={slug!} pid={pid!} />}
+          {tab === 'sprints' && <SprintsTab slug={slug!} pid={pid!} />}
+          {tab === 'modules' && <ModulesTab slug={slug!} pid={pid!} />}
+          {tab === 'epics' && <EpicsTab slug={slug!} pid={pid!} />}
+          {tab === 'pages' && <PagesTab slug={slug!} pid={pid!} />}
+          {tab === 'intake' && <IntakeTab slug={slug!} pid={pid!} />}
+          {tab === 'settings' && <ProjectSettingsTab slug={slug!} pid={pid!} project={project} />}
+        </Suspense>
       </div>
     </div>
   )
