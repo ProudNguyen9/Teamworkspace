@@ -436,7 +436,7 @@ export function IotLabPage() {
 
   function clearSerial() { setSerial('') }
 
-  if (projLoading || isLoading || !project) return <div className="flex h-full items-center justify-center"><Spinner size={26} /></div>
+  if (projLoading || isLoading || !project) return <div className="flex h-dvh items-center justify-center"><Spinner size={26} /></div>
   if (project.kind !== 'Iot')
     return <div className="p-10 text-sm text-2">Project này không phải loại IoT. <Link className="text-dntu-600 underline" to={`/${slug}/projects/${pid}`}>Về trang project</Link></div>
 
@@ -444,7 +444,7 @@ export function IotLabPage() {
   const running = status === 'running' || status === 'building'
 
   return (
-    <div className="flex h-full flex-col overflow-hidden">
+    <div className="flex h-dvh flex-col overflow-hidden">
       {/* ---- thanh công cụ ---- */}
       <div className="flex items-center gap-3 border-b border-app px-4 py-2.5">
         <Link to={`/${slug}/projects`} className="flex items-center gap-1.5 text-[13px] text-3 hover:text-1">

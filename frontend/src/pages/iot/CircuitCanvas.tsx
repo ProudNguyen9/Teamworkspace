@@ -36,6 +36,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
   const [pending, setPending] = useState<CircuitPin | null>(null)
   const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number; kind: 'wire' | 'part'; id: string } | null>(null)
+  const [hoverPin, setHoverPin] = useState<{ x: number; y: number; label: string; v: number | null } | null>(null)
   const drag = useRef<{ id: string; ox: number; oy: number; moved: boolean } | null>(null)
 
   const nets = useMemo(() => buildNets(doc), [doc])
@@ -157,7 +158,13 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
         <g key={pin.id} data-pin="1" transform={`translate(${part.x + pin.dx},${part.y + pin.dy})`}
           onPointerDown={e => onPinDown(e, ref)}
           onPointerUp={e => onPinUp(e, ref)}
+          onPointerEnter={() => {
+            const v2 = netVolt(ref)
+            setHoverPin({ x: part.x + pin.dx, y: part.y + pin.dy, label: `${pin.label}${pin.gpio != null ? ` · GPIO${pin.gpio}` : ''}`, v: v2 })
+          }}
+          onPointerLeave={() => setHoverPin(null)}
           style={{ cursor: 'crosshair' }}>
+          <circle r={11} fill="rgba(0,0,0,0)" data-pin="1" />
           <circle r={pin.gpio != null ? 5 : 4.5} data-pin="1"
             fill={st === 1 ? '#00a57d' : st === 0 ? '#1c1f26' : pin.role === 'gnd' ? '#24262b' : pin.role === 'pwr' ? '#ab1f24' : '#8a8f98'}
             stroke={pa ? '#e5484d' : pb ? '#1c1f26' : pending && pending.part === part.id && pending.pin === pin.id ? '#f5a524' : '#d5d8de'}
@@ -172,21 +179,62 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
 
   function renderBoard(part: CircuitPart) {
     const def = partDef(part)
+    const led2 = running && pinStates[2] === 1   // LED xanh trên board gắn GPIO2 như DevKit thật
+    const mx = part.x, my = part.y, w = def.w, h = def.h
     return (
       <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)}
         style={{ cursor: 'grab' }}>
-        <rect x={part.x - 10} y={part.y} width={def.w + 20} height={def.h} rx={8}
-          fill="#1d2b3a" stroke="#33475e" strokeWidth={1.5} />
-        <rect x={part.x + def.w / 2 - 26} y={part.y - 8} width={52} height={16} rx={3} fill="#2c3949" stroke="#4a5a70" />
-        <text x={part.x + def.w / 2} y={part.y + 4} textAnchor="middle" fontSize={7} fill="#9fb0c4">USB</text>
-        <text x={part.x + def.w / 2} y={part.y + 26} textAnchor="middle" fontSize={11} fontWeight={700} fill="#e8edf4" fontFamily="monospace">ESP32</text>
-        <text x={part.x + def.w / 2} y={part.y + 38} textAnchor="middle" fontSize={6.5} fill="#7d8fa6">DEVKIT V1 · QEMU</text>
+        {/* PCB đen */}
+        <rect x={mx - 12} y={my} width={w + 24} height={h} rx={7} fill="#15181d" stroke="#3a4048" strokeWidth={1.5} />
+        {/* lỗ bắt vít 4 góc */}
+        {[[mx - 4, my + 8], [mx + w + 4, my + 8], [mx - 4, my + h - 8], [mx + w + 4, my + h - 8]].map(([hx, hy], i) => (
+          <circle key={i} cx={hx} cy={hy} r={4} fill="#0a0c0f" stroke="#c9a227" strokeWidth={1.2} />
+        ))}
+        {/* cổng USB micro (bạc) nhô lên mép trên */}
+        <rect x={mx + w / 2 - 22} y={my - 10} width={44} height={18} rx={3} fill="#b9bfc9" stroke="#6b7280" strokeWidth={1} />
+        <rect x={mx + w / 2 - 17} y={my - 6} width={34} height={10} rx={2} fill="#5c6470" />
+        {/* nút BOOT (trái) / EN (phải) cạnh USB */}
+        {[mx + w / 2 - 52, mx + w / 2 + 36].map((bx, i) => (
+          <g key={i}>
+            <rect x={bx} y={my - 8} width={16} height={16} rx={2} fill="#c9cdd4" stroke="#6b7280" />
+            <rect x={bx + 4} y={my - 4} width={8} height={8} rx={1.5} fill="#2c313a" />
+            <text x={bx + 8} y={my + 16} textAnchor="middle" fontSize={5} fill="#8a8f98">{i === 0 ? 'BOOT' : 'EN'}</text>
+          </g>
+        ))}
+        {/* module ESP32-WROOM: vùng antenna + nắp shield bạc */}
+        <g>
+          <rect x={mx + 42} y={my + 16} width={w - 84} height={36} fill="#15181d" stroke="#c9a227" strokeWidth={1} />
+          {[0, 1, 2].map(i => (
+            <path key={i} d={`M ${mx + 48 + i * 28} ${my + 20} h 10 v 8 h -10 v 8 h 10 v 8 h -10`}
+              fill="none" stroke="#c9a227" strokeWidth={1.6} />
+          ))}
+          <rect x={mx + 42} y={my + 52} width={w - 84} height={92} rx={2} fill="#c9cdd4" stroke="#8a8f98" strokeWidth={1.2} />
+          <rect x={mx + 48} y={my + 58} width={w - 96} height={80} rx={1} fill="#b4bac4" />
+          <text x={mx + w / 2} y={my + 92} textAnchor="middle" fontSize={10} fontWeight={700} fill="#3a4048" fontFamily="monospace">ESP32</text>
+          <text x={mx + w / 2} y={my + 104} textAnchor="middle" fontSize={6} fill="#5c6470" fontFamily="monospace">WROOM-32 · QEMU</text>
+        </g>
+        {/* LED PWR đỏ + LED xanh GPIO2 */}
+        <circle cx={mx + w / 2 + 62} cy={my + 160} r={3} fill={running ? '#e5484d' : '#4a3038'} />
+        <text x={mx + w / 2 + 62} y={my + 172} textAnchor="middle" fontSize={5} fill="#6b7280">PWR</text>
+        {led2 && <circle cx={mx + w / 2 - 62} cy={my + 160} r={8} fill="#4d8fe5" opacity={0.35} />}
+        <circle cx={mx + w / 2 - 62} cy={my + 160} r={3} fill={led2 ? '#4d8fe5' : '#26313d'} />
+        <text x={mx + w / 2 - 62} y={my + 172} textAnchor="middle" fontSize={5} fill="#6b7280">IO2</text>
+        {/* IC driver USB-UART + thạch anh giữa board */}
+        <rect x={mx + w / 2 - 30} y={my + 196} width={60} height={24} rx={2} fill="#22262d" stroke="#3a4048" />
+        <text x={mx + w / 2} y={my + 211} textAnchor="middle" fontSize={6} fill="#7d8fa6" fontFamily="monospace">CP2102</text>
+        <rect x={mx + w / 2 - 14} y={my + 232} width={28} height={10} rx={2} fill="#c9cdd4" stroke="#8a8f98" />
+        {/* hàng pad mạ vàng dưới mỗi chân (lỗ hàn header) */}
+        {def.pins.map(pin => (
+          <circle key={'pad' + pin.id} cx={mx + pin.dx} cy={my + pin.dy} r={7} fill="#0d0f12" stroke="#c9a227" strokeWidth={1.4} />
+        ))}
+        {/* silkscreen nhãn chân */}
         {def.pins.map(pin => (
           <text key={pin.id}
-            x={part.x + pin.dx + (pin.side === 'l' ? 9 : -9)} y={part.y + pin.dy + 2.5}
-            textAnchor={pin.side === 'l' ? 'start' : 'end'} fontSize={6.5} fill="#9fb0c4" fontFamily="monospace"
+            x={mx + pin.dx + (pin.side === 'l' ? 10 : -10)} y={my + pin.dy + 2.5}
+            textAnchor={pin.side === 'l' ? 'start' : 'end'} fontSize={6.5} fill="#c9cdd4" fontFamily="monospace"
             style={{ pointerEvents: 'none' }}>{pin.label}</text>
         ))}
+        <text x={mx + w / 2} y={my + h - 10} textAnchor="middle" fontSize={7} fill="#5c6470" fontFamily="monospace">ESP32 DEVKIT V1</text>
         {renderPins(part)}
       </g>
     )
@@ -210,6 +258,9 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
         <path d={`M ${part.x + 8} ${part.y + 40} L ${part.x + 8} ${part.y + 30} A 14 14 0 0 1 ${part.x + 36} ${part.y + 30} L ${part.x + 36} ${part.y + 36} Z`}
           fill={lit ? (burn ? '#ff6b35' : c.on) : c.dim} stroke={lit ? (burn ? '#ff6b35' : c.on) : '#4a4f57'} strokeWidth={1.2} />
         <circle cx={part.x + 22} cy={part.y + 18} r={13} fill={lit ? (burn ? '#ff6b35' : c.on) : c.dim} stroke={lit ? (burn ? '#ff6b35' : c.on) : '#4a4f57'} />
+        {/* highlight vòm trong đầu LED — giống vỏ nhựa trong thật */}
+        <ellipse cx={part.x + 17.5} cy={part.y + 13} rx={4.5} ry={6.5} fill="#ffffff" opacity={lit ? 0.55 : 0.16} />
+        <rect x={part.x + 8} y={part.y + 34} width={28} height={6} fill={lit ? (burn ? '#ff6b35' : c.on) : c.dim} stroke="#4a4f57" strokeWidth={0.8} />
         {burn && <>
           <path d={`M ${part.x + 18} ${part.y + 2} q 2 -5 0 -8 q -2 5 4 4`} fill="none" stroke="#8a8f98" strokeWidth={1.2} opacity={0.8} />
           <text x={part.x + 22} y={part.y - 6} textAnchor="middle" fontSize={6} fill="#ff6b35">CHÁY</text>
@@ -722,7 +773,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
   return (
     <svg ref={svgRef} viewBox="0 0 1200 720" className="h-full w-full select-none"
       onPointerMove={onMove} onPointerUp={onUp} onClick={() => setMenu(null)}
-      style={{ background: 'radial-gradient(#d5d8de 1px, transparent 1px) 0 0/24px 24px, var(--color-paper-50, #faf9f6)' }}>
+      style={{ background: 'radial-gradient(#d0d3d9 1.4px, transparent 1.4px) 0 0/22px 22px, var(--color-paper-50, #f6f5f1)' }}>
       {doc.wires.map(w => {
         const a = pinPos(doc, w.a), b = pinPos(doc, w.b)
         if (!a || !b) return null
@@ -751,6 +802,17 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
           Chọn linh kiện ở thanh bên để bắt đầu ráp mạch
         </text>
       )}
+      {hoverPin && (
+        <g transform={`translate(${Math.min(hoverPin.x + 12, 1120)},${Math.max(hoverPin.y - 30, 8)})`} style={{ pointerEvents: 'none' }}>
+          <rect width={hoverPin.v != null ? 128 : 96} height={18} rx={4} fill="#24262b" opacity={0.92} />
+          <text x={7} y={12.5} fontSize={8.5} fill="#e8edf4" fontFamily="monospace">
+            {hoverPin.label}{hoverPin.v != null ? ` · ${hoverPin.v.toFixed(2)}V` : ''}
+          </text>
+        </g>
+      )}
+      <text x={1196} y={712} textAnchor="end" fontSize={8.5} fill="#a8adb8" style={{ pointerEvents: 'none' }}>
+        kéo từ chân này sang chân khác = nối dây · chuột phải = xóa · kéo linh kiện = di chuyển
+      </text>
       {menu && (
         <foreignObject x={Math.min(menu.x, 1050)} y={menu.y} width={150} height={40}>
           <button onClick={doDelete}

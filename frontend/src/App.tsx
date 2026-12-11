@@ -92,6 +92,8 @@ export default function App() {
             <Route path="/profile" element={<ProfilePage />} />
             <Route path="/admin" element={<AdminPage />} />
             <Route path="/invites" element={<InvitesPage />} />
+            {/* IoT Lab mở full-page — không sidebar/shell, tự quản lý toolbar riêng */}
+            <Route path="/:slug/projects/:pid/iot" element={<IotLabPage />} />
             <Route element={<AppShell />}>
               <Route path="/:slug" element={<WorkspaceHome />} />
               <Route path="/:slug/my-work" element={<MyWorkPage />} />
@@ -111,7 +113,6 @@ export default function App() {
               <Route path="/:slug/projects/new" element={<ProjectNew />} />
               <Route path="/:slug/projects/:pid" element={<ProjectPage />} />
               <Route path="/:slug/projects/:pid/items/:iid" element={<ItemDetailPage />} />
-              <Route path="/:slug/projects/:pid/iot" element={<IotLabPage />} />
               <Route path="/:slug/intake" element={<WorkspaceIntakePage />} />
               <Route path="/:slug/intake-inbox" element={<Navigate to="../intake" replace />} />
             </Route>
