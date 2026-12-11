@@ -82,6 +82,16 @@ public sealed partial class IotLabModule
             return TypedResults.NoContent();
         });
 
+        // Tải flash_image.bin đã biên dịch — dùng để nạp board thật (esptool-js trên trình duyệt).
+        sg.MapGet("/{sid:guid}/firmware", (Guid sid, ICurrentUser me, SimManager sim) =>
+        {
+            var s = sim.Get(sid);
+            if (s is null || s.OwnerId != me.RequiredUserId) throw ApiException.NotFound("Phiên mô phỏng không tồn tại.");
+            var path = Path.Combine(s.Dir, "out", "flash_image.bin");
+            if (!File.Exists(path)) throw ApiException.BadRequest("Firmware chưa biên dịch xong.");
+            return TypedResults.File(File.OpenRead(path), "application/octet-stream", "flash_image.bin");
+        });
+
         sg.MapPost("/{sid:guid}/pin", async (Guid sid, PinInjectRequest r, ICurrentUser me, SimManager sim, CancellationToken ct) =>
         {
             var s = sim.Get(sid);

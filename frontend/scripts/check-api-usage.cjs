@@ -17,7 +17,7 @@ const ALLOWED_FILES = new Set([
   'api/instance.ts',    // refresh token transport
   'lib/api.ts',         // downloadFile binary transport
 ])
-const ALLOWED_LINE = /downloadFile\(|href=\{`\/api\/v1\/files\/|api\/v1\/files\/\$\{|\/\/ |\/\*|\* |`\/api\/v1<\/code>|thiết kế riêng/
+const ALLOWED_LINE = /downloadFile\(|fetchFileBytes\(|href=\{`\/api\/v1\/files\/|api\/v1\/files\/\$\{|\/\/ |\/\*|\* |`\/api\/v1<\/code>|thiết kế riêng/
 
 const violations = []
 for (const f of files) {

@@ -22,6 +22,15 @@ export class ApiError extends Error {
   }
 }
 
+// Đọc binary (firmware .bin, file đính kèm) với Authorization header — dùng khi cần bytes trong bộ nhớ
+// thay vì tải xuống máy (ví dụ nạp flash qua Web Serial).
+export async function fetchFileBytes(url: string): Promise<ArrayBuffer> {
+  const t = loadTokens()
+  const res = await fetch(url, { headers: t?.accessToken ? { Authorization: `Bearer ${t.accessToken}` } : {} })
+  if (!res.ok) throw new ApiError(res.status, 'download_failed', `Không tải được file (${res.status})`)
+  return res.arrayBuffer()
+}
+
 // Tải file CSV/đính kèm với Authorization header — không qua generated client vì đây là binary download.
 export async function downloadFile(url: string, fallbackName: string) {
   const t = loadTokens()

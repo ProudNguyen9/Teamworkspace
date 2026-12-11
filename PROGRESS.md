@@ -143,7 +143,7 @@ Môi trường test: API bản mới chạy trên `:5216` (build ra `D:\temp\api
 | Wi-Fi/MQTT | **thật** — OpenEth MAC + slirp + mosquitto thật trong container |
 
 ## Bước kế tiếp
-- (tuỳ chọn) endpoint tải firmware .bin + esptool-js (Apache-2.0) để nạp flash cho board thật.
+- ~~(tuỳ chọn) endpoint tải firmware .bin + esptool-js~~ → đã làm: `GET /api/v1/iot/sim/{sid}/firmware` + nút "Nạp firmware" chế độ Board thật (xem GĐ4).
 
 ---
 
@@ -158,6 +158,7 @@ Môi trường test: API bản mới chạy trên `:5216` (build ra `D:\temp\api
 | Logic analyzer | tab "Logic": dạng sóng từ pin events QEMU (cửa sổ 6s, ≤14 kênh) | `evidence-phase4-scope.png` (GPIO2 vuông 500ms) |
 | Chấm bài | preset có `checks[]`: serial regex / pin toggle-saw0-saw1 / mqtt topic → nút "Chấm bài" → báo cáo từng tiêu chí | `2/2 đạt` trên Lab 1 |
 | Board thật | toggle Sim↔Board thật; Web Serial (`realBoard.ts`): connect 115200 → UART→serial monitor, TX gửi lên board; dòng `PIN:<g>:<0|1>` từ firmware → pinStates→mạch ảo sáng theo board | code xong; chưa test phần cứng (cần Chrome/Edge + board thật) |
+| Nạp firmware board thật | `GET /api/v1/iot/sim/{sid}/firmware` → `flash_image.bin` 4MB (owner-check, 404 nếu chưa build); `espFlash.ts` dynamic-import esptool-js: requestPort → ESPLoader sync → writeFlash addr 0 (merged image) % tiến độ → hard_reset; nút "Nạp firmware" ở chế độ Board thật | E2E headless: tải 4096KB qua endpoint + huỷ chọn cổng graceful (`evidence-fw-flash.png`); flash thật cần board vật lý |
 | Cảnh 3D | Board3D.tsx (three+R3F): đế breadboard, board ESP32+pin dots theo pinStates, LED cầu phát sáng theo ledState, trở/tụ/diode/transistor/nút, dây nối cong; kéo để xoay; toggle 2D/3D | `evidence-phase4-3d.png` |
 | Presets | 5 mạch lab nối LED qua trở 330Ω (đúng thực hành; solver báo burn nếu nối thẳng) + `checks` chấm bài cho cả 7 lab | iotLabs.ts |
 
@@ -168,7 +169,7 @@ Môi trường test: API bản mới chạy trên `:5216` (build ra `D:\temp\api
 - `q1:be` g=1/200 báo 21.7mA thay vì 2.17mA — cùng lỗi `ron` trên.
 
 ## Còn lại / giới hạn GĐ4
-- esptool-js flash board thật: license Apache-2.0 OK nhưng cần endpoint tải .bin từ fwbuild (chưa có) — hoãn.
+- Flash board thật đã có đầy đủ đường (endpoint + esptool-js + UI) — phần ROM-sync/writeFlash chỉ verify được trên phần cứng thật (headless không có serial device).
 - Pin-state bridge board thật qua convention `PIN:` — cần firmware in dòng đó (docs trong code).
 - Logic analyzer chỉ đo pin socket QEMU (không đo bus bên trong).
 - `saw0/saw1/toggle` của chấm bài chỉ áp được cho chân OUTPUT board hoặc chân inject (`set`) — pin socket không phát event cho input do QEMU drive (`ir`, `usonic` ECHO).

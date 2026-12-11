@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeft, Bug, Cable, ClipboardCheck, Cpu, Gauge, LayoutDashboard, Loader2, Play, Plus, Radio, Rss, Save, Square, TerminalSquare, Trash2, Usb, Waves } from 'lucide-react'
+import { ArrowLeft, Bug, Cable, ClipboardCheck, Cpu, Download, Gauge, LayoutDashboard, Loader2, Play, Plus, Radio, Rss, Save, Square, TerminalSquare, Trash2, Usb, Waves } from 'lucide-react'
 import { tw } from '../../api'
 import { Spinner, toast, cx } from '../../components/ui'
 import { useProject } from '../ProjectPage'
@@ -12,6 +12,7 @@ import { SketchEditor } from './SketchEditor'
 import { LogicAnalyzer, type PinTrace } from './LogicAnalyzer'
 import { Board3D } from './Board3D'
 import { RealBoard, realBoardSupported } from './realBoard'
+import { downloadFirmware, flashEsp32 } from './espFlash'
 import { boardGpioFor, buildNets, netOf, newId, parseCircuit, type CircuitDoc, type CircuitPin, type DashWidget } from './iotModel'
 import { solveCircuit } from './circuitSim'
 import { IOT_LABS } from './iotLabs'
@@ -77,6 +78,7 @@ export function IotLabPage() {
   const [probeB, setProbeB] = useState<CircuitPin | null>(null)
   const [boardMode, setBoardMode] = useState<'sim' | 'real'>('sim')
   const [realOn, setRealOn] = useState(false)
+  const [flashPct, setFlashPct] = useState<number | null>(null)
   const [view3d, setView3d] = useState(false)
   const [mqttLog, setMqttLog] = useState<MqttMsg[]>([])
   const [mqttHist, setMqttHist] = useState<Record<string, { t: number; v: number }[]>>({})
@@ -415,6 +417,23 @@ export function IotLabPage() {
     setRealOn(false); setStatus('idle')
   }
 
+  async function flashReal() {
+    if (!sessionId) { toast.err('Chưa có firmware — nhấn "Biên dịch & chạy" (chế độ Sim) một lần để build trước.'); return }
+    if (realOn) await disconnectReal()
+    setPanel('serial')
+    setFlashPct(0)
+    try {
+      setSerial(s => s + '[esp] Đang tải flash_image.bin…\n')
+      const image = await downloadFirmware(sessionId)
+      setSerial(s => s + `[esp] Firmware ${(image.byteLength / 1024).toFixed(0)} KB — chọn cổng COM của board…\n`)
+      await flashEsp32(image, l => setSerial(s => (s + l + '\n').slice(-80_000)), setFlashPct)
+      toast.ok('Đã nạp firmware vào board thật.')
+    } catch (e) {
+      if ((e as Error).name === 'NotFoundError') setSerial(s => s + '[esp] Đã huỷ chọn cổng.\n')
+      else { toast.err(`Nạp thất bại: ${(e as Error).message}`); setSerial(s => s + `[esp] Lỗi: ${(e as Error).message}\n`) }
+    } finally { setFlashPct(null) }
+  }
+
   function clearSerial() { setSerial('') }
 
   if (projLoading || isLoading || !project) return <div className="flex h-full items-center justify-center"><Spinner size={26} /></div>
@@ -456,11 +475,16 @@ export function IotLabPage() {
             title="Chuyển chế độ mô phỏng QEMU ↔ board ESP32 thật (Web Serial)">
             <Usb size={14} /> {boardMode === 'sim' ? 'Sim' : 'Board thật'}
           </button>
-          {boardMode === 'real' && (
-            !realOn
-              ? <button className="btn btn-primary btn-sm" onClick={connectReal}><Cable size={14} /> Kết nối board</button>
-              : <button className="btn btn-outline btn-sm text-dntu-600" onClick={disconnectReal}><Square size={13} /> Ngắt board</button>
-          )}
+          {boardMode === 'real' && (<>
+            <button className="btn btn-outline btn-sm" onClick={flashReal} disabled={flashPct != null}
+              title="Nạp firmware đã biên dịch vào board ESP32 thật (esptool qua Web Serial)">
+              {flashPct != null ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+              Nạp firmware{flashPct != null ? ` ${flashPct}%` : ''}
+            </button>
+            {!realOn
+              ? <button className="btn btn-primary btn-sm" onClick={connectReal} disabled={flashPct != null}><Cable size={14} /> Kết nối board</button>
+              : <button className="btn btn-outline btn-sm text-dntu-600" onClick={disconnectReal}><Square size={13} /> Ngắt board</button>}
+          </>)}
           {boardMode === 'sim' && (!running ? (
             <button className="btn btn-primary btn-sm" onClick={run} disabled={busy}>
               {busy ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />} Biên dịch &amp; chạy
