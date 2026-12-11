@@ -11,7 +11,7 @@ public sealed record SprintTransferResponse(int Moved);
 public sealed record BurndownDayResponse(DateOnly Date, double Ideal, double IdealPoints, int? Remaining, int? RemainingPoints);
 public sealed record BurndownResponse(int Total, int TotalPoints, int Completed, DateOnly Start, DateOnly End, List<BurndownDayResponse> Days);
 public sealed record ProjectRelationResponse(Guid Id, Guid ItemId, Guid OtherItemId, string Type);
-public sealed record ProjectCreateRequest(string Name, string Key, bool IsPrivate = false, string? Description = null, string? Icon = null, string? Color = null, Guid? LeadId = null, Guid? TemplateId = null);
+public sealed record ProjectCreateRequest(string Name, string Key, bool IsPrivate = false, string? Description = null, string? Icon = null, string? Color = null, Guid? LeadId = null, Guid? TemplateId = null, string? Kind = null);
 public sealed record ProjectUpdateRequest(string? Name = null, string? Description = null, string? Icon = null, string? Color = null, string? CoverUrl = null, Guid? LeadId = null, bool? IsPrivate = null, bool? CyclesEnabled = null, bool? ModulesEnabled = null, bool? PagesEnabled = null, bool? ViewsEnabled = null, bool? IntakeEnabled = null, bool? RequireApprovalToComplete = null, string? EstimateScale = null);
 public sealed record StateRequest(string? Name = null, string? Color = null, string? Group = null);
 public sealed record StateReorderRequest(List<Guid> OrderedIds);
@@ -29,7 +29,7 @@ public sealed record ViewRequest(string Name, string FiltersJson, string Display
 
 public sealed record ProjectDto(Guid Id, string Name, string Key, string Description, string? CoverUrl, string Icon, string Color,
     bool IsPrivate, Guid? LeadId, string? LeadName, DateTimeOffset? ArchivedAt, bool CyclesEnabled, bool ModulesEnabled, bool PagesEnabled,
-    bool ViewsEnabled, bool IntakeEnabled, bool RequireApprovalToComplete, string EstimateScale, int MemberCount, int ItemCount, string MyRole, bool IsFavorite, DateTimeOffset CreatedAt);
+    bool ViewsEnabled, bool IntakeEnabled, bool RequireApprovalToComplete, string EstimateScale, string Kind, int MemberCount, int ItemCount, string MyRole, bool IsFavorite, DateTimeOffset CreatedAt);
 public sealed record StateDto(Guid Id, string Name, string Color, string Group, int Position, bool IsDefault);
 public sealed record LabelDto(Guid Id, string Name, string Color);
 public sealed record KindDto(Guid Id, string Name, string Icon, string Color, bool IsDefault);
@@ -63,6 +63,7 @@ public sealed partial class WorkModule
                 WorkspaceId = ws.Id, Name = r.Name.Trim(), Key = key, Description = r.Description?.Trim() ?? "",
                 Icon = r.Icon ?? "folder", Color = r.Color ?? "#ab1f24",
                 Network = r.IsPrivate ? ProjectNetwork.Private : ProjectNetwork.Workspace, LeadId = r.LeadId,
+                Kind = Enum.TryParse<ProjectKind>(r.Kind, true, out var pk) ? pk : ProjectKind.Software,
             };
             db.Add(p);
             db.Add(new ProjectMember { ProjectId = p.Id, WorkspaceId = ws.Id, UserId = uid, Role = ProjectRole.Lead, AddedBy = uid });
@@ -704,7 +705,7 @@ public sealed partial class WorkModule
         var leadName = p.LeadId is null ? null : (await db.Set<Modules.Identity.User>().FirstOrDefaultAsync(u => u.Id == p.LeadId, ct))?.DisplayName;
         return new ProjectDto(p.Id, p.Name, p.Key, p.Description, p.CoverUrl, p.Icon, p.Color, p.Network == ProjectNetwork.Private,
             p.LeadId, leadName, p.ArchivedAt, p.CyclesEnabled, p.ModulesEnabled, p.PagesEnabled, p.ViewsEnabled, p.IntakeEnabled,
-            p.RequireApprovalToComplete, p.EstimateScale.ToString(), memberCount, itemCount, member?.Role.ToString() ?? "None", false, p.CreatedAt);
+            p.RequireApprovalToComplete, p.EstimateScale.ToString(), p.Kind.ToString(), memberCount, itemCount, member?.Role.ToString() ?? "None", false, p.CreatedAt);
     }
 
     private static async Task<SprintDto> ToSprintDto(Sprint s, TwDbContext db, CancellationToken ct)

@@ -1,0 +1,43 @@
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.SignalR;
+
+namespace TeamWorkspace.Modules.IotLab;
+
+/// <summary>Hub phiên mô phỏng — client join group "sim-{sessionId}" để nhận pin/serial/build events.</summary>
+[Authorize]
+public sealed class IotSimHub(SimManager sim) : Hub
+{
+    private Guid? UserId => Guid.TryParse(Context.User?.FindFirst("sub")?.Value ?? Context.User?.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var id) ? id : null;
+
+    public async Task<bool> JoinSession(string sessionId)
+    {
+        if (!Guid.TryParse(sessionId, out var sid)) return false;
+        var s = sim.Get(sid);
+        if (s is null || s.OwnerId != UserId) return false;
+        await Groups.AddToGroupAsync(Context.ConnectionId, "sim-" + sid);
+        await Clients.Caller.SendAsync("event", "status", new { s = s.Status, msg = s.Error });
+        return true;
+    }
+
+    public Task LeaveSession(string sessionId) =>
+        Groups.RemoveFromGroupAsync(Context.ConnectionId, "sim-" + sessionId);
+
+    /// <summary>Inject mức chân GPIO (nút bấm/keypad/cảm biến số). level=null → trả về pull-up.</summary>
+    public async Task SetPin(string sessionId, int pin, int? level)
+    {
+        if (!Guid.TryParse(sessionId, out var sid)) return;
+        var s = sim.Get(sid);
+        if (s is null || s.OwnerId != UserId) return;
+        await sim.InjectPinAsync(sid, pin, level, Context.ConnectionAborted);
+    }
+
+    /// <summary>Ghi bytes vào UART0 của firmware.</summary>
+    public async Task WriteSerial(string sessionId, string data)
+    {
+        if (!Guid.TryParse(sessionId, out var sid)) return;
+        var s = sim.Get(sid);
+        if (s is null || s.OwnerId != UserId || data.Length > 4096) return;
+        await sim.WriteSerialAsync(sid, data, Context.ConnectionAborted);
+    }
+}

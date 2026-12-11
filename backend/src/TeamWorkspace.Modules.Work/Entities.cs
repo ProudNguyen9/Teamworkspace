@@ -3,6 +3,7 @@ using TeamWorkspace.SharedKernel;
 namespace TeamWorkspace.Modules.Work;
 
 public enum ProjectNetwork { Workspace, Private }
+public enum ProjectKind { Software, Iot }
 public enum StateGroup { Backlog, Unstarted, Started, Completed, Cancelled }
 public enum Priority { None, Low, Medium, High, Urgent }
 public enum ModuleStatus { Backlog, Planned, InProgress, Paused, Completed, Cancelled }
@@ -19,6 +20,7 @@ public sealed class Project : Entity, ISoftDelete, IUpdatable
     public string Icon { get; set; } = "folder";
     public string Color { get; set; } = "#ab1f24";
     public ProjectNetwork Network { get; set; } = ProjectNetwork.Workspace;
+    public ProjectKind Kind { get; set; } = ProjectKind.Software;
     public Guid? LeadId { get; set; }
     public DateTimeOffset? ArchivedAt { get; set; }
     public bool CyclesEnabled { get; set; } = true;

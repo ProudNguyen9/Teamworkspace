@@ -1,6 +1,47 @@
 # iot/ — Module "IoT Thực hành" (ESP32 mô phỏng thật trên web)
 
-Kiến trúc Giai đoạn 0:
+Kiến trúc Giai đoạn 1 (trong app):
+
+```
+Sketch (Monaco) → PUT …/iot           Circuit JSON (SVG canvas)
+       │                                    │
+       ▼ POST …/iot/sim                     ▼ pin events / inject
+ SimManager (.NET) ── docker create/cp/start ──► dntu/iot-fwbuild (arduino-cli)
+       │                                          dntu/iot-sim (QEMU+patch)
+       ▼ SignalR /hubs/iot-sim ◄── pin socket :4321 · UART :5555 (cổng publish ngẫu nhiên)
+ IotLabPage (React): serial monitor, build log, pins, nút/keypad inject
+```
+
+## Images
+
+```powershell
+cd iot
+docker build -f emulator/Dockerfile -t dntu/iot-fwbuild --target fwbuild .   # biên dịch sketch bất kỳ
+docker build -f emulator/Dockerfile -t dntu/iot-sim .                         # runtime QEMU
+```
+
+`fwbuild`: container nhận sketch qua `docker cp` → `sh /usr/local/bin/fw-build` → `/out/flash_image.bin`.
+`iot-sim`: QEMU esp32 chạy `/fw/flash_image.bin`, expose 4321/4444/5555 (`-P`).
+
+## API (module `TeamWorkspace.Modules.IotLab`)
+
+- `GET/PUT /api/v1/workspaces/{slug}/projects/{pid}/iot/` — sketch + circuit (1-1 với project kind=Iot)
+- `POST …/iot/sim` · `GET …/iot/sim` — mở/đọc phiên
+- `GET/DELETE /api/v1/iot/sim/{sid}` · `POST …/pin` · `POST …/serial`
+- Hub `/hubs/iot-sim`: `JoinSession`, `SetPin`, `WriteSerial`; events `status|build|serial|pin|state`
+
+## Dev E2E (tránh port 5215 đang bận)
+
+```powershell
+dotnet build src/TeamWorkspace.Api -o D:\temp\api-iot-bin          # backend mới, output riêng
+cd D:\temp\api-iot-bin; dotnet TeamWorkspace.Api.dll               # :5216, migration tự chạy
+cd frontend; API_PROXY_TARGET=http://localhost:5216 VITE_PORT=5174 npx vite --port 5174
+ORVAL_INPUT=http://localhost:5216/openapi/v1.json npx orval --config orval.config.ts
+```
+
+---
+
+Kiến trúc Giai đoạn 0 (bridge độc lập):
 
 ```
 Arduino sketch (.ino)               Web browser

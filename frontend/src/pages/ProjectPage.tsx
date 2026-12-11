@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent, Suspense, lazy } from 'react'
 import { tw } from '../api'
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Archive, ArrowRight, ArrowRightLeft, CalendarDays, Check, CheckSquare, ChevronRight, Download, FileText, Flag, KanbanSquare, Layers, List, Plus, Repeat, Settings, Square, Star, Upload, UserRound, X,
@@ -54,6 +54,7 @@ export function ProjectPage() {
   }, [project?.id]) // eslint-disable-line
 
   if (isLoading || !project) return <div className="flex h-full items-center justify-center"><Spinner size={26} /></div>
+  if (project.kind === 'Iot') return <Navigate to={`/${slug}/projects/${pid}/iot`} replace />
 
   const tabs: { key: Tab; label: string; icon: React.ReactNode; hidden?: boolean }[] = [
     { key: 'kanban', label: 'Kanban', icon: <KanbanSquare size={15} /> },

@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { tw } from '../api'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Check, LayoutTemplate } from 'lucide-react'
+import { Check, Cpu, FolderKanban, LayoutTemplate } from 'lucide-react'
 import { ApiError } from '../lib/api'
 import { useWorkspace } from '../stores/workspace'
 import { toast } from '../components/ui'
@@ -19,6 +19,7 @@ export function ProjectNew() {
   const [description, setDescription] = useState('')
   const [color, setColor] = useState(COLORS[0])
   const [isPrivate, setIsPrivate] = useState(false)
+  const [kind, setKind] = useState<'Software' | 'Iot'>('Software')
   const [templateId, setTemplateId] = useState('')
   const [busy, setBusy] = useState(false)
   const [errors, setErrors] = useState<Record<string, string>>({})
@@ -43,11 +44,12 @@ export function ProjectNew() {
     try {
       const p = await tw.postApiV1WorkspacesSlugProjects(slug, {
         name: name.trim(), key: key.trim().toUpperCase(), description: description.trim() || undefined, color, isPrivate,
+        kind,
         ...(templateId ? { templateId } : {}),
       })
       await reloadProjects()
       toast.ok('Đã tạo project.')
-      nav(`/${slug}/projects/${p.id}`)
+      nav(kind === 'Iot' ? `/${slug}/projects/${p.id}/iot` : `/${slug}/projects/${p.id}`)
     } catch (err) {
       if (err instanceof ApiError && err.errors) {
         const m: Record<string, string> = {}
@@ -66,6 +68,29 @@ export function ProjectNew() {
           <span className="mb-1.5 block text-[13px] font-medium text-2">Tên project</span>
           <input className="input" value={name} onChange={e => onName(e.target.value)} placeholder="Đồ án tốt nghiệp" required autoFocus minLength={2} />
           {errors.name && <span className="mt-1 block text-xs text-dntu-600">{errors.name}</span>}
+        </div>
+        <div>
+          <span className="mb-1.5 block text-[13px] font-medium text-2">Loại project</span>
+          <div className="grid grid-cols-2 gap-2">
+            {([
+              { v: 'Software' as const, name: 'Phần mềm', hint: 'Board, danh sách, sprint…', icon: FolderKanban },
+              { v: 'Iot' as const, name: 'IoT thực hành', hint: 'Viết firmware ESP32, mô phỏng mạch', icon: Cpu },
+            ]).map(o => {
+              const Icon = o.icon
+              const active = kind === o.v
+              return (
+                <button type="button" key={o.v} onClick={() => setKind(o.v)}
+                  className={cx('flex items-start gap-2.5 rounded-lg border p-3 text-left transition-colors',
+                    active ? 'border-dntu-600 bg-dntu-50 dark:bg-dntu-950' : 'border-app hover:bg-app')}>
+                  <Icon size={17} className={active ? 'mt-0.5 text-dntu-600' : 'mt-0.5 text-3'} />
+                  <span>
+                    <span className="block text-[13px] font-medium text-1">{o.name}</span>
+                    <span className="block text-[11.5px] text-3">{o.hint}</span>
+                  </span>
+                </button>
+              )
+            })}
+          </div>
         </div>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>

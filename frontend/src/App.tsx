@@ -36,6 +36,7 @@ const WorkspaceItemsPage = lazy(() => import('./pages/WorkspaceItemsPage').then(
 const InitiativesPage = lazy(() => import('./pages/InitiativesPage').then(m => ({ default: m.InitiativesPage })))
 const TeamspacesPage = lazy(() => import('./pages/TeamspacesPage').then(m => ({ default: m.TeamspacesPage })))
 const DashboardsPage = lazy(() => import('./pages/DashboardsPage').then(m => ({ default: m.DashboardsPage })))
+const IotLabPage = lazy(() => import('./pages/iot/IotLabPage').then(m => ({ default: m.IotLabPage })))
 
 const qc = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 10_000, refetchOnWindowFocus: false } } })
 
@@ -110,6 +111,7 @@ export default function App() {
               <Route path="/:slug/projects/new" element={<ProjectNew />} />
               <Route path="/:slug/projects/:pid" element={<ProjectPage />} />
               <Route path="/:slug/projects/:pid/items/:iid" element={<ItemDetailPage />} />
+              <Route path="/:slug/projects/:pid/iot" element={<IotLabPage />} />
               <Route path="/:slug/intake" element={<WorkspaceIntakePage />} />
               <Route path="/:slug/intake-inbox" element={<Navigate to="../intake" replace />} />
             </Route>

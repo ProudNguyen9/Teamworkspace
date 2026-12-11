@@ -6,6 +6,7 @@
     <ProjectReference Include="..\TeamWorkspace.Modules.Work\TeamWorkspace.Modules.Work.csproj" />
     <ProjectReference Include="..\TeamWorkspace.Modules.Collab\TeamWorkspace.Modules.Collab.csproj" />
     <ProjectReference Include="..\TeamWorkspace.Modules.Platform\TeamWorkspace.Modules.Platform.csproj" />
+    <ProjectReference Include="..\TeamWorkspace.Modules.IotLab\TeamWorkspace.Modules.IotLab.csproj" />
   </ItemGroup>
 
   <ItemGroup>

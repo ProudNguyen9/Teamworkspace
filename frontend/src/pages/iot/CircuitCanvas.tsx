@@ -1,0 +1,326 @@
+// Canvas mạch SVG: vẽ ESP32 + linh kiện + dây nối, tương tác nối dây/kéo/nhấn nút.
+import { useMemo, useRef, useState, type PointerEvent, type MouseEvent } from 'react'
+import { cx } from '../../lib/utils'
+import {
+  buildNets, boardGpioFor, netOf, newId, partDef, pinPos, WIRE_COLORS,
+  type CircuitDoc, type CircuitPart, type CircuitPin, type PinDef,
+} from './iotModel'
+
+interface Props {
+  doc: CircuitDoc
+  pinStates: Record<number, number>   // gpio -> 0|1 (từ pin socket QEMU)
+  running: boolean
+  onChange: (doc: CircuitDoc) => void
+  onInjectPin: (gpio: number, level: number | null) => void
+  onKeypad: (ref: { part: string; row: string; col: string }, down: boolean) => void
+}
+
+const LED_COLORS: Record<string, { on: string; dim: string }> = {
+  red: { on: '#f43f5e', dim: '#7f1d2b' },
+  green: { on: '#22c55e', dim: '#14532d' },
+  blue: { on: '#5d9cec', dim: '#1e3a5f' },
+  yellow: { on: '#f5a524', dim: '#713f12' },
+}
+
+export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, onKeypad }: Props) {
+  const svgRef = useRef<SVGSVGElement>(null)
+  const [pending, setPending] = useState<CircuitPin | null>(null)
+  const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null)
+  const [menu, setMenu] = useState<{ x: number; y: number; kind: 'wire' | 'part'; id: string } | null>(null)
+  const drag = useRef<{ id: string; ox: number; oy: number; moved: boolean } | null>(null)
+
+  const nets = useMemo(() => buildNets(doc), [doc])
+
+  /** Mức logic của net: HIGH nếu có GPIO board = 1, LOW nếu GPIO = 0, GND/VCC theo vai trò. */
+  function netLevel(ref: CircuitPin): 0 | 1 | null {
+    const net = netOf(nets, ref)
+    if (!net) return null
+    if (net.gnd) return 0
+    if (net.gpios.length) return pinStates[net.gpios[0]] === 1 ? 1 : 0
+    if (net.vcc) return 1
+    return null
+  }
+
+  function toSvg(e: { clientX: number; clientY: number }) {
+    const svg = svgRef.current!
+    const r = svg.getBoundingClientRect()
+    return { x: ((e.clientX - r.left) / r.width) * 1200, y: ((e.clientY - r.top) / r.height) * 720 }
+  }
+
+  function onPinDown(e: PointerEvent, ref: CircuitPin) {
+    e.stopPropagation()
+    setPending(ref)
+    setCursor(toSvg(e))
+  }
+  function onPinUp(e: PointerEvent, ref: CircuitPin) {
+    e.stopPropagation()
+    if (pending && (pending.part !== ref.part || pending.pin !== ref.pin)) {
+      const used = new Set(doc.wires.map(w => w.color))
+      const color = WIRE_COLORS.find(c => !used.has(c)) ?? WIRE_COLORS[doc.wires.length % WIRE_COLORS.length]
+      onChange({ ...doc, wires: [...doc.wires, { id: newId('w'), a: pending, b: ref, color }] })
+    }
+    setPending(null); setCursor(null)
+  }
+
+  function partAt(id: string) { return doc.parts.find(p => p.id === id) }
+
+  function onPartDown(e: PointerEvent, part: CircuitPart) {
+    if ((e.target as HTMLElement).dataset.pin) return
+    e.stopPropagation()
+    const p = toSvg(e)
+    drag.current = { id: part.id, ox: p.x - part.x, oy: p.y - part.y, moved: false }
+    ;(e.currentTarget as Element).setPointerCapture?.(e.pointerId)
+  }
+  function onMove(e: PointerEvent) {
+    const p = toSvg(e)
+    if (pending) setCursor(p)
+    const d = drag.current
+    if (!d) return
+    const part = partAt(d.id)
+    if (!part) return
+    const nx = Math.round((p.x - d.ox) / 8) * 8
+    const ny = Math.round((p.y - d.oy) / 8) * 8
+    if (nx !== part.x || ny !== part.y) {
+      d.moved = true
+      onChange({ ...doc, parts: doc.parts.map(q => q.id === d.id ? { ...q, x: nx, y: ny } : q) })
+    }
+  }
+  function onUp() { drag.current = null; setPending(null); setCursor(null) }
+
+  function onCtx(e: MouseEvent, kind: 'wire' | 'part', id: string) {
+    e.preventDefault(); e.stopPropagation()
+    const p = toSvg(e)
+    setMenu({ x: p.x, y: p.y, kind, id })
+  }
+  function doDelete() {
+    if (!menu) return
+    if (menu.kind === 'wire') onChange({ ...doc, wires: doc.wires.filter(w => w.id !== menu.id) })
+    else onChange({ ...doc, parts: doc.parts.filter(p => p.id !== menu.id), wires: doc.wires.filter(w => w.a.part !== menu.id && w.b.part !== menu.id) })
+    setMenu(null)
+  }
+
+  function gpioState(pin: PinDef): number | null {
+    if (pin.gpio == null) return null
+    return pinStates[pin.gpio] ?? null
+  }
+
+  // ---------- vẽ linh kiện ----------
+  function renderPins(part: CircuitPart) {
+    return partDef(part).pins.map(pin => {
+      const st = gpioState(pin)
+      return (
+        <g key={pin.id} data-pin="1" transform={`translate(${part.x + pin.dx},${part.y + pin.dy})`}
+          onPointerDown={e => onPinDown(e, { part: part.id, pin: pin.id })}
+          onPointerUp={e => onPinUp(e, { part: part.id, pin: pin.id })}
+          style={{ cursor: 'crosshair' }}>
+          <circle r={pin.gpio != null ? 5 : 4.5} data-pin="1"
+            fill={st === 1 ? '#00a57d' : st === 0 ? '#1c1f26' : pin.role === 'gnd' ? '#24262b' : pin.role === 'pwr' ? '#ab1f24' : '#8a8f98'}
+            stroke={pending && pending.part === part.id && pending.pin === pin.id ? '#f5a524' : '#d5d8de'}
+            strokeWidth={pending && pending.part === part.id && pending.pin === pin.id ? 2 : 1} />
+          <title>{part.id}:{pin.id}{pin.gpio != null ? ` (GPIO${pin.gpio}${st != null ? ` = ${st}` : ''})` : ''}</title>
+        </g>
+      )
+    })
+  }
+
+  function renderBoard(part: CircuitPart) {
+    const def = partDef(part)
+    return (
+      <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)}
+        style={{ cursor: 'grab' }}>
+        <rect x={part.x - 10} y={part.y} width={def.w + 20} height={def.h} rx={8}
+          fill="#1d2b3a" stroke="#33475e" strokeWidth={1.5} />
+        <rect x={part.x + def.w / 2 - 26} y={part.y - 8} width={52} height={16} rx={3} fill="#2c3949" stroke="#4a5a70" />
+        <text x={part.x + def.w / 2} y={part.y + 4} textAnchor="middle" fontSize={7} fill="#9fb0c4">USB</text>
+        <text x={part.x + def.w / 2} y={part.y + 26} textAnchor="middle" fontSize={11} fontWeight={700} fill="#e8edf4" fontFamily="monospace">ESP32</text>
+        <text x={part.x + def.w / 2} y={part.y + 38} textAnchor="middle" fontSize={6.5} fill="#7d8fa6">DEVKIT V1 · QEMU</text>
+        {def.pins.map(pin => (
+          <text key={pin.id}
+            x={part.x + pin.dx + (pin.side === 'l' ? 9 : -9)} y={part.y + pin.dy + 2.5}
+            textAnchor={pin.side === 'l' ? 'start' : 'end'} fontSize={6.5} fill="#9fb0c4" fontFamily="monospace"
+            style={{ pointerEvents: 'none' }}>{pin.label}</text>
+        ))}
+        {renderPins(part)}
+      </g>
+    )
+  }
+
+  function renderLed(part: CircuitPart) {
+    const a = netLevel({ part: part.id, pin: 'A' })
+    const k = netLevel({ part: part.id, pin: 'K' })
+    const lit = running && a === 1 && k === 0
+    const color = String(part.props.color ?? 'red')
+    const c = LED_COLORS[color] ?? LED_COLORS.red
+    return (
+      <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
+        {lit && <circle cx={part.x + 22} cy={part.y + 18} r={22} fill={c.on} opacity={0.28} />}
+        <line x1={part.x + 12} y1={part.y + 40} x2={part.x + 12} y2={part.y + 64} stroke="#8a8f98" strokeWidth={2} />
+        <line x1={part.x + 32} y1={part.y + 36} x2={part.x + 32} y2={part.y + 64} stroke="#8a8f98" strokeWidth={2} />
+        <path d={`M ${part.x + 8} ${part.y + 40} L ${part.x + 8} ${part.y + 30} A 14 14 0 0 1 ${part.x + 36} ${part.y + 30} L ${part.x + 36} ${part.y + 36} Z`}
+          fill={lit ? c.on : c.dim} stroke={lit ? c.on : '#4a4f57'} strokeWidth={1.2} />
+        <circle cx={part.x + 22} cy={part.y + 18} r={13} fill={lit ? c.on : c.dim} stroke={lit ? c.on : '#4a4f57'} />
+        <text x={part.x + 22} y={part.y + 56} textAnchor="middle" fontSize={7} fill="#6b7280">LED</text>
+        {renderPins(part)}
+      </g>
+    )
+  }
+
+  const [pressed, setPressedMap] = useState<Record<string, boolean>>({})
+  const [keyDown, setKeyDownMap] = useState<Record<string, string>>({})
+  const setPressed = (id: string, v: boolean) => setPressedMap(m => ({ ...m, [id]: v }))
+  const setKeyDown = (id: string, v: string | false) => setKeyDownMap(m => { const n = { ...m }; if (v === false) delete n[id]; else n[id] = v; return n })
+
+  function renderButton(part: CircuitPart) {
+    const gpio = boardGpioFor(nets, { part: part.id, pin: '1' })
+    const pressedRef = !!pressed[part.id]
+    return (
+      <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
+        <rect x={part.x + 6} y={part.y + 6} width={40} height={40} rx={6} fill="#2c313a" stroke="#4a4f57" strokeWidth={1.2} />
+        <rect x={part.x + 12} y={part.y + (pressedRef ? 16 : 12)} width={28} height={pressedRef ? 24 : 28} rx={4}
+          fill={pressedRef ? '#ab1f24' : '#3d434e'} stroke="#596070" strokeWidth={1}
+          onPointerDown={e => {
+            e.stopPropagation()
+            setPressed(part.id, true)
+            if (gpio != null && running) onInjectPin(gpio, 0)
+          }}
+          onPointerUp={e => {
+            e.stopPropagation()
+            setPressed(part.id, false)
+            if (gpio != null && running) onInjectPin(gpio, null)
+          }}
+          onPointerLeave={() => {
+            if (pressedRef) { setPressed(part.id, false); if (gpio != null && running) onInjectPin(gpio, null) }
+          }}
+          style={{ cursor: 'pointer' }} />
+        <text x={part.x + 26} y={part.y + 50} textAnchor="middle" fontSize={6.5} fill="#6b7280" style={{ pointerEvents: 'none' }}>
+          {gpio != null ? `→GPIO${gpio}` : 'nút'}
+        </text>
+        {renderPins(part)}
+      </g>
+    )
+  }
+
+  function renderBuzzer(part: CircuitPart) {
+    const p = netLevel({ part: part.id, pin: '+' })
+    const active = running && p === 1
+    return (
+      <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
+        <circle cx={part.x + 32} cy={part.y + 24} r={24} fill="#1c1f26" stroke={active ? '#f5a524' : '#4a4f57'} strokeWidth={active ? 2.5 : 1.2} />
+        <circle cx={part.x + 32} cy={part.y + 24} r={7} fill={active ? '#f5a524' : '#4a4f57'} />
+        {active && <>
+          <path d={`M ${part.x + 52} ${part.y + 12} A 18 18 0 0 1 ${part.x + 52} ${part.y + 36}`} fill="none" stroke="#f5a524" strokeWidth={2} opacity={0.8} />
+          <path d={`M ${part.x + 58} ${part.y + 6} A 28 28 0 0 1 ${part.x + 58} ${part.y + 42}`} fill="none" stroke="#f5a524" strokeWidth={2} opacity={0.45} />
+        </>}
+        <text x={part.x + 32} y={part.y + 54} textAnchor="middle" fontSize={6.5} fill="#6b7280">BUZZER</text>
+        {renderPins(part)}
+      </g>
+    )
+  }
+
+  function renderServo(part: CircuitPart) {
+    const gpio = boardGpioFor(nets, { part: part.id, pin: 'SIG' })
+    const lv = gpio != null ? pinStates[gpio] : null
+    return (
+      <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
+        <rect x={part.x + 8} y={part.y + 26} width={80} height={36} rx={5} fill="#1f4e79" stroke="#3a6ea5" strokeWidth={1.2} />
+        <rect x={part.x + 30} y={part.y + 12} width={36} height={18} rx={4} fill="#2a5f8f" stroke="#3a6ea5" />
+        <g transform={`rotate(${lv === 1 ? 40 : lv === 0 ? -40 : 0} ${part.x + 48} ${part.y + 20})`} style={{ transition: 'rotate .18s' }}>
+          <rect x={part.x + 44} y={part.y} width={8} height={26} rx={3} fill="#d5d8de" stroke="#9aa0a8" />
+        </g>
+        <text x={part.x + 48} y={part.y + 50} textAnchor="middle" fontSize={6.5} fill="#b8c9dd">SERVO·SIG{gpio != null ? `→GPIO${gpio}` : ''}</text>
+        {renderPins(part)}
+      </g>
+    )
+  }
+
+  const KEYS = ['1', '2', '3', 'A', '4', '5', '6', 'B', '7', '8', '9', 'C', '*', '0', '#', 'D']
+  function renderKeypad(part: CircuitPart) {
+    const pressedKey = keyDown[part.id]
+    return (
+      <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
+        <rect x={part.x + 8} y={part.y + 8} width={152} height={174} rx={8} fill="#22252c" stroke="#4a4f57" strokeWidth={1.2} />
+        {KEYS.map((k, i) => {
+          const cx = part.x + 24 + (i % 4) * 34
+          const cy = part.y + 24 + Math.floor(i / 4) * 40
+          const down = pressedKey === k
+          const row = `R${Math.floor(i / 4) + 1}`, col = `C${(i % 4) + 1}`
+          return (
+            <g key={k} transform={`translate(${cx},${cy})`}
+              onPointerDown={e => { e.stopPropagation(); setKeyDown(part.id, k); onKeypad({ part: part.id, row, col }, true) }}
+              onPointerUp={e => { e.stopPropagation(); setKeyDown(part.id, false); onKeypad({ part: part.id, row, col }, false) }}
+              onPointerLeave={() => { if (pressedKey === k) { setKeyDown(part.id, false); onKeypad({ part: part.id, row, col }, false) } }}
+              style={{ cursor: 'pointer' }}>
+              <rect width={26} height={30} rx={4} y={down ? 2 : 0} fill={down ? '#ab1f24' : '#343942'} stroke="#4a4f57" />
+              <text x={13} y={down ? 21 : 19} textAnchor="middle" fontSize={11} fill={down ? '#fff' : '#c9cdd4'} fontFamily="monospace">{k}</text>
+            </g>
+          )
+        })}
+        {renderPins(part)}
+      </g>
+    )
+  }
+
+  function renderPart(part: CircuitPart) {
+    switch (part.type) {
+      case 'esp32-devkit': return renderBoard(part)
+      case 'led': return renderLed(part)
+      case 'button': return renderButton(part)
+      case 'buzzer': return renderBuzzer(part)
+      case 'servo': return renderServo(part)
+      case 'keypad': return renderKeypad(part)
+      default:
+        return (
+          <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)}>
+            <rect x={part.x} y={part.y} width={60} height={40} rx={6} fill="#2c313a" stroke="#4a4f57" />
+            <text x={part.x + 30} y={part.y + 24} textAnchor="middle" fontSize={8} fill="#8a8f98">{part.type}</text>
+            {renderPins(part)}
+          </g>
+        )
+    }
+  }
+
+  const pendPos = pending ? pinPos(doc, pending) : null
+
+  return (
+    <svg ref={svgRef} viewBox="0 0 1200 720" className="h-full w-full select-none"
+      onPointerMove={onMove} onPointerUp={onUp} onClick={() => setMenu(null)}
+      style={{ background: 'radial-gradient(#d5d8de 1px, transparent 1px) 0 0/24px 24px, var(--color-paper-50, #faf9f6)' }}>
+      {doc.wires.map(w => {
+        const a = pinPos(doc, w.a), b = pinPos(doc, w.b)
+        if (!a || !b) return null
+        const mx = (a.x + b.x) / 2
+        return (
+          <g key={w.id}>
+            <path d={`M ${a.x} ${a.y} C ${mx} ${a.y}, ${mx} ${b.y}, ${b.x} ${b.y}`}
+              fill="none" stroke={w.color ?? '#5d9cec'} strokeWidth={5} strokeLinecap="round" opacity={0.25}
+              style={{ pointerEvents: 'stroke', cursor: 'context-menu' }}
+              onContextMenu={e => onCtx(e, 'wire', w.id)} />
+            <path d={`M ${a.x} ${a.y} C ${mx} ${a.y}, ${mx} ${b.y}, ${b.x} ${b.y}`}
+              fill="none" stroke={w.color ?? '#5d9cec'} strokeWidth={2.4} strokeLinecap="round"
+              style={{ pointerEvents: 'none' }} />
+            <circle cx={a.x} cy={a.y} r={3} fill={w.color ?? '#5d9cec'} />
+            <circle cx={b.x} cy={b.y} r={3} fill={w.color ?? '#5d9cec'} />
+          </g>
+        )
+      })}
+      {pending && pendPos && cursor && (
+        <path d={`M ${pendPos.x} ${pendPos.y} C ${(pendPos.x + cursor.x) / 2} ${pendPos.y}, ${(pendPos.x + cursor.x) / 2} ${cursor.y}, ${cursor.x} ${cursor.y}`}
+          fill="none" stroke="#f5a524" strokeWidth={2} strokeDasharray="6 4" />
+      )}
+      {doc.parts.map(renderPart)}
+      {!doc.parts.length && (
+        <text x={600} y={360} textAnchor="middle" fontSize={14} fill="#8a8f98">
+          Chọn linh kiện ở thanh bên để bắt đầu ráp mạch
+        </text>
+      )}
+      {menu && (
+        <foreignObject x={Math.min(menu.x, 1050)} y={menu.y} width={150} height={40}>
+          <button onClick={doDelete}
+            className={cx('w-full rounded-md border border-app bg-card px-3 py-2 text-left text-[12px] text-dntu-600 shadow-lg hover:bg-app')}>
+            Xóa {menu.kind === 'wire' ? 'dây nối' : 'linh kiện'}
+          </button>
+        </foreignObject>
+      )}
+    </svg>
+  )
+}

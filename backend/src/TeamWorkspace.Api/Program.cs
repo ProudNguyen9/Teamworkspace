@@ -17,6 +17,7 @@ var modules = new IModule[]
     new TeamWorkspace.Modules.Work.WorkModule(),
     new TeamWorkspace.Modules.Collab.CollabModule(),
     new TeamWorkspace.Modules.Platform.PlatformModule(),
+    new TeamWorkspace.Modules.IotLab.IotLabModule(),
 };
 foreach (var m in modules) builder.Services.AddSingleton<IModule>(m);
 foreach (var m in modules) m.ConfigureServices(builder.Services, builder.Configuration);

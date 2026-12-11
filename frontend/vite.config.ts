@@ -5,12 +5,15 @@ import tailwindcss from '@tailwindcss/vite'
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
-    port: 5173,
-    proxy: {
-      '/api': { target: 'http://localhost:5215', changeOrigin: true },
-      '/openapi': { target: 'http://localhost:5215', changeOrigin: true },
-      '/hubs': { target: 'http://localhost:5215', changeOrigin: true, ws: true },
-    },
+    port: Number(process.env.VITE_PORT ?? 5173),
+    proxy: (() => {
+      const api = process.env.API_PROXY_TARGET ?? 'http://localhost:5215'
+      return {
+        '/api': { target: api, changeOrigin: true },
+        '/openapi': { target: api, changeOrigin: true },
+        '/hubs': { target: api, changeOrigin: true, ws: true },
+      }
+    })(),
   },
   build: {
     rollupOptions: {

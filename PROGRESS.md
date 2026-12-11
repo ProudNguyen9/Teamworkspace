@@ -1,8 +1,8 @@
 # PROGRESS — Module "IoT Thực hành" (theo PROMPT_IOT.md)
 
 ## Trạng thái tổng
-- Đang ở: **Giai đoạn 0 — HOÀN THÀNH** (đã kiểm chứng end-to-end), sẵn sàng sang Giai đoạn 1
-- Cập nhật lần cuối: 2026-12-11 — sau khi verify E2E + chụp bằng chứng
+- Đang ở: **Giai đoạn 1 — HOÀN THÀNH** (đã kiểm chứng end-to-end qua UI thật), sẵn sàng sang Giai đoạn 2
+- Cập nhật lần cuối: 2026-12-11 — sau khi verify E2E Playwright + chụp bằng chứng
 
 ## Môi trường đã khảo sát
 - Docker Desktop 29.4.0 (Linux containers) — OK
@@ -52,5 +52,38 @@ Lệnh: `docker build -f emulator/Dockerfile -t dntu/iot-sim:phase0 .` → `dock
 - Pull-up chân RTC: RTCIO region chưa mô phỏng → pull-up mặc định không lên trên chân RTC; inject `set`/`rel` vẫn lái được. Có thể map RTCIO sau nếu cần.
 - LEDC: thanh ghi có nhưng không route ra GPIO (không GPIO matrix) → PWM ra chân phải mô phỏng bù.
 
+## Giai đoạn 1 — KẾT QUẢ KIỂM CHỨNG (đã chạy thật qua UI)
+Môi trường test: API bản mới chạy trên `:5216` (build ra `D:\temp\api-iot-bin` để tránh lock DLL của dev server :5215 — KHÔNG kill PID người dùng), Vite dev `:5174` với `API_PROXY_TARGET`/`VITE_PORT` (vite.config + orval.config đã hỗ trợ env override).
+
+| Mục | Kết quả | Bằng chứng |
+|---|---|---|
+| Project.Kind + migration | `ProjectKind{Software,Iot}`, migration `20261211120000_IotLab` apply thật lên LocalDB (`ALTER TABLE Projects ADD Kind`, `CREATE TABLE IotProjects`) | log EF migrations khi boot :5216 |
+| API IoT doc | GET/PUT `…/projects/{pid}/iot/` — auto-tạo sketch+circuit mặc định, phân quyền ProjectAccess | curl 200 |
+| Sim session | POST `…/iot/sim` → fwbuild container compile sketch thật → iot-sim container `-P` chạy QEMU → status `running` ~8s | REST poll + `docker ps` |
+| Inject pin REST | POST `/api/v1/iot/sim/{sid}/pin` `{pin:23,level:0}` / `{pin:23}` (rel) → 204 | curl |
+| SignalR hub | `/hubs/iot-sim` JoinSession + events `status/build/serial/pin/state` | E2E Playwright |
+| UI IoT Lab | route `/:slug/projects/:pid/iot`, Monaco editor (C++, lazy chunk), canvas SVG ESP32+LED+nút+dây, palette thêm linh kiện, serial/build/pins panel | `iot/evidence-phase1-*.png` |
+| E2E nhấn nút | Playwright nhấn nút trên canvas → firmware in `BTN PRESSED`/`BTN RELEASED` trên serial | evidence-phase1-btn.png + console log |
+| Re-attach session | reload trang khi sim đang chạy → GET sim → join lại hub, tiếp tục nhận events | evidence-phase1-lab.png |
+| Tests/build | `dotnet build` 0 lỗi · `dotnet test --no-build` 17/17 · `npm run build` PASS (api-usage guard OK) | CI outputs |
+
+## Lỗi đã gặp & sửa (GĐ1)
+- `docker create --name X sh /path dntu/img`: command phải đứng SAU image — tách `options`/`command` trong DockerCli.CreateAsync.
+- `docker cp` vào container chưa start: cần `/work/sketch` tồn tại trong image → `RUN mkdir -p /work/sketch`.
+- `docker cp` Windows: host dir kết thúc `\` → escape dấu nháy → lỗi "filename syntax is incorrect" → truyền path không trailing slash.
+- Git Bash mangle `/usr/local/bin/fw-build` khi test tay (MSYS path conv) — SimManager spawn process trực tiếp không bị.
+- Monaco worker: exports map của `monaco-editor` yêu cầu specifier KHÔNG có `esm/vs/` (`monaco-editor/editor/editor.worker?worker`).
+- SimReaper/StopAsync dọn session khiến status poll về 404 sau khi fail — thêm `log.LogWarning` cho nhánh ApiException để debug được.
+
+## Linh kiện GĐ1 — mức độ thật
+| Linh kiện | Mức |
+|---|---|
+| ESP32 DevKit 30-pin | thật (firmware chạy trên QEMU+patch) |
+| LED | thật — sáng theo `pin` event từ GPIO output qua nets |
+| Nút bấm | thật — inject `set/rel` vào pin socket → firmware `digitalRead` |
+| Buzzer | hành vi — active theo mức chân (QEMU không PWM ra chân) |
+| Servo | hành vi — horn quay theo mức chân (LEDC không route ra GPIO) |
+| Keypad 4×4 | thật logic — giả lập nối hàng↔cột theo mức cột firmware đang lái |
+
 ## Bước kế tiếp
-- Commit Giai đoạn 0 → Giai đoạn 1: loại project IoT trong backend + workspace canvas (breadboard/dây/editor/Serial Monitor/linh kiện số).
+- Giai đoạn 2: cảm biến (DHT22/ultrasonic/LDR), động cơ, relay, bài lab cơ bản; breadboard thật; lưu nhiều mạch/phiên.

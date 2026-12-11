@@ -20,7 +20,10 @@ RUN arduino-cli config init --overwrite \
  && arduino-cli core update-index \
  && arduino-cli core install esp32:esp32@${ESP32_CORE_VERSION}
 RUN pip3 install --break-system-packages "esptool>=4.7"
+COPY emulator/build.sh /usr/local/bin/fw-build
+RUN chmod +x /usr/local/bin/fw-build
 WORKDIR /work
+RUN mkdir -p /work/sketch /out
 COPY firmware/blink /work/blink
 RUN mkdir -p /out \
  && arduino-cli compile --fqbn esp32:esp32:esp32 --output-dir /out /work/blink \
