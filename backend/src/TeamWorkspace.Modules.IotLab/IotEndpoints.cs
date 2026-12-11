@@ -14,6 +14,7 @@ public sealed record SimStatusResponse(Guid SessionId, string Status, string? Er
 public sealed record PinInjectRequest(int Pin, int? Level = null);
 public sealed record SerialWriteRequest(string Data);
 public sealed record PinCommandRequest(string Command);
+public sealed record MqttPublishRequest(string Topic, string Payload, bool Retain = false);
 
 public sealed partial class IotLabModule
 {
@@ -95,6 +96,14 @@ public sealed partial class IotLabModule
             var s = sim.Get(sid);
             if (s is null || s.OwnerId != me.RequiredUserId) throw ApiException.NotFound("Phiên mô phỏng không tồn tại.");
             await sim.PinCommandAsync(sid, r.Command, ct);
+            return TypedResults.NoContent();
+        });
+
+        sg.MapPost("/{sid:guid}/mqtt", async (Guid sid, MqttPublishRequest r, ICurrentUser me, SimManager sim, CancellationToken ct) =>
+        {
+            var s = sim.Get(sid);
+            if (s is null || s.OwnerId != me.RequiredUserId) throw ApiException.NotFound("Phiên mô phỏng không tồn tại.");
+            await sim.PublishMqttAsync(sid, r.Topic, r.Payload, r.Retain, ct);
             return TypedResults.NoContent();
         });
 

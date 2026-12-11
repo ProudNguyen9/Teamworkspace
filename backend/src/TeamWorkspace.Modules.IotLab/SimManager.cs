@@ -22,6 +22,8 @@ public sealed class SimSession
     public TcpClient? SerialTcp { get; set; }
     public StreamWriter? PinWriter { get; set; }
     public StreamWriter? SerialWriter { get; set; }
+    public MQTTnet.IMqttClient? Mqtt { get; set; }
+    public int MqttPort { get; set; }
     public CancellationTokenSource Cts { get; } = new();
     public DateTimeOffset LastActivity { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset CreatedAt { get; } = DateTimeOffset.UtcNow;
@@ -117,6 +119,12 @@ public sealed partial class SimManager(DockerCli docker, IHubContext<IotSimHub> 
             s.SerialTcp = await ConnectRetryAsync(serPort, ct);
             s.PinWriter = new StreamWriter(s.PinTcp.GetStream(), Encoding.ASCII) { AutoFlush = true, NewLine = "\n" };
             s.SerialWriter = new StreamWriter(s.SerialTcp.GetStream(), Encoding.ASCII) { AutoFlush = true };
+            // MQTT broker chạy trong container (mosquitto, cổng 1883 -> publish ngẫu nhiên)
+            if (ports.TryGetValue(1883, out var mqttPort))
+            {
+                s.MqttPort = mqttPort;
+                _ = Task.Run(() => ConnectMqttAsync(s), CancellationToken.None);
+            }
             s.Status = "running";
             await Push(s, "status", new { s = "running", msg = "QEMU đang chạy" });
             _ = Task.Run(() => PumpSerialAsync(s), CancellationToken.None);
@@ -170,6 +178,53 @@ public sealed partial class SimManager(DockerCli docker, IHubContext<IotSimHub> 
             }
         }
         catch { }
+    }
+
+    /// <summary>MQTT bridge: subscribe '#' trên broker của container, đẩy message
+    /// vào hub (event 'mqtt' {t,p,r}) để dashboard/console hiển thị.</summary>
+    private async Task ConnectMqttAsync(SimSession s)
+    {
+        try
+        {
+            for (var i = 0; i < 20 && !s.Cts.IsCancellationRequested; i++)
+            {
+                try
+                {
+                    var client = new MQTTnet.MqttClientFactory().CreateMqttClient();
+                    var opts = new MQTTnet.MqttClientOptionsBuilder()
+                        .WithClientId("dntu-ui-" + s.Id.ToString("N")[..8])
+                        .WithTcpServer("127.0.0.1", s.MqttPort)
+                        .Build();
+                    var res = await client.ConnectAsync(opts, s.Cts.Token);
+                    if (!res.ResultCode.Equals(MQTTnet.MqttClientConnectResultCode.Success)) throw new InvalidOperationException("mqtt connect " + res.ResultCode);
+                    client.ApplicationMessageReceivedAsync += async e =>
+                    {
+                        var payload = e.ApplicationMessage.Payload.Length > 0 ? Encoding.UTF8.GetString(e.ApplicationMessage.Payload) : "";
+                        await Push(s, "mqtt", new { t = e.ApplicationMessage.Topic, p = payload, r = e.ApplicationMessage.Retain });
+                    };
+                    await client.SubscribeAsync(new MQTTnet.MqttClientSubscribeOptionsBuilder().WithTopicFilter("#").Build(), s.Cts.Token);
+                    s.Mqtt = client;
+                    await Push(s, "status", new { s = "running", msg = "MQTT broker sẵn sàng (10.0.2.2:1883)" });
+                    return;
+                }
+                catch { await Task.Delay(700, CancellationToken.None); }
+            }
+        }
+        catch (Exception ex) { log.LogDebug(ex, "mqtt bridge {Id} failed", s.Id); }
+    }
+
+    /// <summary>Publish message vào broker của phiên (dashboard switch/publisher).</summary>
+    public async Task PublishMqttAsync(Guid sid, string topic, string payload, bool retain, CancellationToken ct)
+    {
+        var s = Get(sid) ?? throw ApiException.NotFound("Phiên mô phỏng không tồn tại hoặc đã đóng.");
+        if (s.Mqtt is not { IsConnected: true }) throw ApiException.BadRequest("MQTT broker của phiên chưa sẵn sàng.");
+        if (string.IsNullOrWhiteSpace(topic) || topic.Length > 200 || payload.Length > 4096)
+            throw ApiException.BadRequest("Topic/payload MQTT không hợp lệ.");
+        s.LastActivity = DateTimeOffset.UtcNow;
+        var msg = new MQTTnet.MqttApplicationMessageBuilder()
+            .WithTopic(topic).WithPayload(payload).WithRetainFlag(retain).Build();
+        await s.Mqtt.PublishAsync(msg, ct);
+        await Push(s, "mqtt", new { t = topic, p = payload, r = retain });
     }
 
     private async Task PumpSerialAsync(SimSession s)
@@ -228,6 +283,7 @@ public sealed partial class SimManager(DockerCli docker, IHubContext<IotSimHub> 
         try { await Push(s, "status", new { s = "stopped", msg = reason }); } catch { }
         try { s.Cts.Cancel(); } catch { }
         s.PinTcp?.Dispose(); s.SerialTcp?.Dispose();
+        try { s.Mqtt?.Dispose(); } catch { }
         if (s.ContainerName is not null) await docker.RemoveAsync(s.ContainerName, ct);
         if (s.BuildContainer is not null) await docker.RemoveAsync(s.BuildContainer, ct);
         try { Directory.Delete(s.Dir, true); } catch { }

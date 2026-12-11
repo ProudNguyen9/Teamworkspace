@@ -20,6 +20,8 @@ RUN arduino-cli config init --overwrite \
  && arduino-cli core update-index \
  && arduino-cli core install esp32:esp32@${ESP32_CORE_VERSION}
 RUN pip3 install --break-system-packages "esptool>=4.7"
+# Thư viện Arduino cho các bài lab (MIT): PubSubClient cho MQTT.
+RUN arduino-cli lib install "PubSubClient@2.8"
 COPY emulator/build.sh /usr/local/bin/fw-build
 RUN chmod +x /usr/local/bin/fw-build
 WORKDIR /work
@@ -82,14 +84,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # ---------- Stage 4: runtime -------------------------------------------------
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      libglib2.0-0 libpixman-1-0 libgcrypt20 libslirp0 zlib1g \
-    && rm -rf /var/lib/apt/lists/*
+      libglib2.0-0 libpixman-1-0 libgcrypt20 libslirp0 zlib1g mosquitto \
+    && rm -rf /var/lib/apt/lists/* \
+    && printf 'listener 1883\nallow_anonymous true\n' > /etc/mosquitto/mosquitto.conf
 COPY --from=qemubuild /src/qemu/build/qemu-system-xtensa /usr/local/bin/
 COPY --from=fwbuild /out/flash_image.bin /fw/flash_image.bin
 COPY --from=romdl /rom/esp32-v3-rom.bin /usr/local/share/qemu/esp32-v3-rom.bin
 COPY --from=romdl /rom/esp32-v3-rom-app.bin /usr/local/share/qemu/esp32-v3-rom-app.bin
 COPY emulator/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
-# 5555 = UART0 (serial), 4321 = pin socket, 4444 = QEMU monitor (HMP)
-EXPOSE 4321 4444 5555
+# 5555 = UART0 (serial), 4321 = pin socket, 4444 = QEMU monitor (HMP), 1883 = MQTT broker
+EXPOSE 4321 4444 5555 1883
 ENTRYPOINT ["/entrypoint.sh"]

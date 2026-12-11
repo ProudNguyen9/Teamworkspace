@@ -38,8 +38,19 @@ public sealed class IotSimHub(SimManager sim) : Hub
         if (!Guid.TryParse(sessionId, out var sid)) return;
         var s = sim.Get(sid);
         if (s is null || s.OwnerId != UserId) return;
-        if (!command.StartsWith("usonic ", StringComparison.Ordinal) && command != "usonic off" && command != "dump") return;
+        if (!command.StartsWith("usonic ", StringComparison.Ordinal) && command != "usonic off" && command != "dump"
+            && !command.StartsWith("ir ", StringComparison.Ordinal)
+            && !command.StartsWith("set ", StringComparison.Ordinal) && !command.StartsWith("rel ", StringComparison.Ordinal)) return;
         await sim.PinCommandAsync(sid, command, Context.ConnectionAborted);
+    }
+
+    /// <summary>Publish MQTT vào broker của phiên (dashboard publish).</summary>
+    public async Task PublishMqtt(string sessionId, string topic, string payload, bool retain)
+    {
+        if (!Guid.TryParse(sessionId, out var sid)) return;
+        var s = sim.Get(sid);
+        if (s is null || s.OwnerId != UserId) return;
+        await sim.PublishMqttAsync(sid, topic, payload, retain, Context.ConnectionAborted);
     }
 
     /// <summary>Ghi bytes vào UART0 của firmware.</summary>

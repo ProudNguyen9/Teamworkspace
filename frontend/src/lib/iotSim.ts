@@ -2,7 +2,7 @@
 import * as signalR from '@microsoft/signalr'
 import { loadTokens } from './api'
 
-export type SimEventKind = 'status' | 'build' | 'serial' | 'pin' | 'state'
+export type SimEventKind = 'status' | 'build' | 'serial' | 'pin' | 'state' | 'mqtt'
 export type SimEventHandler = (kind: SimEventKind, payload: any) => void
 
 export class IotSimClient {
@@ -33,6 +33,11 @@ export class IotSimClient {
   async pinCommand(sessionId: string, command: string) {
     if (this.conn?.state === signalR.HubConnectionState.Connected)
       await this.conn.invoke('PinCommand', sessionId, command).catch(() => {})
+  }
+
+  async publishMqtt(sessionId: string, topic: string, payload: string, retain = false) {
+    if (this.conn?.state === signalR.HubConnectionState.Connected)
+      await this.conn.invoke('PublishMqtt', sessionId, topic, payload, retain).catch(() => {})
   }
 
   async writeSerial(sessionId: string, data: string) {

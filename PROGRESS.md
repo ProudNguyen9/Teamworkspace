@@ -1,8 +1,8 @@
 # PROGRESS — Module "IoT Thực hành" (theo PROMPT_IOT.md)
 
 ## Trạng thái tổng
-- Đang ở: **Giai đoạn 2 — HOÀN THÀNH** (linh kiện mới + ultrasonic giao thức thật trong QEMU + bài lab presets), sẵn sàng sang Giai đoạn 3
-- Cập nhật lần cuối: 2026-12-11 — sau khi verify E2E Lab 3 (khoảng cách ~60.4-61.2cm vs slider 60cm, QEMU timer ảo)
+- Đang ở: **Giai đoạn 3 — HOÀN THÀNH** (MQTT/OpenEth thật E2E + IR NEC thật + RFID hành vi + dashboard IoT), sẵn sàng sang Giai đoạn 4
+- Cập nhật lần cuối: 2026-12-11 — sau khi verify E2E Lab 5 (`IR code: 0x00FF906F` qua click remote trên UI)
 
 ## Môi trường đã khảo sát
 - Docker Desktop 29.4.0 (Linux containers) — OK
@@ -112,5 +112,35 @@ Môi trường test: API bản mới chạy trên `:5216` (build ra `D:\temp\api
 | LDR / biến trở | hành vi — slider chỉ chỉnh trạng thái hiển thị (QEMU thiếu ADC → `analogRead` không có tín hiệu thật) |
 | DHT22 | chưa làm — giao thức 1-wire timing phức tạp, để GĐ3+ nếu cần |
 
+## Giai đoạn 3 — KẾT QUẢ KIỂM CHỨNG (đã chạy thật)
+| Mục | Kết quả | Bằng chứng |
+|---|---|---|
+| OpenEth / mạng thật | `-nic user,model=open_eth`: firmware chạy driver OpenCores ethmac tự viết (regs @0x3FF69000, 128 BDs, TX_RD/CRC/WR + RX_E/WRAP) + esp_netif custom driver (post_attach + action_connected) → DHCP 10.0.2.15, TCP thật qua slirp | `iot/firmware/mqttlab/mqttlab.ino` |
+| MQTT E2E | mosquitto trong container (10.0.2.2:1883); PubSubClient trên TCP thật → publish `dntu/iot/temp` đến được subscriber ngoài, subscribe `dntu/iot/led` nhận được | e2e PASS, `iot/evidence-phase3-mqtt.png` |
+| MQTT bridge backend | MQTTnet client nối cổng publish của container, subscribe `#` → hub event `mqtt`; `PublishMqtt`/`WriteSerial`/`PinCommand` trên hub + REST `/mqtt`,`/serial`,`/cmd` | SimManager.cs, IotSimHub.cs, IotEndpoints.cs |
+| IR remote NEC | Patch QEMU: lệnh `ir <pin> <code_hex>` — timer ảo phát khung NEC demodulated (9ms+4.5ms+32×(560+560/1690)+trailing burst). Click nút remote trên canvas → `ir` qua hub → firmware decode → `IR code: 0x00FF906F` | `iot/evidence-phase3-ir.png` |
+| RFID RC522 | hành vi — kéo thẻ vào vùng 110px của đầu đọc → `RFID:<uid>` vào UART0 → firmware check whitelist → `THE ... hop le` | e2e RFID-PASS |
+| Dashboard IoT | tab Dashboard: gauge/switch/chart widgets từ `circuit.dashboard`, nhận `mqtt` events, publish xuống topic | `iot/evidence-phase3-mqtt.png` |
+| MQTT console | tab MQTT: log subscribe + form publish | IotLabPage.tsx |
+| Tests/build | `dotnet build` 0 lỗi · `dotnet test --no-build` 17/17 · `npm run build` PASS | CI outputs |
+
+## Lỗi đã gặp & sửa (GĐ3)
+- Arduino core thiếu `esp_eth_mac_new_openeth` (symbol có trong idf nhưng header ẩn) → viết driver ethmac trần trong sketch.
+- Netif `up=0` mãi: `ESP_NETIF_INHERENT_DEFAULT_ETH` không có AUTOUP → cần `esp_netif_action_connected` sau action_start.
+- Deadlock handshake: RX pump ở `loop()` trong khi `mqtt.connect()` block `select()` 3s cùng thread → SYN-ACK nằm trong BD → tách `oe_poll_rx` sang FreeRTOS task riêng.
+- RX `receive_reject` ở QEMU: cần `MODER_PRO` (promiscuous) cho frame broadcast/chưa khớp MAC.
+- `pulseIn()` Arduino bỏ qua xung hiện tại → cặp (burst,space) lệch pha, leader-space nhận space bit0 → decode luôn 0 → viết `levelUs()` đo bằng `micros()` khớp cạnh.
+- Chân GPIO15 (RTC) trôi LOW (không pull-up, RTCIO chưa model) → `levelUs(LOW)` đo 40ms+ → leader bị reject: sửa sketch bắt cạnh xuống thật + UI gửi `set <pin> 1` bias idle-HIGH (mô phỏng pull-up nội của VS1838B) trước lệnh `ir`.
+- NEC thiếu trailing burst → space bit31 timeout 3006 → bit31 sai =1 → thêm step 66 (560µs) → decode đúng `0x00FFA25D`.
+- Hub `PinCommand` whitelist chỉ `usonic`/`dump` → `ir`/`set`/`rel` bị drop âm thầm qua đường UI (REST `/cmd` vẫn đi) → mở whitelist.
+- Patch QEMU phải regenerate bằng `git diff <upstream-sha> HEAD` (093b0c3) kể từ khi clone có commit WIP.
+
+## Linh kiện GĐ3 — mức độ thật
+| Linh kiện | Mức |
+|---|---|
+| Đầu thu IR + Remote NEC | **thật giao thức** — QEMU timer ảo phát khung NEC đúng µs, firmware decode thật |
+| RFID RC522 + thẻ | hành vi — kéo thẻ → `RFID:<uid>` vào UART0 (QEMU thiếu SPI) |
+| Wi-Fi/MQTT | **thật** — OpenEth MAC + slirp + mosquitto thật trong container |
+
 ## Bước kế tiếp
-- Giai đoạn 3: RFID (hành vi), IR, Wi-Fi/MQTT ảo qua OpenEth (slirp trong QEMU — ESP32 có OpenEth MAC), dashboard IoT.
+- Giai đoạn 4: linh kiện rời, mô phỏng điện, phân tích mạch, chấm bài, Board thật, 3D.

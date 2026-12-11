@@ -1,5 +1,5 @@
 diff --git a/hw/gpio/esp32_gpio.c b/hw/gpio/esp32_gpio.c
-index 5e25782..1a16f72 100644
+index 5e25782..a36d1a2 100644
 --- a/hw/gpio/esp32_gpio.c
 +++ b/hw/gpio/esp32_gpio.c
 @@ -10,6 +10,7 @@
@@ -10,7 +10,7 @@ index 5e25782..1a16f72 100644
  #include "qemu/error-report.h"
  #include "qapi/error.h"
  #include "hw/hw.h"
-@@ -17,9 +18,142 @@
+@@ -17,9 +18,183 @@
  #include "hw/registerfields.h"
  #include "hw/irq.h"
  #include "hw/qdev-properties.h"
@@ -49,6 +49,35 @@ index 5e25782..1a16f72 100644
 +    }
 +}
 +
++/* NEC IR frame: 9ms burst + 4.5ms space + 32 bit (560us burst + 560/1690us space).
++ * Mức đã demodulate như đầu ra module VS1838B: idle HIGH, active LOW. */
++static void esp32_gpio_ir_cb(void *opaque)
++{
++    Esp32GpioState *s = ESP32_GPIO(opaque);
++    uint64_t bit = 1ULL << s->ir_pin;
++    int64_t ns;
++
++    s->gpio_ext_set |= bit;
++    if (s->ir_step == 0) {
++        s->gpio_ext &= ~bit; ns = 9000000;
++    } else if (s->ir_step == 1) {
++        s->gpio_ext |= bit; ns = 4500000;
++    } else if (s->ir_step <= 66) {
++        if ((s->ir_step & 1) == 0) {
++            s->gpio_ext &= ~bit; ns = 560000;
++        } else {
++            int b = (s->ir_step - 3) / 2;
++            s->gpio_ext |= bit;
++            ns = ((s->ir_code >> b) & 1) ? 1690000 : 560000;
++        }
++    } else {
++        s->gpio_ext |= bit;   /* trở về idle */
++        return;
++    }
++    s->ir_step++;
++    timer_mod(s->ir_tmr, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + ns);
++}
++
 +static void esp32_gpio_emit_changes(Esp32GpioState *s, uint64_t before, uint64_t after)
 +{
 +    uint64_t diff = (before ^ after) & ((s->num_gpios >= 64) ? ~0ULL : ((1ULL << s->num_gpios) - 1));
@@ -85,7 +114,7 @@ index 5e25782..1a16f72 100644
 +static void esp32_gpio_pin_command(Esp32GpioState *s, const char *line)
 +{
 +    int pin, level;
-+
+ 
 +    if (sscanf(line, "set %d %d", &pin, &level) == 2 ||
 +        (sscanf(line, "p%d %d", &pin, &level) == 2)) {
 +        if (pin < 0 || pin >= s->num_gpios) {
@@ -107,7 +136,19 @@ index 5e25782..1a16f72 100644
 +        esp32_gpio_emit_state(s);
 +    } else {
 +        int trig, echo, pulse_us;
-+        if (sscanf(line, "usonic %d %d %d", &trig, &echo, &pulse_us) == 3) {
++        unsigned int ircode;
++        if (sscanf(line, "ir %d %x", &pin, &ircode) == 2) {
++            /* ir <pin> <code_hex> — phát khung NEC trên chân đầu thu */
++            if (pin >= 0 && pin < s->num_gpios) {
++                s->ir_pin = pin;
++                s->ir_code = ircode;
++                s->ir_step = 0;
++                s->gpio_ext_set |= (1ULL << pin);
++                s->gpio_ext |= (1ULL << pin);
++                timer_mod(s->ir_tmr, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + 5000);
++                qemu_chr_fe_printf(&s->pin_chr, "ir %d %08x\n", pin, ircode);
++            }
++        } else if (sscanf(line, "usonic %d %d %d", &trig, &echo, &pulse_us) == 3) {
 +            /* usonic <trig> <echo> <pulse_us> — enable HC-SR04 emulation */
 +            if (trig >= 0 && trig < s->num_gpios && echo >= 0 && echo < s->num_gpios) {
 +                s->usonic_trig = trig;
@@ -121,7 +162,7 @@ index 5e25782..1a16f72 100644
 +        }
 +    }
 +}
- 
++
 +static int esp32_gpio_pin_can_receive(void *opaque)
 +{
 +    return 48;
@@ -153,7 +194,7 @@ index 5e25782..1a16f72 100644
  
  static uint64_t esp32_gpio_read(void *opaque, hwaddr addr, unsigned int size)
  {
-@@ -29,13 +163,17 @@ static uint64_t esp32_gpio_read(void *opaque, hwaddr addr, unsigned int size)
+@@ -29,13 +204,17 @@ static uint64_t esp32_gpio_read(void *opaque, hwaddr addr, unsigned int size)
      if (addr == s->strap_offset) {
          r = s->strap_mode;
      } else if (s->out_off && addr == s->out_off) {
@@ -176,7 +217,7 @@ index 5e25782..1a16f72 100644
      }
  
      return r;
-@@ -45,20 +183,35 @@ static void esp32_gpio_write(void *opaque, hwaddr addr,
+@@ -45,20 +224,35 @@ static void esp32_gpio_write(void *opaque, hwaddr addr,
                         uint64_t value, unsigned int size)
  {
      Esp32GpioState *s = ESP32_GPIO(opaque);
@@ -216,7 +257,7 @@ index 5e25782..1a16f72 100644
  }
  
  static const MemoryRegionOps gpio_ops = {
-@@ -67,11 +220,28 @@ static const MemoryRegionOps gpio_ops = {
+@@ -67,11 +261,28 @@ static const MemoryRegionOps gpio_ops = {
      .endianness = DEVICE_LITTLE_ENDIAN,
  };
  
@@ -247,7 +288,7 @@ index 5e25782..1a16f72 100644
          return s->iomux_regs[pin];
      }
      return 0;
-@@ -81,13 +251,13 @@ static void esp32_iomux_write(void *opaque, hwaddr addr,
+@@ -81,13 +292,13 @@ static void esp32_iomux_write(void *opaque, hwaddr addr,
                                uint64_t value, unsigned int size)
  {
      Esp32GpioState *s = ESP32_GPIO(opaque);
@@ -265,7 +306,7 @@ index 5e25782..1a16f72 100644
          }
      }
  }
-@@ -100,10 +270,32 @@ static const MemoryRegionOps iomux_ops = {
+@@ -100,10 +311,36 @@ static const MemoryRegionOps iomux_ops = {
  
  static void esp32_gpio_reset_hold(Object *obj, ResetType type)
  {
@@ -279,7 +320,9 @@ index 5e25782..1a16f72 100644
 +    s->gpio_ext_set = 0;
 +    s->pin_rx_len = 0;
 +    s->usonic_trig = -1;
++    s->ir_pin = -1;
 +    timer_del(s->usonic_tmr);
++    timer_del(s->ir_tmr);
 +    s->strap_mode = strap;
  }
  
@@ -295,10 +338,12 @@ index 5e25782..1a16f72 100644
 +
 +    s->usonic_trig = -1;
 +    s->usonic_tmr = timer_new_ns(QEMU_CLOCK_VIRTUAL, esp32_gpio_usonic_cb, s);
++    s->ir_pin = -1;
++    s->ir_tmr = timer_new_ns(QEMU_CLOCK_VIRTUAL, esp32_gpio_ir_cb, s);
  }
  
  static void esp32_gpio_init(Object *obj)
-@@ -130,6 +322,8 @@ static Property esp32_gpio_properties[] = {
+@@ -130,6 +367,8 @@ static Property esp32_gpio_properties[] = {
      /* The strap_mode needs to be explicitly set in the instance init, thus, set
       * the default value to 0. */
      DEFINE_PROP_UINT32("strap_mode", Esp32GpioState, strap_mode, 0),
@@ -353,7 +398,7 @@ index c3cf32e..adcb3fa 100644
      object_initialize_child(obj, "dport", &s->dport, TYPE_ESP32_DPORT);
  
 diff --git a/include/hw/gpio/esp32_gpio.h b/include/hw/gpio/esp32_gpio.h
-index 39d8733..bfd598f 100644
+index 39d8733..c0b6fc5 100644
 --- a/include/hw/gpio/esp32_gpio.h
 +++ b/include/hw/gpio/esp32_gpio.h
 @@ -3,6 +3,7 @@
@@ -364,7 +409,7 @@ index 39d8733..bfd598f 100644
  
  #define TYPE_ESP32_GPIO "esp32.gpio"
  #define ESP32_GPIO(obj)             OBJECT_CHECK(Esp32GpioState, (obj), TYPE_ESP32_GPIO)
-@@ -29,17 +30,38 @@ typedef struct Esp32GpioState {
+@@ -29,17 +30,44 @@ typedef struct Esp32GpioState {
      uint32_t strap_mode;
      uint32_t strap_offset;
  
@@ -404,6 +449,12 @@ index 39d8733..bfd598f 100644
 +    int usonic_echo;
 +    int64_t usonic_pulse_ns;
 +    int usonic_phase;
++
++    /* IR remote (NEC): demodulated level frame on receiver pin, idle HIGH */
++    QEMUTimer *ir_tmr;
++    int ir_pin;             /* -1 = disabled */
++    uint32_t ir_code;
++    int ir_step;
  
      /* IO_MUX state */
      uint32_t iomux_regs[ESP_GPIO_MAX_PINS];

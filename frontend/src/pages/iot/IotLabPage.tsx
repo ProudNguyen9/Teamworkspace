@@ -2,18 +2,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeft, Bug, Cable, Cpu, Loader2, Play, Plus, Radio, Save, Square, TerminalSquare, Trash2 } from 'lucide-react'
+import { ArrowLeft, Bug, Cable, Cpu, LayoutDashboard, Loader2, Play, Plus, Radio, Rss, Save, Square, TerminalSquare, Trash2 } from 'lucide-react'
 import { tw } from '../../api'
 import { Spinner, toast, cx } from '../../components/ui'
 import { useProject } from '../ProjectPage'
 import { IotSimClient, type SimEventKind } from '../../lib/iotSim'
 import { CircuitCanvas } from './CircuitCanvas'
 import { SketchEditor } from './SketchEditor'
-import { boardGpioFor, buildNets, newId, parseCircuit, type CircuitDoc } from './iotModel'
+import { boardGpioFor, buildNets, newId, parseCircuit, type CircuitDoc, type DashWidget } from './iotModel'
 import { IOT_LABS } from './iotLabs'
 
 type SimStatus = 'idle' | 'building' | 'running' | 'failed' | 'stopped'
 interface HeldKey { part: string; rowGpio: number; colGpio: number }
+interface MqttMsg { t: string; p: string; ts: number; self?: boolean }
 
 const PALETTE: { type: string; name: string; badge?: string }[] = [
   { type: 'led', name: 'LED' },
@@ -26,6 +27,10 @@ const PALETTE: { type: string; name: string; badge?: string }[] = [
   { type: 'relay', name: 'Relay' },
   { type: 'pir', name: 'PIR chuyển động' },
   { type: 'ultrasonic', name: 'Siêu âm HC-SR04' },
+  { type: 'ir-receiver', name: 'Đầu thu IR' },
+  { type: 'ir-remote', name: 'Remote IR' },
+  { type: 'rfid-reader', name: 'RFID RC522', badge: 'hành vi' },
+  { type: 'rfid-card', name: 'Thẻ RFID', badge: 'hành vi' },
   { type: 'dc-motor', name: 'Động cơ DC', badge: 'hành vi' },
   { type: 'ldr', name: 'Quang trở', badge: 'hành vi' },
   { type: 'pot', name: 'Biến trở', badge: 'hành vi' },
@@ -53,7 +58,11 @@ export function IotLabPage() {
   const [serial, setSerial] = useState('')
   const [buildLog, setBuildLog] = useState('')
   const [pinStates, setPinStates] = useState<Record<number, number>>({})
-  const [panel, setPanel] = useState<'serial' | 'build' | 'pins'>('serial')
+  const [panel, setPanel] = useState<'serial' | 'build' | 'pins' | 'mqtt' | 'dash'>('serial')
+  const [mqttLog, setMqttLog] = useState<MqttMsg[]>([])
+  const [mqttHist, setMqttHist] = useState<Record<string, { t: number; v: number }[]>>({})
+  const [mqttForm, setMqttForm] = useState({ topic: 'dntu/iot/led', payload: '1' })
+  const [widgetForm, setWidgetForm] = useState<{ type: DashWidget['type']; topic: string; label: string }>({ type: 'gauge', topic: '', label: '' })
   const [serialIn, setSerialIn] = useState('')
   const [busy, setBusy] = useState(false)
   const circuitRef = useRef<CircuitDoc>(circuit)
@@ -99,6 +108,12 @@ export function IotLabPage() {
       setPinStates(m => { const nx = { ...m, [n]: v }; pinsRef.current = nx; return nx })
       // keypad: khi firmware đảo chân cột → phản chiếu vào chân hàng của phím đang giữ
       for (const hk of heldKeys.current) if (hk.colGpio === n) void sim.current.setPin(sidRef.current!, hk.rowGpio, v)
+    } else if (kind === 'mqtt') {
+      const msg: MqttMsg = { t: String(p?.t ?? ''), p: String(p?.p ?? ''), ts: Date.now() }
+      setMqttLog(l => [...l.slice(-199), msg])
+      const v = parseFloat(msg.p)
+      if (Number.isFinite(v))
+        setMqttHist(h => ({ ...h, [msg.t]: [...(h[msg.t] ?? []).slice(-119), { t: msg.ts, v }] }))
     } else if (kind === 'state' && typeof p?.raw === 'string') {
       // "state out %llx en %llx in %llx" → khôi phục mức output ban đầu
       const m = /out\s+([0-9a-f]+)/i.exec(p.raw)
@@ -193,6 +208,42 @@ export function IotLabPage() {
 
   function injectPin(gpio: number, level: number | null) {
     if (sidRef.current) void sim.current.setPin(sidRef.current, gpio, level)
+  }
+
+  /** Remote IR: phát khung NEC qua lệnh `ir` của QEMU (timing thật trên chân OUT). */
+  function onIrRemote(code: number) {
+    if (!sidRef.current || status !== 'running') { toast.err('Mô phỏng chưa chạy.'); return }
+    const rx = circuit.parts.find(p => p.type === 'ir-receiver')
+    if (!rx) { toast.err('Chưa có đầu thu IR trên mạch — thêm "Đầu thu IR".'); return }
+    const gpio = boardGpioFor(nets, { part: rx.id, pin: 'OUT' })
+    if (gpio == null) { toast.err('Chưa nối chân OUT của đầu thu IR vào GPIO.'); return }
+    // Đầu thu thật (VS1838B) có pull-up nội → idle HIGH; QEMU input trôi LOW
+    // nên bias chân lên HIGH trước, rồi mới phát khung NEC.
+    void sim.current.pinCommand(sidRef.current, `set ${gpio} 1`)
+    void sim.current.pinCommand(sidRef.current, `ir ${gpio} ${code.toString(16)}`)
+  }
+
+  /** RFID: thẻ chạm đầu đọc → đưa UID vào UART0 (hành vi — QEMU thiếu SPI). */
+  function onRfidTap(_cardId: string, uid: string) {
+    if (!sidRef.current || status !== 'running') { toast.err('Mô phỏng chưa chạy.'); return }
+    void sim.current.writeSerial(sidRef.current, `RFID:${uid}\n`)
+    toast.ok(`Đã quẹt thẻ ${uid}`)
+  }
+
+  function mqttPublish(topic: string, payload: string, retain = false) {
+    if (!sidRef.current) return
+    setMqttLog(l => [...l.slice(-199), { t: topic, p: payload, ts: Date.now(), self: true }])
+    void sim.current.publishMqtt(sidRef.current, topic, payload, retain)
+  }
+
+  function addWidget() {
+    if (!widgetForm.topic.trim()) { toast.err('Nhập topic MQTT cho widget.'); return }
+    const w: DashWidget = { id: newId('wd'), type: widgetForm.type, topic: widgetForm.topic.trim(), label: widgetForm.label.trim() || widgetForm.topic.trim() }
+    setCircuit(d => ({ ...d, dashboard: [...(d.dashboard ?? []), w] })); setDirty(true)
+    setWidgetForm(f => ({ ...f, topic: '', label: '' }))
+  }
+  function removeWidget(id: string) {
+    setCircuit(d => ({ ...d, dashboard: (d.dashboard ?? []).filter(w => w.id !== id) })); setDirty(true)
   }
 
   /** Keypad: nhấn phím → nối hàng với cột (theo dõi mức cột, inject vào hàng). */
@@ -301,7 +352,8 @@ export function IotLabPage() {
         <div className="flex w-[46%] min-w-0 flex-col border-l border-app">
           <div className="flex-1 min-h-0 overflow-auto">
             <CircuitCanvas doc={circuit} pinStates={pinStates} running={status === 'running'}
-              onChange={onCircuit} onInjectPin={injectPin} onKeypad={onKeypad} />
+              onChange={onCircuit} onInjectPin={injectPin} onKeypad={onKeypad}
+              onIrRemote={onIrRemote} onRfidTap={onRfidTap} />
           </div>
         </div>
       </div>
@@ -313,6 +365,8 @@ export function IotLabPage() {
             ['serial', 'Serial monitor', <TerminalSquare key="i" size={14} />],
             ['build', 'Build log', <Bug key="i" size={14} />],
             ['pins', 'Chân GPIO', <Cable key="i" size={14} />],
+            ['mqtt', 'MQTT', <Rss key="i" size={14} />],
+            ['dash', 'Dashboard', <LayoutDashboard key="i" size={14} />],
           ] as const).map(([k, label, icon]) => (
             <button key={k} onClick={() => setPanel(k)}
               className={cx('flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12px] font-medium',
@@ -342,6 +396,102 @@ export function IotLabPage() {
         {panel === 'build' && (
           <div className="min-h-0 flex-1 overflow-y-auto bg-[#14161b] px-3 py-2 font-mono text-[12px] leading-relaxed text-[#c9d1d9]">
             {buildLog ? <pre className="whitespace-pre-wrap">{buildLog}</pre> : <span className="text-[#4a4f57]">Log biên dịch arduino-cli sẽ hiện ở đây khi bấm “Biên dịch &amp; chạy”…</span>}
+          </div>
+        )}
+
+        {panel === 'mqtt' && (
+          <div className="flex min-h-0 flex-1 flex-col">
+            <div className="min-h-0 flex-1 overflow-y-auto bg-[#14161b] px-3 py-2 font-mono text-[12px] leading-relaxed">
+              {mqttLog.length ? mqttLog.map((m, i) => (
+                <div key={i} className="flex gap-2">
+                  <span className="text-[#4a4f57]">{new Date(m.ts).toLocaleTimeString('vi-VN')}</span>
+                  <span className={m.self ? 'text-[#5d9cec]' : 'text-[#00a57d]'}>{m.self ? '→' : '←'}</span>
+                  <span className="text-[#f5a524]">{m.t}</span>
+                  <span className="text-[#c9d1d9]">{m.p}</span>
+                </div>
+              )) : <span className="text-[#4a4f57]">Chưa có message — firmware publish sẽ hiện ở đây (broker trong container, 10.0.2.2:1883)…</span>}
+            </div>
+            <div className="flex gap-2 border-t border-app p-2">
+              <input className="input input-sm w-56 font-mono" placeholder="topic (vd: dntu/iot/led)" value={mqttForm.topic}
+                onChange={e => setMqttForm(f => ({ ...f, topic: e.target.value }))} disabled={status !== 'running'} />
+              <input className="input input-sm flex-1 font-mono" placeholder="payload" value={mqttForm.payload}
+                onChange={e => setMqttForm(f => ({ ...f, payload: e.target.value }))} disabled={status !== 'running'}
+                onKeyDown={e => e.key === 'Enter' && mqttForm.topic && mqttPublish(mqttForm.topic, mqttForm.payload)} />
+              <button className="btn btn-outline btn-sm" disabled={status !== 'running' || !mqttForm.topic}
+                onClick={() => mqttPublish(mqttForm.topic, mqttForm.payload)}>Publish</button>
+            </div>
+          </div>
+        )}
+
+        {panel === 'dash' && (
+          <div className="flex min-h-0 flex-1 flex-col">
+            <div className="flex items-center gap-2 border-b border-app px-3 py-1.5">
+              <select className="input input-sm w-auto text-[12px]" value={widgetForm.type}
+                onChange={e => setWidgetForm(f => ({ ...f, type: e.target.value as DashWidget['type'] }))}>
+                <option value="gauge">Gauge</option><option value="switch">Công tắc</option>
+                <option value="chart">Biểu đồ</option><option value="text">Text</option>
+              </select>
+              <input className="input input-sm w-48 font-mono" placeholder="topic (vd: dntu/iot/temp)" value={widgetForm.topic}
+                onChange={e => setWidgetForm(f => ({ ...f, topic: e.target.value }))} />
+              <input className="input input-sm w-36" placeholder="nhãn" value={widgetForm.label}
+                onChange={e => setWidgetForm(f => ({ ...f, label: e.target.value }))} />
+              <button className="btn btn-outline btn-sm" onClick={addWidget}><Plus size={13} /> Thêm widget</button>
+              {status !== 'running' && <span className="ml-auto text-[11px] text-3">chạy mô phỏng để dữ liệu cập nhật</span>}
+            </div>
+            <div className="grid min-h-0 flex-1 auto-rows-min grid-cols-4 gap-3 overflow-y-auto p-3">
+              {(circuit.dashboard ?? []).map(w => {
+                const last = mqttLog.filter(m => m.t === w.topic).at(-1)
+                const v = last ? parseFloat(last.p) : NaN
+                const hist = mqttHist[w.topic] ?? []
+                const min = w.min ?? 0, max = w.max ?? 100
+                const frac = Number.isFinite(v) ? Math.min(1, Math.max(0, (v - min) / (max - min))) : 0
+                return (
+                  <div key={w.id} className="rounded-lg border border-app bg-card p-3">
+                    <div className="mb-1.5 flex items-center justify-between">
+                      <span className="text-[12px] font-medium text-1">{w.label}</span>
+                      <button className="text-3 hover:text-dntu-600" onClick={() => removeWidget(w.id)} title="Xóa widget"><Trash2 size={12} /></button>
+                    </div>
+                    <div className="font-mono text-[10px] text-3 mb-2 truncate">{w.topic}</div>
+                    {w.type === 'gauge' && (
+                      <div>
+                        <svg viewBox="0 0 100 54" className="w-full">
+                          <path d="M 10 50 A 40 40 0 0 1 90 50" fill="none" stroke="#e5e2da" strokeWidth="9" strokeLinecap="round" />
+                          <path d="M 10 50 A 40 40 0 0 1 90 50" fill="none" stroke="#ab1f24" strokeWidth="9" strokeLinecap="round"
+                            strokeDasharray={`${frac * 125.6} 125.6`} />
+                        </svg>
+                        <div className="text-center font-mono text-[16px] font-semibold text-1">{Number.isFinite(v) ? v.toFixed(1) : '—'}</div>
+                        <div className="text-center font-mono text-[9px] text-3">{min} – {max}</div>
+                      </div>
+                    )}
+                    {w.type === 'switch' && (
+                      <button className={cx('w-full rounded-md border px-3 py-2 font-mono text-[13px] font-semibold',
+                        last?.p === '1' || last?.p === 'on' ? 'border-emerald-500 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300' : 'border-app bg-app text-3')}
+                        disabled={status !== 'running'}
+                        onClick={() => mqttPublish(w.topic, last?.p === '1' || last?.p === 'on' ? '0' : '1')}>
+                        {last?.p === '1' || last?.p === 'on' ? 'ON' : 'OFF'}
+                      </button>
+                    )}
+                    {w.type === 'chart' && (
+                      <svg viewBox="0 0 120 40" className="w-full" preserveAspectRatio="none">
+                        {hist.length > 1 && (() => {
+                          const vs = hist.map(h => h.v)
+                          const lo = Math.min(...vs), hi = Math.max(...vs), span = hi - lo || 1
+                          const pts = hist.map((h, i) => `${(i / (hist.length - 1)) * 118 + 1},${37 - ((h.v - lo) / span) * 34}`).join(' ')
+                          return <polyline points={pts} fill="none" stroke="#ab1f24" strokeWidth="1.4" />
+                        })()}
+                        {hist.length <= 1 && <text x="60" y="24" textAnchor="middle" fontSize="8" fill="#8a8f98">chưa có dữ liệu</text>}
+                      </svg>
+                    )}
+                    {w.type === 'text' && <div className="rounded bg-app px-2 py-1.5 font-mono text-[13px] text-1">{last?.p ?? '—'}</div>}
+                  </div>
+                )
+              })}
+              {!(circuit.dashboard ?? []).length && (
+                <div className="col-span-4 rounded-lg border border-dashed border-app p-6 text-center text-[12px] text-3">
+                  Chưa có widget — thêm gauge/công tắc/biểu đồ gắn với topic MQTT của firmware ở thanh trên.
+                </div>
+              )}
+            </div>
           </div>
         )}
 

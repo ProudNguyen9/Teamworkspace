@@ -13,6 +13,8 @@ interface Props {
   onChange: (doc: CircuitDoc) => void
   onInjectPin: (gpio: number, level: number | null) => void
   onKeypad: (ref: { part: string; row: string; col: string }, down: boolean) => void
+  onIrRemote?: (code: number) => void        // bấm nút remote → phát khung NEC
+  onRfidTap?: (cardId: string, uid: string) => void  // thẻ chạm đầu đọc
 }
 
 const LED_COLORS: Record<string, { on: string; dim: string }> = {
@@ -22,7 +24,7 @@ const LED_COLORS: Record<string, { on: string; dim: string }> = {
   yellow: { on: '#f5a524', dim: '#713f12' },
 }
 
-export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, onKeypad }: Props) {
+export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, onKeypad, onIrRemote, onRfidTap }: Props) {
   const svgRef = useRef<SVGSVGElement>(null)
   const [pending, setPending] = useState<CircuitPin | null>(null)
   const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null)
@@ -85,7 +87,27 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
       onChange({ ...doc, parts: doc.parts.map(q => q.id === d.id ? { ...q, x: nx, y: ny } : q) })
     }
   }
-  function onUp() { drag.current = null; setPending(null); setCursor(null) }
+  const rfidTapped = useRef<Record<string, number>>({})
+  function onUp() {
+    const d = drag.current
+    drag.current = null; setPending(null); setCursor(null)
+    // RFID: thả thẻ gần đầu đọc (< 110px) → quẹt thẻ
+    if (d && onRfidTap) {
+      const card = partAt(d.id)
+      if (card?.type === 'rfid-card') {
+        const reader = doc.parts.find(p => p.type === 'rfid-reader')
+        if (reader && Math.hypot(card.x - reader.x, card.y - reader.y) < 110) {
+          const last = rfidTapped.current[card.id] ?? 0
+          if (Date.now() - last > 1200) {
+            rfidTapped.current[card.id] = Date.now()
+            setRfidHit(m => ({ ...m, [reader.id]: true }))
+            setTimeout(() => setRfidHit(m => ({ ...m, [reader.id]: false })), 900)
+            onRfidTap(card.id, String(card.props.uid ?? 'A1B2C3D4'))
+          }
+        }
+      }
+    }
+  }
 
   function onCtx(e: MouseEvent, kind: 'wire' | 'part', id: string) {
     e.preventDefault(); e.stopPropagation()
@@ -394,6 +416,80 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     )
   }
 
+  // mã NEC của remote 21 nút phổ biến (Car MP3 remote)
+  const IR_BUTTONS: [string, number][] = [
+    ['PWR', 0xFFA25D], ['MODE', 0xFF629D], ['VOL+', 0xFF906F], ['VOL−', 0xFFA857],
+    ['1', 0xFF30CF], ['2', 0xFF18E7], ['3', 0xFF7A85], ['4', 0xFF10EF],
+    ['5', 0xFF38C7], ['6', 0xFF5AA5], ['7', 0xFF42BD], ['8', 0xFF4AB5],
+  ]
+  const [irFlash, setIrFlash] = useState<string | null>(null)
+
+  function renderIrReceiver(part: CircuitPart) {
+    const gpio = boardGpioFor(nets, { part: part.id, pin: 'OUT' })
+    const receiving = irFlash === part.id
+    return (
+      <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
+        <rect x={part.x + 4} y={part.y + 12} width={36} height={22} rx={3} fill="#1c1f26" stroke={receiving ? '#e5484d' : '#4a4f57'} strokeWidth={receiving ? 2 : 1.2} />
+        <circle cx={part.x + 22} cy={part.y + 12} r={7} fill="#2a2e36" stroke={receiving ? '#e5484d' : '#4a4f57'} />
+        {receiving && <circle cx={part.x + 22} cy={part.y + 12} r={12} fill="none" stroke="#e5484d" strokeWidth={1.5} opacity={0.6} />}
+        <text x={part.x + 22} y={part.y + 42} textAnchor="middle" fontSize={6} fill="#6b7280">IR{gpio != null ? `→GPIO${gpio}` : ''}</text>
+        {renderPins(part)}
+      </g>
+    )
+  }
+
+  function renderIrRemote(part: CircuitPart) {
+    return (
+      <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
+        <rect x={part.x + 8} y={part.y + 4} width={48} height={112} rx={8} fill="#24262b" stroke="#4a4f57" strokeWidth={1.2} />
+        <circle cx={part.x + 32} cy={part.y + 10} r={4} fill="#e5484d" opacity={0.9} />
+        {IR_BUTTONS.map(([label, code], i) => {
+          const bx = part.x + 15 + (i % 3) * 12
+          const by = part.y + 20 + Math.floor(i / 3) * 16
+          return (
+            <g key={label} transform={`translate(${bx},${by})`}
+              onPointerDown={e => {
+                e.stopPropagation()
+                onIrRemote?.(code)
+                const rx = doc.parts.find(p => p.type === 'ir-receiver')
+                if (rx) { setIrFlash(rx.id); setTimeout(() => setIrFlash(null), 400) }
+              }}
+              style={{ cursor: 'pointer' }}>
+              <rect width={10} height={11} rx={2.5} fill="#343942" stroke="#4a4f57" strokeWidth={0.6} />
+              <text x={5} y={8} textAnchor="middle" fontSize={4.5} fill="#c9cdd4" fontFamily="monospace">{label}</text>
+            </g>
+          )
+        })}
+        <text x={part.x + 32} y={part.y + 112} textAnchor="middle" fontSize={6} fill="#6b7280">REMOTE NEC</text>
+      </g>
+    )
+  }
+
+  function renderRfidReader(part: CircuitPart) {
+    const tapped = !!rfidHit[part.id]
+    return (
+      <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
+        <rect x={part.x + 6} y={part.y + 6} width={84} height={98} rx={5} fill="#1f4e79" stroke={tapped ? '#f5a524' : '#3a6ea5'} strokeWidth={tapped ? 2.5 : 1.2} />
+        {[0, 1, 2, 3].map(i => <rect key={i} x={part.x + 16 + i * 6} y={part.y + 16 + i * 6} width={64 - i * 12} height={64 - i * 12} rx={4} fill="none" stroke={tapped ? '#f5a524' : '#3a6ea5'} strokeWidth={1} opacity={0.8} />)}
+        <text x={part.x + 48} y={part.y + 52} textAnchor="middle" fontSize={7} fill="#b8c9dd">RC522</text>
+        {tapped && <text x={part.x + 48} y={part.y + 60} textAnchor="middle" fontSize={5.5} fill="#f5a524">TAG</text>}
+        {renderPins(part)}
+      </g>
+    )
+  }
+
+  const [rfidHit, setRfidHit] = useState<Record<string, boolean>>({})
+  function renderRfidCard(part: CircuitPart) {
+    return (
+      <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
+        <rect x={part.x + 4} y={part.y + 6} width={76} height={40} rx={4} fill="#f4f1ea" stroke="#c9c4b8" strokeWidth={1.2} />
+        <rect x={part.x + 10} y={part.y + 12} width={14} height={10} rx={1.5} fill="#f5a524" stroke="#b07a1a" />
+        <text x={part.x + 48} y={part.y + 28} textAnchor="middle" fontSize={6.5} fill="#5b5243" fontFamily="monospace">{String(part.props.uid ?? 'A1B2C3D4')}</text>
+        <text x={part.x + 48} y={part.y + 38} textAnchor="middle" fontSize={5} fill="#8a8272">kéo lại gần đầu đọc để quẹt</text>
+      </g>
+    )
+  }
+
   const KEYS = ['1', '2', '3', 'A', '4', '5', '6', 'B', '7', '8', '9', 'C', '*', '0', '#', 'D']
   function renderKeypad(part: CircuitPart) {
     const pressedKey = keyDown[part.id]
@@ -437,6 +533,10 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
       case 'ultrasonic': return renderUltrasonic(part)
       case 'ldr': return renderLdr(part)
       case 'pot': return renderPot(part)
+      case 'ir-receiver': return renderIrReceiver(part)
+      case 'ir-remote': return renderIrRemote(part)
+      case 'rfid-reader': return renderRfidReader(part)
+      case 'rfid-card': return renderRfidCard(part)
       default:
         return (
           <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)}>

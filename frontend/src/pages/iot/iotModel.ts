@@ -4,7 +4,9 @@
 export interface CircuitPin { part: string; pin: string }
 export interface CircuitPart { id: string; type: string; x: number; y: number; props: Record<string, unknown> }
 export interface CircuitWire { id: string; a: CircuitPin; b: CircuitPin; color?: string }
-export interface CircuitDoc { version: number; parts: CircuitPart[]; wires: CircuitWire[] }
+/** Widget dashboard IoT: gauge (số), switch (publish on/off), chart (đồ thị), text (payload thô). */
+export interface DashWidget { id: string; type: 'gauge' | 'switch' | 'chart' | 'text'; topic: string; label: string; min?: number; max?: number }
+export interface CircuitDoc { version: number; parts: CircuitPart[]; wires: CircuitWire[]; dashboard?: DashWidget[] }
 
 export function parseCircuit(json: string): CircuitDoc {
   try {
@@ -142,6 +144,31 @@ export const PART_DEFS: Record<string, PartDef> = {
       { id: 'ECHO', label: 'E', dx: 60, dy: 54, side: 'b' },
       { id: 'GND', label: 'G', dx: 84, dy: 54, side: 'b', role: 'gnd' },
     ],
+  },
+  'ir-receiver': {
+    type: 'ir-receiver', name: 'Đầu thu IR', w: 44, h: 40, fidelity: 'real',
+    pins: [
+      { id: 'VCC', label: 'V', dx: 8, dy: 38, side: 'b', role: 'pwr' },
+      { id: 'OUT', label: 'O', dx: 22, dy: 38, side: 'b' },
+      { id: 'GND', label: 'G', dx: 36, dy: 38, side: 'b', role: 'gnd' },
+    ],
+  },
+  'ir-remote': {
+    type: 'ir-remote', name: 'Remote IR', w: 64, h: 120, fidelity: 'real',
+    pins: [],
+  },
+  'rfid-reader': {
+    type: 'rfid-reader', name: 'RFID RC522', w: 96, h: 110, fidelity: 'behavior',
+    pins: [
+      { id: 'SDA', label: 'S', dx: 0, dy: 20, side: 'l' }, { id: 'SCK', label: 'C', dx: 0, dy: 38, side: 'l' },
+      { id: 'MOSI', label: 'I', dx: 0, dy: 56, side: 'l' }, { id: 'MISO', label: 'O', dx: 0, dy: 74, side: 'l' },
+      { id: 'IRQ', label: 'Q', dx: 96, dy: 38, side: 'r' }, { id: 'GND', label: 'G', dx: 96, dy: 56, side: 'r', role: 'gnd' },
+      { id: 'RST', label: 'R', dx: 96, dy: 74, side: 'r' }, { id: '3V3', label: '3', dx: 96, dy: 92, side: 'r', role: 'pwr' },
+    ],
+  },
+  'rfid-card': {
+    type: 'rfid-card', name: 'Thẻ RFID', w: 84, h: 52, fidelity: 'behavior',
+    pins: [],
   },
   ldr: {
     type: 'ldr', name: 'Quang trở LDR', w: 56, h: 66, fidelity: 'behavior',
