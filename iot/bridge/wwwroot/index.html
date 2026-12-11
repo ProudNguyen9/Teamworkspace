@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DNTU IoT Lab — Giai đoạn 0: QEMU ESP32</title>
+<style>
+  :root {
+    --paper: #f7f3ea; --ink: #24262b; --red: #ab1f24; --red-dk: #8e191e;
+    --hair: #d8d0bf; --hi: #c8a13b;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body {
+    font-family: "Segoe UI", "Be Vietnam Pro", system-ui, sans-serif;
+    background: var(--paper); color: var(--ink); padding: 24px;
+  }
+  h1 { font-family: Georgia, serif; font-size: 22px; margin-bottom: 4px; }
+  .sub { font-size: 12.5px; opacity: .72; margin-bottom: 18px; }
+  .badge {
+    display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 3px;
+    border: 1px solid var(--hair); margin-left: 8px; vertical-align: middle;
+  }
+  .badge.on { background: #1e7d32; color: #fff; border-color: #1e7d32; }
+  .badge.off { background: #eee; }
+  .grid { display: flex; gap: 20px; flex-wrap: wrap; }
+  .card {
+    background: #fffdf8; border: 1px solid var(--hair); border-radius: 6px;
+    padding: 16px; box-shadow: 0 1px 0 rgba(36,38,43,.06);
+  }
+  .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--red); margin-bottom: 12px; }
+
+  /* Bảng chân ESP32 */
+  .pins { display: grid; grid-template-columns: repeat(8, 44px); gap: 6px; }
+  .pin {
+    width: 44px; height: 44px; border: 1px solid var(--hair); border-radius: 4px;
+    font-size: 10px; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; background: #fbf8f1; transition: background .12s;
+    user-select: none;
+  }
+  .pin .n { font-weight: 600; font-size: 12px; }
+  .pin.hi { background: #ffe9a8; border-color: var(--hi); }
+  .pin.out { box-shadow: inset 0 -3px 0 var(--red); }
+  .pin.sel { outline: 2px solid var(--red); }
+
+  /* LED hiển thị trên GPIO2 */
+  .ledrow { display: flex; align-items: center; gap: 14px; margin-top: 14px; }
+  .led {
+    width: 26px; height: 26px; border-radius: 50%;
+    border: 2px solid #b03030; background: #5c1a1a;
+    transition: all .05s;
+  }
+  .led.on {
+    background: #ff3b30; border-color: #ff6f66;
+    box-shadow: 0 0 18px 4px rgba(255,59,48,.55);
+  }
+  .btn {
+    font: inherit; font-size: 13px; padding: 8px 14px; border-radius: 4px;
+    border: 1px solid var(--red-dk); background: var(--red); color: #fff;
+    cursor: pointer;
+  }
+  .btn:active { background: var(--red-dk); transform: translateY(1px); }
+  .btn.ghost { background: transparent; color: var(--red-dk); }
+
+  /* Serial */
+  #ser {
+    width: 100%; height: 320px; background: #17181c; color: #d8d8d8;
+    font: 12px/1.5 Consolas, monospace; border-radius: 4px; border: 1px solid #000;
+    padding: 10px; overflow-y: auto; white-space: pre-wrap;
+  }
+  #ser .sys { color: #7aa2f7; }
+  .serin { display: flex; gap: 8px; margin-top: 8px; }
+  .serin input { flex: 1; font: 13px Consolas, monospace; padding: 7px 10px; border: 1px solid var(--hair); border-radius: 4px; }
+  .log { font: 11px Consolas, monospace; color: #666; margin-top: 8px; max-height: 90px; overflow-y: auto; }
+</style>
+</head>
+<body>
+  <h1>DNTU IoT Lab — Giai đoạn 0
+    <span id="emuBadge" class="badge off">QEMU: …</span>
+  </h1>
+  <div class="sub">Firmware Arduino thật → QEMU ESP32 (Docker) → pin socket → WebSocket → trang này</div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>Trạng thái chân GPIO (ESP32)</h2>
+      <div class="pins" id="pins"></div>
+      <div class="ledrow">
+        <div class="led" id="led2"></div>
+        <div>
+          <div style="font-size:13px;font-weight:600">LED trên GPIO2</div>
+          <div style="font-size:11px;opacity:.7">nhấp nháy theo firmware (500 ms)</div>
+        </div>
+      </div>
+      <div class="ledrow">
+        <button class="btn" id="btn23"
+          onmousedown="press(0)" onmouseup="press(1)" onmouseleave="up()"
+          ontouchstart="press(0)" ontouchend="press(1)">Giữ nút GPIO23</button>
+        <span style="font-size:11px;opacity:.7">INPUT_PULLUP — giữ để kéo xuống 0 (inject qua pin socket)</span>
+      </div>
+    </div>
+
+    <div class="card" style="flex:1;min-width:360px">
+      <h2>Serial Monitor (UART0 @115200)</h2>
+      <div id="ser"></div>
+      <div class="serin">
+        <input id="serIn" placeholder="Gửi tới firmware…" onkeydown="if(event.key==='Enter')sendSer()">
+        <button class="btn" onclick="sendSer()">Gửi</button>
+      </div>
+      <div class="log" id="evlog"></div>
+    </div>
+  </div>
+
+<script>
+const pinsEl = document.getElementById('pins');
+const led2 = document.getElementById('led2');
+const ser = document.getElementById('ser');
+const evlog = document.getElementById('evlog');
+const emuBadge = document.getElementById('emuBadge');
+const pinEls = [];
+const pinState = new Array(64).fill(0);
+
+for (let i = 0; i < 40; i++) {
+  const d = document.createElement('div');
+  d.className = 'pin';
+  d.innerHTML = `<span class="n">${i}</span><span class="lv">·</span>`;
+  if (i === 2 || i === 4) d.classList.add('sel');
+  pinsEl.appendChild(d);
+  pinEls[i] = d;
+}
+
+function log(t) {
+  const d = document.createElement('div');
+  d.textContent = new Date().toLocaleTimeString() + ' ' + t;
+  evlog.prepend(d);
+  while (evlog.children.length > 60) evlog.lastChild.remove();
+}
+
+function renderPin(p, v) {
+  if (!pinEls[p]) return;
+  pinEls[p].classList.toggle('hi', v === 1);
+  pinEls[p].querySelector('.lv').textContent = v ? '1' : '0';
+  if (p === 2) led2.classList.toggle('on', v === 1);
+}
+
+function appendSer(t) {
+  const s = document.createElement('span');
+  s.textContent = t;
+  ser.appendChild(s);
+  ser.scrollTop = ser.scrollHeight;
+  while (ser.children.length > 800) ser.firstChild.remove();
+}
+
+const ws = new WebSocket(`ws://${location.host}/ws`);
+ws.onmessage = ev => {
+  const m = JSON.parse(ev.data);
+  if (m.t === 'pin') { pinState[m.p] = m.v; renderPin(m.p, m.v); }
+  else if (m.t === 'state') { m.pins.forEach((v, i) => { pinState[i] = v; renderPin(i, v); }); }
+  else if (m.t === 'serial') appendSer(m.d);
+  else if (m.t === 'emu') {
+    emuBadge.textContent = m.up ? 'QEMU: đang chạy' : 'QEMU: mất kết nối';
+    emuBadge.className = 'badge ' + (m.up ? 'on' : 'off');
+    log(m.up ? 'Kết nối QEMU pin socket OK' : 'Mất kết nối QEMU — đang thử lại…');
+  }
+};
+ws.onclose = () => { emuBadge.textContent = 'WS đóng — tải lại trang'; emuBadge.className = 'badge off'; };
+
+async function press(level) {
+  const url = level ? '/api/pin/release' : '/api/pin';
+  await fetch(url, { method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ pin: 23, level }) });
+  log((level ? 'rel' : 'set') + ' 23' + (level ? '' : ' ' + level));
+}
+let released = false;
+async function up() { /* giữ trạng thái khi rời chuột nhưng chưa nhả */ }
+
+async function sendSer() {
+  const el = document.getElementById('serIn');
+  if (!el.value) return;
+  await fetch('/api/serial', { method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ data: el.value + '\n' }) });
+  el.value = '';
+}
+</script>
+</body>
+</html>
