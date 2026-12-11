@@ -1,5 +1,5 @@
 diff --git a/hw/gpio/esp32_gpio.c b/hw/gpio/esp32_gpio.c
-index 5e25782..0674ac0 100644
+index 5e25782..1a16f72 100644
 --- a/hw/gpio/esp32_gpio.c
 +++ b/hw/gpio/esp32_gpio.c
 @@ -10,6 +10,7 @@
@@ -10,12 +10,13 @@ index 5e25782..0674ac0 100644
  #include "qemu/error-report.h"
  #include "qapi/error.h"
  #include "hw/hw.h"
-@@ -17,9 +18,102 @@
+@@ -17,9 +18,142 @@
  #include "hw/registerfields.h"
  #include "hw/irq.h"
  #include "hw/qdev-properties.h"
 +#include "hw/qdev-properties-system.h"
  #include "hw/gpio/esp32_gpio.h"
++#include "qemu/timer.h"
  
 +/* Effective output level of a pin = (out & enable) for driven pins */
 +static uint64_t esp32_gpio_effective(Esp32GpioState *s)
@@ -31,9 +32,34 @@ index 5e25782..0674ac0 100644
 +    return (s->gpio_out & s->gpio_enable) | (undriven & ~s->gpio_enable);
 +}
 +
++static void esp32_gpio_usonic_cb(void *opaque)
++{
++    Esp32GpioState *s = ESP32_GPIO(opaque);
++
++    if (s->usonic_phase == 0) {
++        /* ECHO goes high, stays high for usonic_pulse_ns (real HC-SR04 timing) */
++        s->gpio_ext_set |= (1ULL << s->usonic_echo);
++        s->gpio_ext |= (1ULL << s->usonic_echo);
++        s->usonic_phase = 1;
++        timer_mod(s->usonic_tmr,
++                  qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + s->usonic_pulse_ns);
++    } else {
++        s->gpio_ext &= ~(1ULL << s->usonic_echo);
++        s->usonic_phase = 2;
++    }
++}
++
 +static void esp32_gpio_emit_changes(Esp32GpioState *s, uint64_t before, uint64_t after)
 +{
 +    uint64_t diff = (before ^ after) & ((s->num_gpios >= 64) ? ~0ULL : ((1ULL << s->num_gpios) - 1));
++
++    /* HC-SR04: TRIG 10us pulse ends (1->0) -> ECHO high ~250us later */
++    if (s->usonic_trig >= 0 && diff &&
++        ((before >> s->usonic_trig) & 1) && !((after >> s->usonic_trig) & 1)) {
++        s->usonic_phase = 0;
++        timer_mod(s->usonic_tmr,
++                  qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + 250000);
++    }
 +
 +    if (!diff || !qemu_chr_fe_backend_connected(&s->pin_chr)) {
 +        return;
@@ -79,6 +105,20 @@ index 5e25782..0674ac0 100644
 +        s->gpio_ext_set &= ~(1ULL << pin);
 +    } else if (!strncmp(line, "dump", 4)) {
 +        esp32_gpio_emit_state(s);
++    } else {
++        int trig, echo, pulse_us;
++        if (sscanf(line, "usonic %d %d %d", &trig, &echo, &pulse_us) == 3) {
++            /* usonic <trig> <echo> <pulse_us> — enable HC-SR04 emulation */
++            if (trig >= 0 && trig < s->num_gpios && echo >= 0 && echo < s->num_gpios) {
++                s->usonic_trig = trig;
++                s->usonic_echo = echo;
++                s->usonic_pulse_ns = (int64_t)pulse_us * 1000;
++                qemu_chr_fe_printf(&s->pin_chr, "usonic %d %d %d\n", trig, echo, pulse_us);
++            }
++        } else if (!strncmp(line, "usonic off", 10)) {
++            s->usonic_trig = -1;
++            timer_del(s->usonic_tmr);
++        }
 +    }
 +}
  
@@ -113,7 +153,7 @@ index 5e25782..0674ac0 100644
  
  static uint64_t esp32_gpio_read(void *opaque, hwaddr addr, unsigned int size)
  {
-@@ -29,13 +123,17 @@ static uint64_t esp32_gpio_read(void *opaque, hwaddr addr, unsigned int size)
+@@ -29,13 +163,17 @@ static uint64_t esp32_gpio_read(void *opaque, hwaddr addr, unsigned int size)
      if (addr == s->strap_offset) {
          r = s->strap_mode;
      } else if (s->out_off && addr == s->out_off) {
@@ -136,7 +176,7 @@ index 5e25782..0674ac0 100644
      }
  
      return r;
-@@ -45,20 +143,35 @@ static void esp32_gpio_write(void *opaque, hwaddr addr,
+@@ -45,20 +183,35 @@ static void esp32_gpio_write(void *opaque, hwaddr addr,
                         uint64_t value, unsigned int size)
  {
      Esp32GpioState *s = ESP32_GPIO(opaque);
@@ -176,7 +216,7 @@ index 5e25782..0674ac0 100644
  }
  
  static const MemoryRegionOps gpio_ops = {
-@@ -67,11 +180,28 @@ static const MemoryRegionOps gpio_ops = {
+@@ -67,11 +220,28 @@ static const MemoryRegionOps gpio_ops = {
      .endianness = DEVICE_LITTLE_ENDIAN,
  };
  
@@ -207,7 +247,7 @@ index 5e25782..0674ac0 100644
          return s->iomux_regs[pin];
      }
      return 0;
-@@ -81,13 +211,13 @@ static void esp32_iomux_write(void *opaque, hwaddr addr,
+@@ -81,13 +251,13 @@ static void esp32_iomux_write(void *opaque, hwaddr addr,
                                uint64_t value, unsigned int size)
  {
      Esp32GpioState *s = ESP32_GPIO(opaque);
@@ -225,7 +265,7 @@ index 5e25782..0674ac0 100644
          }
      }
  }
-@@ -100,10 +230,27 @@ static const MemoryRegionOps iomux_ops = {
+@@ -100,10 +270,32 @@ static const MemoryRegionOps iomux_ops = {
  
  static void esp32_gpio_reset_hold(Object *obj, ResetType type)
  {
@@ -238,6 +278,8 @@ index 5e25782..0674ac0 100644
 +    s->gpio_ext = 0;
 +    s->gpio_ext_set = 0;
 +    s->pin_rx_len = 0;
++    s->usonic_trig = -1;
++    timer_del(s->usonic_tmr);
 +    s->strap_mode = strap;
  }
  
@@ -250,10 +292,13 @@ index 5e25782..0674ac0 100644
 +                             esp32_gpio_pin_receive,
 +                             esp32_gpio_pin_event,
 +                             NULL, s, NULL, true);
++
++    s->usonic_trig = -1;
++    s->usonic_tmr = timer_new_ns(QEMU_CLOCK_VIRTUAL, esp32_gpio_usonic_cb, s);
  }
  
  static void esp32_gpio_init(Object *obj)
-@@ -130,6 +277,8 @@ static Property esp32_gpio_properties[] = {
+@@ -130,6 +322,8 @@ static Property esp32_gpio_properties[] = {
      /* The strap_mode needs to be explicitly set in the instance init, thus, set
       * the default value to 0. */
      DEFINE_PROP_UINT32("strap_mode", Esp32GpioState, strap_mode, 0),
@@ -308,7 +353,7 @@ index c3cf32e..adcb3fa 100644
      object_initialize_child(obj, "dport", &s->dport, TYPE_ESP32_DPORT);
  
 diff --git a/include/hw/gpio/esp32_gpio.h b/include/hw/gpio/esp32_gpio.h
-index 39d8733..bed8cac 100644
+index 39d8733..bfd598f 100644
 --- a/include/hw/gpio/esp32_gpio.h
 +++ b/include/hw/gpio/esp32_gpio.h
 @@ -3,6 +3,7 @@
@@ -319,7 +364,7 @@ index 39d8733..bed8cac 100644
  
  #define TYPE_ESP32_GPIO "esp32.gpio"
  #define ESP32_GPIO(obj)             OBJECT_CHECK(Esp32GpioState, (obj), TYPE_ESP32_GPIO)
-@@ -29,17 +30,31 @@ typedef struct Esp32GpioState {
+@@ -29,17 +30,38 @@ typedef struct Esp32GpioState {
      uint32_t strap_mode;
      uint32_t strap_offset;
  
@@ -352,6 +397,13 @@ index 39d8733..bed8cac 100644
 +    uint64_t gpio_ext_set;  /* pins driven externally (1 = ext overrides pullup) */
 +    char pin_rx_buf[48];
 +    int pin_rx_len;
++
++    /* HC-SR04 ultrasonic emulation: trig falling edge -> echo pulse on timer */
++    QEMUTimer *usonic_tmr;
++    int usonic_trig;        /* -1 = disabled */
++    int usonic_echo;
++    int64_t usonic_pulse_ns;
++    int usonic_phase;
  
      /* IO_MUX state */
      uint32_t iomux_regs[ESP_GPIO_MAX_PINS];

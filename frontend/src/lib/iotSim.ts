@@ -30,6 +30,11 @@ export class IotSimClient {
       await this.conn.invoke('SetPin', sessionId, pin, level).catch(() => {})
   }
 
+  async pinCommand(sessionId: string, command: string) {
+    if (this.conn?.state === signalR.HubConnectionState.Connected)
+      await this.conn.invoke('PinCommand', sessionId, command).catch(() => {})
+  }
+
   async writeSerial(sessionId: string, data: string) {
     if (this.conn?.state === signalR.HubConnectionState.Connected)
       await this.conn.invoke('WriteSerial', sessionId, data).catch(() => {})

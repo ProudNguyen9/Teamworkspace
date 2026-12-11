@@ -13,6 +13,7 @@ public sealed record SimStartResponse(Guid SessionId, string Status);
 public sealed record SimStatusResponse(Guid SessionId, string Status, string? Error, DateTimeOffset CreatedAt);
 public sealed record PinInjectRequest(int Pin, int? Level = null);
 public sealed record SerialWriteRequest(string Data);
+public sealed record PinCommandRequest(string Command);
 
 public sealed partial class IotLabModule
 {
@@ -86,6 +87,14 @@ public sealed partial class IotLabModule
             if (s is null || s.OwnerId != me.RequiredUserId) throw ApiException.NotFound("Phiên mô phỏng không tồn tại.");
             if (r.Pin is < 0 or > 39) throw ApiException.BadRequest("Chân GPIO hợp lệ: 0–39.");
             await sim.InjectPinAsync(sid, r.Pin, r.Level, ct);
+            return TypedResults.NoContent();
+        });
+
+        sg.MapPost("/{sid:guid}/cmd", async (Guid sid, PinCommandRequest r, ICurrentUser me, SimManager sim, CancellationToken ct) =>
+        {
+            var s = sim.Get(sid);
+            if (s is null || s.OwnerId != me.RequiredUserId) throw ApiException.NotFound("Phiên mô phỏng không tồn tại.");
+            await sim.PinCommandAsync(sid, r.Command, ct);
             return TypedResults.NoContent();
         });
 

@@ -89,6 +89,75 @@ export const PART_DEFS: Record<string, PartDef> = {
       { id: 'C3', label: 'C3', dx: 168, dy: 80, side: 'r' }, { id: 'C4', label: 'C4', dx: 168, dy: 105, side: 'r' },
     ],
   },
+  'rgb-led': {
+    type: 'rgb-led', name: 'LED RGB', w: 80, h: 60, fidelity: 'real',
+    pins: [
+      { id: 'R', label: 'R', dx: 10, dy: 58, side: 'b' },
+      { id: 'G', label: 'G', dx: 30, dy: 58, side: 'b' },
+      { id: 'B', label: 'B', dx: 50, dy: 58, side: 'b' },
+      { id: 'C', label: '−', dx: 70, dy: 58, side: 'b', role: 'gnd' },
+    ],
+  },
+  'seg7': {
+    type: 'seg7', name: '7 đoạn', w: 74, h: 110, fidelity: 'real',
+    pins: [
+      { id: 'A', label: 'a', dx: 0, dy: 20, side: 'l' }, { id: 'B', label: 'b', dx: 0, dy: 38, side: 'l' },
+      { id: 'C', label: 'c', dx: 0, dy: 56, side: 'l' }, { id: 'D', label: 'd', dx: 0, dy: 74, side: 'l' },
+      { id: 'E', label: 'e', dx: 74, dy: 20, side: 'r' }, { id: 'F', label: 'f', dx: 74, dy: 38, side: 'r' },
+      { id: 'G', label: 'g', dx: 74, dy: 56, side: 'r' }, { id: 'COM', label: '−', dx: 74, dy: 74, side: 'r', role: 'gnd' },
+    ],
+  },
+  pir: {
+    type: 'pir', name: 'PIR chuyển động', w: 70, h: 74, fidelity: 'real',
+    pins: [
+      { id: 'VCC', label: 'V', dx: 16, dy: 72, side: 'b', role: 'pwr' },
+      { id: 'OUT', label: 'O', dx: 35, dy: 72, side: 'b' },
+      { id: 'GND', label: 'G', dx: 54, dy: 72, side: 'b', role: 'gnd' },
+    ],
+  },
+  relay: {
+    type: 'relay', name: 'Relay 1 kênh', w: 92, h: 60, fidelity: 'real',
+    pins: [
+      { id: 'IN', label: 'IN', dx: 0, dy: 30, side: 'l' },
+      { id: 'VCC', label: 'V', dx: 46, dy: 58, side: 'b', role: 'pwr' },
+      { id: 'GND', label: 'G', dx: 70, dy: 58, side: 'b', role: 'gnd' },
+      { id: 'NO', label: 'NO', dx: 92, dy: 16, side: 'r' },
+      { id: 'COM', label: 'C', dx: 92, dy: 30, side: 'r' },
+      { id: 'NC', label: 'NC', dx: 92, dy: 44, side: 'r' },
+    ],
+  },
+  'dc-motor': {
+    type: 'dc-motor', name: 'Động cơ DC', w: 84, h: 74, fidelity: 'behavior',
+    pins: [
+      { id: 'IN1', label: 'IN1', dx: 0, dy: 22, side: 'l' },
+      { id: 'IN2', label: 'IN2', dx: 0, dy: 40, side: 'l' },
+      { id: 'EN', label: 'EN', dx: 0, dy: 58, side: 'l' },
+    ],
+  },
+  ultrasonic: {
+    type: 'ultrasonic', name: 'HC-SR04', w: 96, h: 56, fidelity: 'real',
+    pins: [
+      { id: 'VCC', label: 'V', dx: 12, dy: 54, side: 'b', role: 'pwr' },
+      { id: 'TRIG', label: 'T', dx: 36, dy: 54, side: 'b' },
+      { id: 'ECHO', label: 'E', dx: 60, dy: 54, side: 'b' },
+      { id: 'GND', label: 'G', dx: 84, dy: 54, side: 'b', role: 'gnd' },
+    ],
+  },
+  ldr: {
+    type: 'ldr', name: 'Quang trở LDR', w: 56, h: 66, fidelity: 'behavior',
+    pins: [
+      { id: '1', label: '1', dx: 18, dy: 64, side: 'b' },
+      { id: '2', label: '2', dx: 38, dy: 64, side: 'b' },
+    ],
+  },
+  pot: {
+    type: 'pot', name: 'Biến trở', w: 56, h: 60, fidelity: 'behavior',
+    pins: [
+      { id: '1', label: '1', dx: 10, dy: 58, side: 'b' },
+      { id: 'W', label: 'W', dx: 28, dy: 58, side: 'b' },
+      { id: '3', label: '3', dx: 46, dy: 58, side: 'b' },
+    ],
+  },
 }
 
 export function partDef(p: CircuitPart): PartDef {

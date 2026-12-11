@@ -196,6 +196,21 @@ public sealed partial class SimManager(DockerCli docker, IHubContext<IotSimHub> 
         finally { s.InjectLock.Release(); }
     }
 
+    /// <summary>Lệnh text thô tới pin socket (vd: "usonic 5 18 3480"). Chỉ cho phép
+    /// lệnh đọc/cấu hình, không ký tự điều khiển.</summary>
+    public async Task PinCommandAsync(Guid sid, string command, CancellationToken ct)
+    {
+        var s = Get(sid) ?? throw ApiException.NotFound("Phiên mô phỏng không tồn tại hoặc đã đóng.");
+        if (s.PinWriter is null) throw ApiException.BadRequest("QEMU chưa sẵn sàng nhận lệnh pin.");
+        if (string.IsNullOrWhiteSpace(command) || command.Length > 80 ||
+            command.Any(c => c < 32 || c == 127))
+            throw ApiException.BadRequest("Lệnh pin không hợp lệ.");
+        s.LastActivity = DateTimeOffset.UtcNow;
+        await s.InjectLock.WaitAsync(ct);
+        try { await s.PinWriter.WriteLineAsync(command); }
+        finally { s.InjectLock.Release(); }
+    }
+
     public async Task WriteSerialAsync(Guid sid, string data, CancellationToken ct)
     {
         var s = Get(sid) ?? throw ApiException.NotFound("Phiên mô phỏng không tồn tại hoặc đã đóng.");

@@ -32,6 +32,16 @@ public sealed class IotSimHub(SimManager sim) : Hub
         await sim.InjectPinAsync(sid, pin, level, Context.ConnectionAborted);
     }
 
+    /// <summary>Lệnh cấu hình pin socket (vd: "usonic 5 18 3480"). Chỉ cho phép tiền tố an toàn.</summary>
+    public async Task PinCommand(string sessionId, string command)
+    {
+        if (!Guid.TryParse(sessionId, out var sid)) return;
+        var s = sim.Get(sid);
+        if (s is null || s.OwnerId != UserId) return;
+        if (!command.StartsWith("usonic ", StringComparison.Ordinal) && command != "usonic off" && command != "dump") return;
+        await sim.PinCommandAsync(sid, command, Context.ConnectionAborted);
+    }
+
     /// <summary>Ghi bytes vào UART0 của firmware.</summary>
     public async Task WriteSerial(string sessionId, string data)
     {

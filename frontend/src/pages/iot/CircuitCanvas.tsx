@@ -233,6 +233,167 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     )
   }
 
+  function renderRgbLed(part: CircuitPart) {
+    const r = netLevel({ part: part.id, pin: 'R' }) === 1
+    const g = netLevel({ part: part.id, pin: 'G' }) === 1
+    const b = netLevel({ part: part.id, pin: 'B' }) === 1
+    const on = running && (r || g || b)
+    const fill = on ? `rgb(${r ? 244 : 30},${g ? 200 : 30},${b ? 236 : 60})` : '#3a3f47'
+    return (
+      <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
+        {on && <circle cx={part.x + 40} cy={part.y + 20} r={26} fill={fill} opacity={0.25} />}
+        {[10, 30, 50, 70].map((dx, i) => <line key={i} x1={part.x + dx} y1={part.y + 42} x2={part.x + dx} y2={part.y + 58} stroke="#8a8f98" strokeWidth={2} />)}
+        <circle cx={part.x + 40} cy={part.y + 22} r={19} fill={fill} stroke={on ? fill : '#4a4f57'} strokeWidth={1.4} />
+        <text x={part.x + 40} y={part.y + 26} textAnchor="middle" fontSize={8} fill={on ? '#1c1f26' : '#8a8f98'} fontWeight={700}>RGB</text>
+        {renderPins(part)}
+      </g>
+    )
+  }
+
+  // vị trí 7 đoạn trong khung 74x110: a,b,c,d,e,f,g → [x1,y1,x2,y2]
+  const SEGS: [number, number, number, number][] = [
+    [14, 12, 50, 12], [54, 16, 54, 48], [54, 62, 54, 98], [14, 102, 50, 102],
+    [10, 62, 10, 98], [10, 16, 10, 48], [14, 55, 50, 55],
+  ]
+  function renderSeg7(part: CircuitPart) {
+    const lit = running ? ['A', 'B', 'C', 'D', 'E', 'F', 'G'].map(p => netLevel({ part: part.id, pin: p }) === 1) : Array(7).fill(false)
+    return (
+      <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
+        <rect x={part.x + 6} y={part.y + 6} width={62} height={100} rx={5} fill="#16181d" stroke="#4a4f57" strokeWidth={1.2} />
+        {SEGS.map(([x1, y1, x2, y2], i) => (
+          <line key={i} x1={part.x + x1} y1={part.y + y1} x2={part.x + x2} y2={part.y + y2}
+            stroke={lit[i] ? '#f43f5e' : '#2c313a'} strokeWidth={5} strokeLinecap="round" />
+        ))}
+        {renderPins(part)}
+      </g>
+    )
+  }
+
+  function renderPir(part: CircuitPart) {
+    const gpio = boardGpioFor(nets, { part: part.id, pin: 'OUT' })
+    const active = !!pirBusy[part.id]
+    return (
+      <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
+        <rect x={part.x + 5} y={part.y + 30} width={60} height={34} rx={3} fill="#2c313a" stroke="#4a4f57" />
+        <g transform={`translate(${part.x + 35},${part.y + 20})`}
+          onPointerDown={e => {
+            e.stopPropagation()
+            if (gpio == null || !running) return
+            onInjectPin(gpio, 1)
+            setPirBusy(m => ({ ...m, [part.id]: true }))
+            setTimeout(() => { onInjectPin(gpio, 0); setPirBusy(m => ({ ...m, [part.id]: false })) }, 2500)
+          }}
+          style={{ cursor: 'pointer' }}>
+          <circle r={16} fill={active ? '#f5a524' : '#d5d8de'} stroke={active ? '#f5a524' : '#9aa0a8'} strokeWidth={1.5} />
+          <circle cx={-5} cy={-3} r={4} fill="#1c1f26" opacity={0.35} />
+          <circle cx={5} cy={-3} r={4} fill="#1c1f26" opacity={0.35} />
+          <title>PIR — nhấn để giả lập chuyển động (OUT=HIGH ~2.5s)</title>
+        </g>
+        <text x={part.x + 35} y={part.y + 56} textAnchor="middle" fontSize={6.5} fill="#6b7280">PIR{gpio != null ? `→GPIO${gpio}` : ''}</text>
+        {renderPins(part)}
+      </g>
+    )
+  }
+
+  const [pirBusy, setPirBusy] = useState<Record<string, boolean>>({})
+
+  function renderRelay(part: CircuitPart) {
+    const on = running && netLevel({ part: part.id, pin: 'IN' }) === 1
+    return (
+      <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
+        <rect x={part.x + 4} y={part.y + 4} width={84} height={48} rx={5} fill="#1f4e79" stroke="#3a6ea5" strokeWidth={1.2} />
+        <rect x={part.x + 12} y={part.y + 14} width={30} height={28} rx={2} fill={on ? '#f5a524' : '#2a5f8f'} stroke="#3a6ea5" />
+        {/* tiếp điểm: COM nối NC (off) hay NO (on) */}
+        <line x1={part.x + 52} y1={part.y + 30} x2={part.x + (on ? 76 : 76)} y2={part.y + (on ? 16 : 44)} stroke="#d5d8de" strokeWidth={2.4} />
+        <circle cx={part.x + 76} cy={part.y + 16} r={2.6} fill={on ? '#22c55e' : '#4a4f57'} />
+        <circle cx={part.x + 76} cy={part.y + 30} r={2.6} fill="#9aa0a8" />
+        <circle cx={part.x + 76} cy={part.y + 44} r={2.6} fill={on ? '#4a4f57' : '#22c55e'} />
+        <text x={part.x + 46} y={part.y + 52} textAnchor="middle" fontSize={6.5} fill="#b8c9dd">RELAY {on ? 'ON' : ''}</text>
+        {renderPins(part)}
+      </g>
+    )
+  }
+
+  function renderDcMotor(part: CircuitPart) {
+    const in1 = netLevel({ part: part.id, pin: 'IN1' }) === 1
+    const in2 = netLevel({ part: part.id, pin: 'IN2' }) === 1
+    const en = netLevel({ part: part.id, pin: 'EN' }) !== 0
+    const spin = running && en && (in1 !== in2)
+    const dir = in1 ? '→' : '←'
+    return (
+      <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
+        <circle cx={part.x + 56} cy={part.y + 30} r={26} fill="#2c313a" stroke={spin ? '#00a57d' : '#4a4f57'} strokeWidth={spin ? 2.5 : 1.2} />
+        <text x={part.x + 56} y={part.y + 35} textAnchor="middle" fontSize={14} fill={spin ? '#00a57d' : '#6b7280'}>
+          {spin ? dir : 'M'}
+        </text>
+        <text x={part.x + 56} y={part.y + 66} textAnchor="middle" fontSize={6.5} fill="#6b7280">
+          DC {!en ? '· EN off' : in1 === in2 ? '· hãm' : '· quay'}
+        </text>
+        {renderPins(part)}
+      </g>
+    )
+  }
+
+  function renderUltrasonic(part: CircuitPart) {
+    const dist = Number(part.props.distance ?? 40)
+    return (
+      <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
+        <rect x={part.x + 2} y={part.y + 4} width={92} height={44} rx={4} fill="#1f4e79" stroke="#3a6ea5" strokeWidth={1.2} />
+        <circle cx={part.x + 22} cy={part.y + 26} r={13} fill="#b8c9dd" stroke="#3a6ea5" />
+        <circle cx={part.x + 22} cy={part.y + 26} r={8} fill="#2a5f8f" />
+        <circle cx={part.x + 74} cy={part.y + 26} r={13} fill="#b8c9dd" stroke="#3a6ea5" />
+        <circle cx={part.x + 74} cy={part.y + 26} r={8} fill="#2a5f8f" />
+        <foreignObject x={part.x + 26} y={part.y + 2} width={44} height={20}>
+          <input type="range" min={2} max={200} value={dist} title={`${dist} cm`}
+            onPointerDown={e => e.stopPropagation()}
+            onChange={e => onChange({ ...doc, parts: doc.parts.map(q => q.id === part.id ? { ...q, props: { ...q.props, distance: Number(e.target.value) } } : q) })}
+            style={{ width: 42, height: 8, accentColor: '#ab1f24' }} />
+        </foreignObject>
+        <text x={part.x + 48} y={part.y + 44} textAnchor="middle" fontSize={7} fill="#b8c9dd">{dist}cm</text>
+        {renderPins(part)}
+      </g>
+    )
+  }
+
+  function renderLdr(part: CircuitPart) {
+    const lux = Number(part.props.lux ?? 500)
+    return (
+      <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
+        <circle cx={part.x + 28} cy={part.y + 20} r={16} fill="#8e5b32" stroke="#5b3a1e" strokeWidth={1.4} />
+        <path d={`M ${part.x + 18} ${part.y + 14} q 10 -6 20 0 q -10 6 -20 0`} fill="none" stroke="#f5a524" strokeWidth={1.6} />
+        <foreignObject x={part.x + 2} y={part.y + 38} width={52} height={18}>
+          <input type="range" min={0} max={1000} value={lux} title={`${lux} lux (hành vi — QEMU thiếu ADC)`}
+            onPointerDown={e => e.stopPropagation()}
+            onChange={e => onChange({ ...doc, parts: doc.parts.map(q => q.id === part.id ? { ...q, props: { ...q.props, lux: Number(e.target.value) } } : q) })}
+            style={{ width: 50, height: 8, accentColor: '#ab1f24' }} />
+        </foreignObject>
+        <text x={part.x + 28} y={part.y + 55} textAnchor="middle" fontSize={6.5} fill="#6b7280">LDR {lux}lx·hành vi</text>
+        {renderPins(part)}
+      </g>
+    )
+  }
+
+  function renderPot(part: CircuitPart) {
+    const v = Number(part.props.value ?? 50)
+    return (
+      <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
+        <circle cx={part.x + 28} cy={part.y + 20} r={17} fill="#2c313a" stroke="#4a4f57" strokeWidth={1.4} />
+        <line x1={part.x + 28} y1={part.y + 20}
+          x2={part.x + 28 + 12 * Math.cos((v / 100) * Math.PI * 1.5 - Math.PI * 0.75)}
+          y2={part.y + 20 + 12 * Math.sin((v / 100) * Math.PI * 1.5 - Math.PI * 0.75)}
+          stroke="#f5a524" strokeWidth={2.4} strokeLinecap="round" />
+        <foreignObject x={part.x + 2} y={part.y + 38} width={52} height={18}>
+          <input type="range" min={0} max={100} value={v} title={`${v}% (hành vi — QEMU thiếu ADC)`}
+            onPointerDown={e => e.stopPropagation()}
+            onChange={e => onChange({ ...doc, parts: doc.parts.map(q => q.id === part.id ? { ...q, props: { ...q.props, value: Number(e.target.value) } } : q) })}
+            style={{ width: 50, height: 8, accentColor: '#ab1f24' }} />
+        </foreignObject>
+        <text x={part.x + 28} y={part.y + 56} textAnchor="middle" fontSize={6.5} fill="#6b7280">POT {v}%·hành vi</text>
+        {renderPins(part)}
+      </g>
+    )
+  }
+
   const KEYS = ['1', '2', '3', 'A', '4', '5', '6', 'B', '7', '8', '9', 'C', '*', '0', '#', 'D']
   function renderKeypad(part: CircuitPart) {
     const pressedKey = keyDown[part.id]
@@ -268,6 +429,14 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
       case 'buzzer': return renderBuzzer(part)
       case 'servo': return renderServo(part)
       case 'keypad': return renderKeypad(part)
+      case 'rgb-led': return renderRgbLed(part)
+      case 'seg7': return renderSeg7(part)
+      case 'pir': return renderPir(part)
+      case 'relay': return renderRelay(part)
+      case 'dc-motor': return renderDcMotor(part)
+      case 'ultrasonic': return renderUltrasonic(part)
+      case 'ldr': return renderLdr(part)
+      case 'pot': return renderPot(part)
       default:
         return (
           <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)}>

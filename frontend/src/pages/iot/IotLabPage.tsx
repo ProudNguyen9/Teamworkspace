@@ -10,16 +10,25 @@ import { IotSimClient, type SimEventKind } from '../../lib/iotSim'
 import { CircuitCanvas } from './CircuitCanvas'
 import { SketchEditor } from './SketchEditor'
 import { boardGpioFor, buildNets, newId, parseCircuit, type CircuitDoc } from './iotModel'
+import { IOT_LABS } from './iotLabs'
 
 type SimStatus = 'idle' | 'building' | 'running' | 'failed' | 'stopped'
 interface HeldKey { part: string; rowGpio: number; colGpio: number }
 
-const PALETTE: { type: string; name: string }[] = [
+const PALETTE: { type: string; name: string; badge?: string }[] = [
   { type: 'led', name: 'LED' },
+  { type: 'rgb-led', name: 'LED RGB' },
+  { type: 'seg7', name: 'LED 7 đoạn' },
   { type: 'button', name: 'Nút bấm' },
-  { type: 'buzzer', name: 'Còi' },
-  { type: 'servo', name: 'Servo' },
   { type: 'keypad', name: 'Keypad 4×4' },
+  { type: 'buzzer', name: 'Còi', badge: 'hành vi' },
+  { type: 'servo', name: 'Servo', badge: 'hành vi' },
+  { type: 'relay', name: 'Relay' },
+  { type: 'pir', name: 'PIR chuyển động' },
+  { type: 'ultrasonic', name: 'Siêu âm HC-SR04' },
+  { type: 'dc-motor', name: 'Động cơ DC', badge: 'hành vi' },
+  { type: 'ldr', name: 'Quang trở', badge: 'hành vi' },
+  { type: 'pot', name: 'Biến trở', badge: 'hành vi' },
 ]
 
 const STATUS_LABEL: Record<SimStatus, { text: string; cls: string }> = {
@@ -47,6 +56,8 @@ export function IotLabPage() {
   const [panel, setPanel] = useState<'serial' | 'build' | 'pins'>('serial')
   const [serialIn, setSerialIn] = useState('')
   const [busy, setBusy] = useState(false)
+  const circuitRef = useRef<CircuitDoc>(circuit)
+  circuitRef.current = circuit
 
   const sim = useRef(new IotSimClient())
   const sidRef = useRef<string | null>(null)
@@ -55,6 +66,8 @@ export function IotLabPage() {
   const serialEnd = useRef<HTMLDivElement>(null)
 
   const nets = useMemo(() => buildNets(circuit), [circuit])
+  const netsRef = useRef(nets)
+  netsRef.current = nets
 
   // ---------- tải tài liệu IoT ----------
   const { data: doc, isLoading } = useQuery({
@@ -127,6 +140,21 @@ export function IotLabPage() {
 
   useEffect(() => { serialEnd.current?.scrollIntoView({ behavior: 'auto' }) }, [serial])
 
+  // HC-SR04: khi sim chạy, cấu hình QEMU bắt TRIG rơi → phát ECHO đúng µs ảo
+  // (lệnh "usonic <trig> <echo> <pulse_us>" — pulse_us = khoảng cách cm × 58).
+  // QEMU chỉ theo 1 cặp TRIG/ECHO → cảm biến đầu tiên trong mạch được dùng.
+  useEffect(() => {
+    const sid = sidRef.current
+    if (status !== 'running' || !sid) return
+    const us = circuit.parts.find(p => p.type === 'ultrasonic')
+    if (!us) { void sim.current.pinCommand(sid, 'usonic off'); return }
+    const trig = boardGpioFor(nets, { part: us.id, pin: 'TRIG' })
+    const echo = boardGpioFor(nets, { part: us.id, pin: 'ECHO' })
+    if (trig == null || echo == null) return
+    const us2 = Math.round(Math.max(1, Number(us.props.distance ?? 40)) * 58)
+    void sim.current.pinCommand(sid, `usonic ${trig} ${echo} ${us2}`)
+  }, [status, circuit, nets])
+
   // ---------- hành động ----------
   async function save() {
     setBusy(true)
@@ -182,6 +210,15 @@ export function IotLabPage() {
     }
   }
 
+  function loadLab(id: string) {
+    const lab = IOT_LABS.find(l => l.id === id)
+    if (!lab) return
+    setSketch(lab.sketch)
+    setCircuit(parseCircuit(lab.circuit))
+    setDirty(true)
+    toast.ok(`Đã nạp ${lab.name}.`)
+  }
+
   function addPart(type: string) {
     const cx = 60 + Math.random() * 400, cy = 60 + Math.random() * 200
     setCircuit(d => ({ ...d, parts: [...d.parts, { id: newId(type.slice(0, 3)), type, x: Math.round(cx / 8) * 8, y: Math.round(cy / 8) * 8, props: type === 'led' ? { color: 'red' } : {} }] }))
@@ -220,6 +257,12 @@ export function IotLabPage() {
         <span className="rounded-md border border-dntu-200 bg-dntu-50 px-1.5 py-0.5 text-[11px] font-medium text-dntu-700 dark:border-dntu-800 dark:bg-dntu-950 dark:text-dntu-300">IoT Lab</span>
         <span className={cx('rounded-md px-2 py-0.5 text-[11.5px] font-medium', st.cls)}>{st.text}</span>
         <div className="ml-auto flex items-center gap-2">
+          <select className="input input-sm w-auto text-[12px]" defaultValue=""
+            onChange={e => { if (e.target.value) loadLab(e.target.value); e.target.value = '' }}
+            title="Nạp bài lab mẫu (sketch + mạch)">
+            <option value="" disabled>Bài lab mẫu…</option>
+            {IOT_LABS.map(l => <option key={l.id} value={l.id} title={l.desc}>{l.name}</option>)}
+          </select>
           <button className="btn btn-outline btn-sm" onClick={save} disabled={busy || !dirty}>
             <Save size={14} /> Lưu{dirty ? ' •' : ''}
           </button>
@@ -243,6 +286,7 @@ export function IotLabPage() {
             <button key={p.type} onClick={() => addPart(p.type)}
               className="flex w-full items-center gap-2 rounded-lg border border-app px-2.5 py-2 text-left text-[12.5px] text-1 hover:border-dntu-400 hover:bg-dntu-50 dark:hover:bg-dntu-950">
               <Plus size={13} className="text-3" /> {p.name}
+              {p.badge && <span className="ml-auto rounded bg-amber-100 px-1 text-[9.5px] text-amber-700 dark:bg-amber-950 dark:text-amber-300">hành vi</span>}
             </button>
           ))}
           <div className="mt-3 rounded-lg border border-dashed border-app p-2 text-[11px] leading-relaxed text-3">

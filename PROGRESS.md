@@ -1,8 +1,8 @@
 # PROGRESS — Module "IoT Thực hành" (theo PROMPT_IOT.md)
 
 ## Trạng thái tổng
-- Đang ở: **Giai đoạn 1 — HOÀN THÀNH** (đã kiểm chứng end-to-end qua UI thật), sẵn sàng sang Giai đoạn 2
-- Cập nhật lần cuối: 2026-12-11 — sau khi verify E2E Playwright + chụp bằng chứng
+- Đang ở: **Giai đoạn 2 — HOÀN THÀNH** (linh kiện mới + ultrasonic giao thức thật trong QEMU + bài lab presets), sẵn sàng sang Giai đoạn 3
+- Cập nhật lần cuối: 2026-12-11 — sau khi verify E2E Lab 3 (khoảng cách ~60.4-61.2cm vs slider 60cm, QEMU timer ảo)
 
 ## Môi trường đã khảo sát
 - Docker Desktop 29.4.0 (Linux containers) — OK
@@ -85,5 +85,32 @@ Môi trường test: API bản mới chạy trên `:5216` (build ra `D:\temp\api
 | Servo | hành vi — horn quay theo mức chân (LEDC không route ra GPIO) |
 | Keypad 4×4 | thật logic — giả lập nối hàng↔cột theo mức cột firmware đang lái |
 
+## Giai đoạn 2 — KẾT QUẢ KIỂM CHỨNG (đã chạy thật)
+| Mục | Kết quả | Bằng chứng |
+|---|---|---|
+| Linh kiện mới | LED RGB, 7 đoạn, PIR, relay, động cơ DC, HC-SR04, LDR, biến trở — render SVG + palette + badge mức thật/hành vi | CircuitCanvas.tsx, iotModel.ts |
+| Ultrasonic TRIG→ECHO | Patch QEMU: lệnh `usonic <trig> <echo> <pulse_us>` — firmware kéo TRIG 10µs → cạnh xuống → `QEMUTimer` (virtual clock) lái ECHO high đúng pulse_us → `pulseIn` đo được. Độ trễ host KHÔNG tham gia timing | `iot-sim` image rebuild, E2E lab3 |
+| E2E Lab 3 | Playwright: nạp lab → biên dịch → QEMU chạy → serial `Khoang cach: 60.3–61.2 cm` (slider 60cm, echo ~3495–3550µs ≈ 3480 lý thuyết) | `iot/evidence-phase2-ultrasonic.png`, `iot/evidence-phase2-lab3-circuit.png` |
+| Bài lab mẫu | dropdown "Bài lab mẫu" nạp sketch+circuit: Lab1 blink, Lab2 nút+LED, Lab3 ultrasonic, Lab4 PIR | `iotLabs.ts` |
+| Backend | hub `PinCommand` + REST `POST /{sid}/cmd` (whitelist `usonic`/`dump`, chống control chars) | IotSimHub.cs, IotEndpoints.cs |
+| Tests/build | `dotnet test --no-build` 17/17 · `npm run build` PASS | CI outputs |
+
+## Lỗi đã gặp & sửa (GĐ2)
+- `\n` trong JS template literal → newline thật trong chuỗi C `printf("...\n")` → arduino-cli "missing terminating quote", mọi session fail 404 → escape `\\n` trong iotLabs.ts. **Bài học: C code trong template literal phải escape `\n` → `\\n`.**
+- ECHO inject từ host qua SignalR+TCP trễ ~12ms → đo sai (60cm đọc thành ~290cm) → chuyển timing vào QEMU bằng `QEMUTimer` trên virtual clock → chính xác ±2%.
+- `git diff` chỉ ra phần chưa staged → patch cũ đã `git add` trong clone → dùng `git diff HEAD`.
+
+## Linh kiện GĐ2 — mức độ thật
+| Linh kiện | Mức |
+|---|---|
+| LED RGB | thật — 3 kênh R/G/B theo pin events |
+| 7 đoạn | thật — các đoạn a–g theo pin events |
+| PIR | thật — bấm/nhả phát `set/rel` vào OUT → firmware digitalRead |
+| Relay | thật logic — tiếp điểm đóng/mở theo mức chân IN |
+| HC-SR04 | **thật giao thức** — QEMU bắt cạnh TRIG, timer ảo phát ECHO đúng µs; `pulseIn` đo thật |
+| Động cơ DC | hành vi — quay theo mức IN1/IN2/EN (không có driver thật) |
+| LDR / biến trở | hành vi — slider chỉ chỉnh trạng thái hiển thị (QEMU thiếu ADC → `analogRead` không có tín hiệu thật) |
+| DHT22 | chưa làm — giao thức 1-wire timing phức tạp, để GĐ3+ nếu cần |
+
 ## Bước kế tiếp
-- Giai đoạn 2: cảm biến (DHT22/ultrasonic/LDR), động cơ, relay, bài lab cơ bản; breadboard thật; lưu nhiều mạch/phiên.
+- Giai đoạn 3: RFID (hành vi), IR, Wi-Fi/MQTT ảo qua OpenEth (slirp trong QEMU — ESP32 có OpenEth MAC), dashboard IoT.
