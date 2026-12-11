@@ -1,5 +1,13 @@
 // Bài lab mẫu: sketch + circuit đi kèm — nạp thẳng vào workspace.
-export interface IotLabPreset { id: string; name: string; desc: string; sketch: string; circuit: string }
+export interface LabCheck {
+  type: 'serial' | 'pin' | 'mqtt'
+  desc: string
+  pattern?: string                 // serial/mqtt: regex khớp log/payload
+  gpio?: number                    // pin: chân cần kiểm
+  expect?: 'toggle' | 'saw0' | 'saw1'  // pin: đã đảo mức / đã thấy 0 / đã thấy 1
+  topic?: string                   // mqtt: topic cần thấy message
+}
+export interface IotLabPreset { id: string; name: string; desc: string; sketch: string; circuit: string; checks?: LabCheck[] }
 
 export const IOT_LABS: IotLabPreset[] = [
   {
@@ -20,11 +28,17 @@ void loop() {
 `,
     circuit: `{"version":1,"parts":[
 {"id":"board1","type":"esp32-devkit","x":320,"y":40,"props":{}},
-{"id":"led1","type":"led","x":320,"y":560,"props":{"color":"red"}}
+{"id":"led1","type":"led","x":320,"y":560,"props":{"color":"red"}},
+{"id":"r1","type":"resistor","x":320,"y":500,"props":{"ohms":330}}
 ],"wires":[
-{"id":"w1","a":{"part":"board1","pin":"GPIO2"},"b":{"part":"led1","pin":"A"},"color":"#e5484d"},
-{"id":"w2","a":{"part":"led1","pin":"K"},"b":{"part":"board1","pin":"GND2"},"color":"#24262b"}
+{"id":"w1","a":{"part":"board1","pin":"GPIO2"},"b":{"part":"r1","pin":"1"},"color":"#e5484d"},
+{"id":"w2","a":{"part":"r1","pin":"2"},"b":{"part":"led1","pin":"A"},"color":"#e5484d"},
+{"id":"w3","a":{"part":"led1","pin":"K"},"b":{"part":"board1","pin":"GND2"},"color":"#24262b"}
 ]}`,
+    checks: [
+      { type: 'serial', pattern: 'LED ON', desc: 'Serial in "LED ON"' },
+      { type: 'pin', gpio: 2, expect: 'toggle', desc: 'GPIO2 đảo mức (LED nhấp nháy)' },
+    ],
   },
   {
     id: 'btn-led',
@@ -51,13 +65,20 @@ void loop() {
     circuit: `{"version":1,"parts":[
 {"id":"board1","type":"esp32-devkit","x":320,"y":40,"props":{}},
 {"id":"led1","type":"led","x":280,"y":560,"props":{"color":"green"}},
+{"id":"r1","type":"resistor","x":280,"y":500,"props":{"ohms":330}},
 {"id":"btn1","type":"button","x":620,"y":560,"props":{}}
 ],"wires":[
-{"id":"w1","a":{"part":"board1","pin":"GPIO2"},"b":{"part":"led1","pin":"A"},"color":"#00a57d"},
-{"id":"w2","a":{"part":"led1","pin":"K"},"b":{"part":"board1","pin":"GND2"},"color":"#24262b"},
+{"id":"w1","a":{"part":"board1","pin":"GPIO2"},"b":{"part":"r1","pin":"1"},"color":"#00a57d"},
+{"id":"w2","a":{"part":"r1","pin":"2"},"b":{"part":"led1","pin":"A"},"color":"#00a57d"},
+{"id":"w5","a":{"part":"led1","pin":"K"},"b":{"part":"board1","pin":"GND2"},"color":"#24262b"},
 {"id":"w3","a":{"part":"btn1","pin":"1"},"b":{"part":"board1","pin":"GPIO23"},"color":"#f5a524"},
 {"id":"w4","a":{"part":"btn1","pin":"2"},"b":{"part":"board1","pin":"GND3"},"color":"#24262b"}
 ]}`,
+    checks: [
+      { type: 'serial', pattern: 'BTN PRESSED', desc: 'Nhấn nút → serial "BTN PRESSED"' },
+      { type: 'serial', pattern: 'LED ON', desc: 'LED bật khi nhấn' },
+      { type: 'pin', gpio: 23, expect: 'saw0', desc: 'GPIO23 bị kéo xuống khi nhấn' },
+    ],
   },
   {
     id: 'ultrasonic',
@@ -89,6 +110,11 @@ void loop() {
 {"id":"w3","a":{"part":"us1","pin":"ECHO"},"b":{"part":"board1","pin":"GPIO18"},"color":"#5d9cec"},
 {"id":"w4","a":{"part":"us1","pin":"GND"},"b":{"part":"board1","pin":"GND3"},"color":"#24262b"}
 ]}`,
+    checks: [
+      { type: 'serial', pattern: 'Khoang cach: [0-9.]+ cm', desc: 'Serial in khoảng cách đo được' },
+      { type: 'pin', gpio: 5, expect: 'toggle', desc: 'GPIO5 phát xung TRIG' },
+      { type: 'pin', gpio: 18, expect: 'saw1', desc: 'GPIO18 nhận xung ECHO' },
+    ],
   },
   {
     id: 'pir-alarm',
@@ -114,16 +140,22 @@ void loop() {
 {"id":"board1","type":"esp32-devkit","x":320,"y":40,"props":{}},
 {"id":"pir1","type":"pir","x":620,"y":540,"props":{}},
 {"id":"buz1","type":"buzzer","x":300,"y":540,"props":{}},
-{"id":"led1","type":"led","x":460,"y":540,"props":{"color":"red"}}
+{"id":"led1","type":"led","x":460,"y":540,"props":{"color":"red"}},
+{"id":"r1","type":"resistor","x":460,"y":480,"props":{"ohms":330}}
 ],"wires":[
 {"id":"w1","a":{"part":"pir1","pin":"OUT"},"b":{"part":"board1","pin":"GPIO19"},"color":"#f5a524"},
 {"id":"w2","a":{"part":"pir1","pin":"GND"},"b":{"part":"board1","pin":"GND3"},"color":"#24262b"},
 {"id":"w3","a":{"part":"pir1","pin":"VCC"},"b":{"part":"board1","pin":"VIN"},"color":"#e5484d"},
 {"id":"w4","a":{"part":"buz1","pin":"+"},"b":{"part":"board1","pin":"GPIO22"},"color":"#5d9cec"},
 {"id":"w5","a":{"part":"buz1","pin":"−"},"b":{"part":"board1","pin":"GND2"},"color":"#24262b"},
-{"id":"w6","a":{"part":"led1","pin":"A"},"b":{"part":"board1","pin":"GPIO2"},"color":"#e5484d"},
+{"id":"w6","a":{"part":"board1","pin":"GPIO2"},"b":{"part":"r1","pin":"1"},"color":"#e5484d"},
+{"id":"w8","a":{"part":"r1","pin":"2"},"b":{"part":"led1","pin":"A"},"color":"#e5484d"},
 {"id":"w7","a":{"part":"led1","pin":"K"},"b":{"part":"board1","pin":"GND3"},"color":"#24262b"}
 ]}`,
+    checks: [
+      { type: 'serial', pattern: 'CHUYEN DONG', desc: 'Bấm "motion" trên PIR → serial báo chuyển động' },
+      { type: 'pin', gpio: 19, expect: 'saw1', desc: 'GPIO19 (OUT PIR) lên HIGH khi có chuyển động' },
+    ],
   },
   {
     id: 'ir-remote',
@@ -180,6 +212,10 @@ void loop() {
 {"id":"w2","a":{"part":"ir1","pin":"OUT"},"b":{"part":"board1","pin":"GPIO15"},"color":"#5d9cec"},
 {"id":"w3","a":{"part":"ir1","pin":"GND"},"b":{"part":"board1","pin":"GND3"},"color":"#24262b"}
 ]}`,
+    checks: [
+      { type: 'serial', pattern: 'IR code: 0x[0-9A-Fa-f]{8}', desc: 'Bấm nút remote → serial in mã NEC 8 hex' },
+      { type: 'pin', gpio: 15, expect: 'toggle', desc: 'GPIO15 nhận khung IR' },
+    ],
   },
   {
     id: 'rfid-uart',
@@ -212,11 +248,17 @@ void loop() {
 {"id":"board1","type":"esp32-devkit","x":320,"y":40,"props":{}},
 {"id":"rf1","type":"rfid-reader","x":620,"y":540,"props":{}},
 {"id":"card1","type":"rfid-card","x":820,"y":560,"props":{"uid":"A1B2C3D4"}},
-{"id":"led1","type":"led","x":300,"y":540,"props":{"color":"green"}}
+{"id":"led1","type":"led","x":300,"y":540,"props":{"color":"green"}},
+{"id":"r1","type":"resistor","x":300,"y":480,"props":{"ohms":330}}
 ],"wires":[
-{"id":"w1","a":{"part":"led1","pin":"A"},"b":{"part":"board1","pin":"GPIO2"},"color":"#00a57d"},
+{"id":"w1","a":{"part":"board1","pin":"GPIO2"},"b":{"part":"r1","pin":"1"},"color":"#00a57d"},
+{"id":"w3","a":{"part":"r1","pin":"2"},"b":{"part":"led1","pin":"A"},"color":"#00a57d"},
 {"id":"w2","a":{"part":"led1","pin":"K"},"b":{"part":"board1","pin":"GND3"},"color":"#24262b"}
 ]}`,
+    checks: [
+      { type: 'serial', pattern: 'hop le', desc: 'Kéo thẻ lại đầu đọc → serial "hop le"' },
+      { type: 'pin', gpio: 2, expect: 'toggle', desc: 'GPIO2 (LED mở khóa) đảo mức' },
+    ],
   },
   {
     id: 'mqtt-eth',
@@ -426,14 +468,21 @@ void loop()
 `,
     circuit: `{"version":1,"parts":[
 {"id":"board1","type":"esp32-devkit","x":320,"y":40,"props":{}},
-{"id":"led1","type":"led","x":320,"y":560,"props":{"color":"green"}}
+{"id":"led1","type":"led","x":320,"y":560,"props":{"color":"green"}},
+{"id":"r1","type":"resistor","x":320,"y":500,"props":{"ohms":330}}
 ],"wires":[
-{"id":"w1","a":{"part":"led1","pin":"A"},"b":{"part":"board1","pin":"GPIO2"},"color":"#00a57d"},
+{"id":"w1","a":{"part":"board1","pin":"GPIO2"},"b":{"part":"r1","pin":"1"},"color":"#00a57d"},
+{"id":"w3","a":{"part":"r1","pin":"2"},"b":{"part":"led1","pin":"A"},"color":"#00a57d"},
 {"id":"w2","a":{"part":"led1","pin":"K"},"b":{"part":"board1","pin":"GND3"},"color":"#24262b"}
 ],"dashboard":[
 {"id":"wtemp","type":"gauge","topic":"dntu/iot/temp","label":"Nhiệt độ","min":20,"max":40},
 {"id":"wled","type":"switch","topic":"dntu/iot/led","label":"LED GPIO2"},
 {"id":"wchart","type":"chart","topic":"dntu/iot/temp","label":"Lịch sử nhiệt độ"}
 ]}`,
+    checks: [
+      { type: 'serial', pattern: 'MQTT connected', desc: 'Firmware kết nối MQTT broker (OpenEth DHCP)' },
+      { type: 'mqtt', topic: 'dntu/iot/temp', desc: 'Nhận message publish trên dntu/iot/temp' },
+      { type: 'mqtt', topic: 'dntu/iot/led', desc: 'Firmware subscribe xử lý dntu/iot/led (gửi 0/1 từ console)' },
+    ],
   },
 ]

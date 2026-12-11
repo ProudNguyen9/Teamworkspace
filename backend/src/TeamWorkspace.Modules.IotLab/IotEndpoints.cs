@@ -162,17 +162,19 @@ void loop() {
 }
 """;
 
-    // Circuit mặc định: ESP32 + LED (anode→GPIO2, cathode→GND) + nút (GPIO23↔GND).
+    // Circuit mặc định: ESP32 + LED (GPIO2 → trở 330Ω → anode, cathode→GND) + nút (GPIO23↔GND).
     internal const string DefaultCircuit = """
 {"version":1,"parts":[
 {"id":"board1","type":"esp32-devkit","x":320,"y":40,"props":{}},
+{"id":"r1","type":"resistor","x":320,"y":500,"props":{"ohms":330}},
 {"id":"led1","type":"led","x":320,"y":560,"props":{"color":"red"}},
 {"id":"btn1","type":"button","x":620,"y":560,"props":{}}
 ],"wires":[
-{"id":"w1","a":{"part":"board1","pin":"GPIO2"},"b":{"part":"led1","pin":"A"},"color":"#e5484d"},
-{"id":"w2","a":{"part":"led1","pin":"K"},"b":{"part":"board1","pin":"GND2"},"color":"#24262b"},
-{"id":"w3","a":{"part":"btn1","pin":"1"},"b":{"part":"board1","pin":"GPIO23"},"color":"#00a57d"},
-{"id":"w4","a":{"part":"btn1","pin":"2"},"b":{"part":"board1","pin":"GND3"},"color":"#24262b"}
+{"id":"w1","a":{"part":"board1","pin":"GPIO2"},"b":{"part":"r1","pin":"1"},"color":"#e5484d"},
+{"id":"w2","a":{"part":"r1","pin":"2"},"b":{"part":"led1","pin":"A"},"color":"#e5484d"},
+{"id":"w3","a":{"part":"led1","pin":"K"},"b":{"part":"board1","pin":"GND2"},"color":"#24262b"},
+{"id":"w4","a":{"part":"btn1","pin":"1"},"b":{"part":"board1","pin":"GPIO23"},"color":"#00a57d"},
+{"id":"w5","a":{"part":"btn1","pin":"2"},"b":{"part":"board1","pin":"GND3"},"color":"#24262b"}
 ]}
 """;
 }

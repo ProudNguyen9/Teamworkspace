@@ -143,4 +143,31 @@ Môi trường test: API bản mới chạy trên `:5216` (build ra `D:\temp\api
 | Wi-Fi/MQTT | **thật** — OpenEth MAC + slirp + mosquitto thật trong container |
 
 ## Bước kế tiếp
-- Giai đoạn 4: linh kiện rời, mô phỏng điện, phân tích mạch, chấm bài, Board thật, 3D.
+- (tuỳ chọn) endpoint tải firmware .bin + esptool-js (Apache-2.0) để nạp flash cho board thật.
+
+---
+
+# Giai đoạn 4 — Linh kiện rời · Mô phỏng điện · Phân tích · Chấm bài · Board thật · 3D (đang làm)
+
+## Đã xong (frontend, build PASS + E2E)
+| Hạng mục | Chi tiết | Bằng chứng |
+|---|---|---|
+| Solver điện | `circuitSim.ts`: linh kiện = cạnh dẫn giữa nets; Gauss-Seidel tuyến tính hoá điốt (g·vf bơm dòng + Ron); nguồn = GND/3V3/VIN/GPIO/extra (595 Q, L293D OUT); 2 pass cho transistor switch; elemI/netV/ledState/warnings | test tay: R330+LED@3.3V→3.71mA 'ok', không trở→65mA 'burn'+cảnh báo, NPN switch KCL đúng |
+| Linh kiện rời | resistor (vạch màu), capacitor, diode, S8050/S8550, NTC/LDR rời, pot, 74HC595 (emulation cạnh SH/ST+DS→Q latch), L293D (EN+IN→OUT) | iotModel.ts + renderers CircuitCanvas |
+| Multimeter | tab "Đồng hồ" → bật que đo → click chân: que A/B, áp net, ΔV, thông mạch (cùng net), dòng qua phần tử | `evidence-phase4-meter.png` (A=2.074V LED drop, B=3.300V GPIO2, led 3.71mA) |
+| Logic analyzer | tab "Logic": dạng sóng từ pin events QEMU (cửa sổ 6s, ≤14 kênh) | `evidence-phase4-scope.png` (GPIO2 vuông 500ms) |
+| Chấm bài | preset có `checks[]`: serial regex / pin toggle-saw0-saw1 / mqtt topic → nút "Chấm bài" → báo cáo từng tiêu chí | `2/2 đạt` trên Lab 1 |
+| Board thật | toggle Sim↔Board thật; Web Serial (`realBoard.ts`): connect 115200 → UART→serial monitor, TX gửi lên board; dòng `PIN:<g>:<0|1>` từ firmware → pinStates→mạch ảo sáng theo board | code xong; chưa test phần cứng (cần Chrome/Edge + board thật) |
+| Cảnh 3D | Board3D.tsx (three+R3F): đế breadboard, board ESP32+pin dots theo pinStates, LED cầu phát sáng theo ledState, trở/tụ/diode/transistor/nút, dây nối cong; kéo để xoay; toggle 2D/3D | `evidence-phase4-3d.png` |
+| Presets | 5 mạch lab nối LED qua trở 330Ω (đúng thực hành; solver báo burn nếu nối thẳng) + `checks` chấm bài cho cả 7 lab | iotLabs.ts |
+
+## Lỗi đã gặp & sửa (GĐ4)
+- Solver: LED/diode tuyến tính hoá sai → dòng LED=0 trong khi trở dẫn 9mA (vi phạm KCL). Fix: cạnh vf = conductance 1/Ron + bơm `g*vf` vào tử số KCL theo vòng lặp (piecewise-linear), on/off theo dv vòng trước → LED rơi ~2.07V, dòng 3.71mA khớp lý thuyết.
+- `elemI` chia nhầm RON_LED cho cạnh B-E (g=1/200) → thêm field `ron` per-edge.
+- Playwright `has-text("3D")` khớp nhầm nút palette "+ L293D" → toggle 3D không bật; click pin probe cần tính letterbox preserveAspectRatio của SVG.
+- `q1:be` g=1/200 báo 21.7mA thay vì 2.17mA — cùng lỗi `ron` trên.
+
+## Còn lại / giới hạn GĐ4
+- esptool-js flash board thật: license Apache-2.0 OK nhưng cần endpoint tải .bin từ fwbuild (chưa có) — hoãn.
+- Pin-state bridge board thật qua convention `PIN:` — cần firmware in dòng đó (docs trong code).
+- Logic analyzer chỉ đo pin socket QEMU (không đo bus bên trong).

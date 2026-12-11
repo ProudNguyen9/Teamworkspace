@@ -185,6 +185,83 @@ export const PART_DEFS: Record<string, PartDef> = {
       { id: '3', label: '3', dx: 46, dy: 58, side: 'b' },
     ],
   },
+  // ---- Linh kiện rời & IC (GĐ4) ----
+  resistor: {
+    type: 'resistor', name: 'Điện trở', w: 64, h: 24, fidelity: 'real',
+    pins: [
+      { id: '1', label: '1', dx: 0, dy: 12, side: 'l' },
+      { id: '2', label: '2', dx: 64, dy: 12, side: 'r' },
+    ],
+  },
+  capacitor: {
+    type: 'capacitor', name: 'Tụ điện', w: 40, h: 40, fidelity: 'behavior',
+    pins: [
+      { id: '+', label: '+', dx: 12, dy: 38, side: 'b' },
+      { id: '−', label: '−', dx: 28, dy: 38, side: 'b', role: 'gnd' },
+    ],
+  },
+  'transistor-npn': {
+    type: 'transistor-npn', name: 'S8050 NPN', w: 56, h: 66, fidelity: 'real',
+    pins: [
+      { id: 'E', label: 'E', dx: 12, dy: 64, side: 'b' },
+      { id: 'B', label: 'B', dx: 28, dy: 64, side: 'b' },
+      { id: 'C', label: 'C', dx: 44, dy: 64, side: 'b' },
+    ],
+  },
+  'transistor-pnp': {
+    type: 'transistor-pnp', name: 'S8550 PNP', w: 56, h: 66, fidelity: 'real',
+    pins: [
+      { id: 'E', label: 'E', dx: 12, dy: 64, side: 'b' },
+      { id: 'B', label: 'B', dx: 28, dy: 64, side: 'b' },
+      { id: 'C', label: 'C', dx: 44, dy: 64, side: 'b' },
+    ],
+  },
+  diode: {
+    type: 'diode', name: 'Diode 1N4007', w: 56, h: 24, fidelity: 'real',
+    pins: [
+      { id: 'A', label: 'A', dx: 0, dy: 12, side: 'l' },
+      { id: 'K', label: 'K', dx: 56, dy: 12, side: 'r' },
+    ],
+  },
+  ntc: {
+    type: 'ntc', name: 'NTC 10k', w: 44, h: 46, fidelity: 'behavior',
+    pins: [
+      { id: '1', label: '1', dx: 12, dy: 44, side: 'b' },
+      { id: '2', label: '2', dx: 32, dy: 44, side: 'b' },
+    ],
+  },
+  'hc595': {
+    type: 'hc595', name: '74HC595', w: 120, h: 110, fidelity: 'real',
+    pins: [
+      { id: 'VCC', label: 'V', dx: 14, dy: 0, side: 't', role: 'pwr' },
+      { id: 'GND', label: 'G', dx: 14, dy: 110, side: 'b', role: 'gnd' },
+      { id: 'DS', label: 'DS', dx: 0, dy: 24, side: 'l' },
+      { id: 'SH', label: 'SH', dx: 0, dy: 44, side: 'l' },
+      { id: 'ST', label: 'ST', dx: 0, dy: 64, side: 'l' },
+      { id: 'Q0', label: 'Q0', dx: 120, dy: 14, side: 'r' }, { id: 'Q1', label: 'Q1', dx: 120, dy: 28, side: 'r' },
+      { id: 'Q2', label: 'Q2', dx: 120, dy: 42, side: 'r' }, { id: 'Q3', label: 'Q3', dx: 120, dy: 56, side: 'r' },
+      { id: 'Q4', label: 'Q4', dx: 120, dy: 70, side: 'r' }, { id: 'Q5', label: 'Q5', dx: 120, dy: 84, side: 'r' },
+      { id: 'Q6', label: 'Q6', dx: 120, dy: 96, side: 'r' }, { id: 'Q7', label: 'Q7', dx: 120, dy: 106, side: 'r' },
+    ],
+  },
+  'l293d': {
+    type: 'l293d', name: 'L293D', w: 130, h: 96, fidelity: 'real',
+    pins: [
+      { id: 'EN1', label: 'E1', dx: 0, dy: 16, side: 'l' },
+      { id: 'IN1', label: 'I1', dx: 0, dy: 36, side: 'l' },
+      { id: 'IN2', label: 'I2', dx: 0, dy: 56, side: 'l' },
+      { id: 'EN2', label: 'E2', dx: 0, dy: 78, side: 'l' },
+      { id: 'IN3', label: 'I3', dx: 130, dy: 36, side: 'r' },
+      { id: 'IN4', label: 'I4', dx: 130, dy: 56, side: 'r' },
+      { id: 'OUT1', label: 'O1', dx: 44, dy: 0, side: 't' },
+      { id: 'OUT2', label: 'O2', dx: 66, dy: 0, side: 't' },
+      { id: 'OUT3', label: 'O3', dx: 88, dy: 0, side: 't' },
+      { id: 'OUT4', label: 'O4', dx: 110, dy: 0, side: 't' },
+      { id: 'VCC1', label: 'V1', dx: 44, dy: 96, side: 'b', role: 'pwr' },
+      { id: 'VCC2', label: 'V2', dx: 66, dy: 96, side: 'b', role: 'pwr' },
+      { id: 'GND', label: 'G', dx: 88, dy: 96, side: 'b', role: 'gnd' },
+    ],
+  },
 }
 
 export function partDef(p: CircuitPart): PartDef {

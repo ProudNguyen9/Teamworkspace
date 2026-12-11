@@ -5,6 +5,7 @@ import {
   buildNets, boardGpioFor, netOf, newId, partDef, pinPos, WIRE_COLORS,
   type CircuitDoc, type CircuitPart, type CircuitPin, type PinDef,
 } from './iotModel'
+import type { ElecResult } from './circuitSim'
 
 interface Props {
   doc: CircuitDoc
@@ -15,6 +16,12 @@ interface Props {
   onKeypad: (ref: { part: string; row: string; col: string }, down: boolean) => void
   onIrRemote?: (code: number) => void        // bấm nút remote → phát khung NEC
   onRfidTap?: (cardId: string, uid: string) => void  // thẻ chạm đầu đọc
+  elec?: ElecResult | null                   // kết quả mô phỏng điện (áp/dòng nets)
+  ic595?: Map<string, number>                // 74HC595: partId -> thanh ghi Q đang latch
+  probeMode?: boolean                        // đồng hồ: click chân = que đo, không nối dây
+  probeA?: CircuitPin | null
+  probeB?: CircuitPin | null
+  onProbePin?: (ref: CircuitPin) => void
 }
 
 const LED_COLORS: Record<string, { on: string; dim: string }> = {
@@ -24,7 +31,7 @@ const LED_COLORS: Record<string, { on: string; dim: string }> = {
   yellow: { on: '#f5a524', dim: '#713f12' },
 }
 
-export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, onKeypad, onIrRemote, onRfidTap }: Props) {
+export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, onKeypad, onIrRemote, onRfidTap, elec, ic595, probeMode, probeA, probeB, onProbePin }: Props) {
   const svgRef = useRef<SVGSVGElement>(null)
   const [pending, setPending] = useState<CircuitPin | null>(null)
   const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null)
@@ -33,15 +40,26 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
 
   const nets = useMemo(() => buildNets(doc), [doc])
 
-  /** Mức logic của net: HIGH nếu có GPIO board = 1, LOW nếu GPIO = 0, GND/VCC theo vai trò. */
+  /** Mức logic của net: HIGH nếu có GPIO board = 1, LOW nếu GPIO = 0, GND/VCC theo vai trò.
+   *  Fallback sang áp giải được từ mô phỏng điện (ví dụ ngõ ra 74HC595/L293D). */
   function netLevel(ref: CircuitPin): 0 | 1 | null {
     const net = netOf(nets, ref)
     if (!net) return null
     if (net.gnd) return 0
     if (net.gpios.length) return pinStates[net.gpios[0]] === 1 ? 1 : 0
     if (net.vcc) return 1
+    const v = elec?.netV.get(net.key)
+    if (v != null) return v >= 1.8 ? 1 : v <= 0.5 ? 0 : null
     return null
   }
+
+  /** Áp trên net chứa chân này (V) — phục vụ multimeter/hiển thị. */
+  const netVolt = (ref: CircuitPin): number | null => {
+    const net = netOf(nets, ref)
+    return net ? (elec?.netV.get(net.key) ?? null) : null
+  }
+  const isProbe = (ref: CircuitPin, probe?: CircuitPin | null) =>
+    !!probe && probe.part === ref.part && probe.pin === ref.pin
 
   function toSvg(e: { clientX: number; clientY: number }) {
     const svg = svgRef.current!
@@ -51,11 +69,13 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
 
   function onPinDown(e: PointerEvent, ref: CircuitPin) {
     e.stopPropagation()
+    if (probeMode) { onProbePin?.(ref); return }
     setPending(ref)
     setCursor(toSvg(e))
   }
   function onPinUp(e: PointerEvent, ref: CircuitPin) {
     e.stopPropagation()
+    if (probeMode) return
     if (pending && (pending.part !== ref.part || pending.pin !== ref.pin)) {
       const used = new Set(doc.wires.map(w => w.color))
       const color = WIRE_COLORS.find(c => !used.has(c)) ?? WIRE_COLORS[doc.wires.length % WIRE_COLORS.length]
@@ -130,15 +150,20 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
   function renderPins(part: CircuitPart) {
     return partDef(part).pins.map(pin => {
       const st = gpioState(pin)
+      const ref = { part: part.id, pin: pin.id }
+      const pa = isProbe(ref, probeA), pb = isProbe(ref, probeB)
+      const v = (pa || pb) ? netVolt(ref) : null
       return (
         <g key={pin.id} data-pin="1" transform={`translate(${part.x + pin.dx},${part.y + pin.dy})`}
-          onPointerDown={e => onPinDown(e, { part: part.id, pin: pin.id })}
-          onPointerUp={e => onPinUp(e, { part: part.id, pin: pin.id })}
+          onPointerDown={e => onPinDown(e, ref)}
+          onPointerUp={e => onPinUp(e, ref)}
           style={{ cursor: 'crosshair' }}>
           <circle r={pin.gpio != null ? 5 : 4.5} data-pin="1"
             fill={st === 1 ? '#00a57d' : st === 0 ? '#1c1f26' : pin.role === 'gnd' ? '#24262b' : pin.role === 'pwr' ? '#ab1f24' : '#8a8f98'}
-            stroke={pending && pending.part === part.id && pending.pin === pin.id ? '#f5a524' : '#d5d8de'}
-            strokeWidth={pending && pending.part === part.id && pending.pin === pin.id ? 2 : 1} />
+            stroke={pa ? '#e5484d' : pb ? '#1c1f26' : pending && pending.part === part.id && pending.pin === pin.id ? '#f5a524' : '#d5d8de'}
+            strokeWidth={pa || pb || (pending && pending.part === part.id && pending.pin === pin.id) ? 2 : 1} />
+          {(pa || pb) && <text y={-10} textAnchor="middle" fontSize={9} fontWeight={700}
+            fill={pa ? '#e5484d' : '#1c1f26'}>{pa ? 'A' : 'B'}{v != null ? ` ${v.toFixed(2)}V` : ''}</text>}
           <title>{part.id}:{pin.id}{pin.gpio != null ? ` (GPIO${pin.gpio}${st != null ? ` = ${st}` : ''})` : ''}</title>
         </g>
       )
@@ -170,18 +195,28 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
   function renderLed(part: CircuitPart) {
     const a = netLevel({ part: part.id, pin: 'A' })
     const k = netLevel({ part: part.id, pin: 'K' })
-    const lit = running && a === 1 && k === 0
     const color = String(part.props.color ?? 'red')
     const c = LED_COLORS[color] ?? LED_COLORS.red
+    // Mô phỏng điện: LED sáng theo DÒNG THẬT — thiếu trở → quá dòng → cháy.
+    const st = elec?.ledState.get(`${part.id}:A`)
+    const lit = running && (st ? st === 'ok' || st === 'burn' || st === 'dim' : a === 1 && k === 0)
+    const burn = running && st === 'burn'
+    const iMa = elec?.elemI.get(`${part.id}:A`)
     return (
       <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
-        {lit && <circle cx={part.x + 22} cy={part.y + 18} r={22} fill={c.on} opacity={0.28} />}
+        {lit && <circle cx={part.x + 22} cy={part.y + 18} r={22} fill={burn ? '#ff6b35' : c.on} opacity={burn ? 0.5 : st === 'dim' ? 0.12 : 0.28} />}
         <line x1={part.x + 12} y1={part.y + 40} x2={part.x + 12} y2={part.y + 64} stroke="#8a8f98" strokeWidth={2} />
         <line x1={part.x + 32} y1={part.y + 36} x2={part.x + 32} y2={part.y + 64} stroke="#8a8f98" strokeWidth={2} />
         <path d={`M ${part.x + 8} ${part.y + 40} L ${part.x + 8} ${part.y + 30} A 14 14 0 0 1 ${part.x + 36} ${part.y + 30} L ${part.x + 36} ${part.y + 36} Z`}
-          fill={lit ? c.on : c.dim} stroke={lit ? c.on : '#4a4f57'} strokeWidth={1.2} />
-        <circle cx={part.x + 22} cy={part.y + 18} r={13} fill={lit ? c.on : c.dim} stroke={lit ? c.on : '#4a4f57'} />
-        <text x={part.x + 22} y={part.y + 56} textAnchor="middle" fontSize={7} fill="#6b7280">LED</text>
+          fill={lit ? (burn ? '#ff6b35' : c.on) : c.dim} stroke={lit ? (burn ? '#ff6b35' : c.on) : '#4a4f57'} strokeWidth={1.2} />
+        <circle cx={part.x + 22} cy={part.y + 18} r={13} fill={lit ? (burn ? '#ff6b35' : c.on) : c.dim} stroke={lit ? (burn ? '#ff6b35' : c.on) : '#4a4f57'} />
+        {burn && <>
+          <path d={`M ${part.x + 18} ${part.y + 2} q 2 -5 0 -8 q -2 5 4 4`} fill="none" stroke="#8a8f98" strokeWidth={1.2} opacity={0.8} />
+          <text x={part.x + 22} y={part.y - 6} textAnchor="middle" fontSize={6} fill="#ff6b35">CHÁY</text>
+        </>}
+        <text x={part.x + 22} y={part.y + 56} textAnchor="middle" fontSize={7} fill="#6b7280">
+          LED{iMa != null && running ? ` ${iMa.toFixed(1)}mA` : ''}
+        </text>
         {renderPins(part)}
       </g>
     )
@@ -416,6 +451,133 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     )
   }
 
+  // ---- Linh kiện rời & IC (GĐ4) ----
+  const BAND_COLORS = ['#24262b', '#7a4522', '#e5484d', '#f08a24', '#f5d024', '#22a55e', '#3a6fd8', '#8b5cf6', '#9aa0a8', '#e8edf4']
+  function resistorBands(ohms: number): [number, number, number] {
+    if (ohms < 10) return [0, Math.round(ohms), 0]
+    const exp = Math.floor(Math.log10(ohms)) - 1
+    const sig = Math.round(ohms / Math.pow(10, exp))
+    const d1 = Math.floor(sig / 10), d2 = sig % 10
+    return [Math.min(9, Math.max(0, d1)), Math.min(9, Math.max(0, d2)), Math.min(9, Math.max(0, exp))]
+  }
+  function renderResistor(part: CircuitPart) {
+    const ohms = Number(part.props.ohms ?? 330)
+    const [d1, d2, mul] = resistorBands(ohms)
+    const iMa = elec?.elemI.get(part.id)
+    return (
+      <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
+        <line x1={part.x} y1={part.y + 12} x2={part.x + 8} y2={part.y + 12} stroke="#8a8f98" strokeWidth={2} />
+        <line x1={part.x + 56} y1={part.y + 12} x2={part.x + 64} y2={part.y + 12} stroke="#8a8f98" strokeWidth={2} />
+        <rect x={part.x + 8} y={part.y + 4} width={48} height={16} rx={7} fill="#d9c9a3" stroke="#a08c62" strokeWidth={1} />
+        {[d1, d2, mul, 9].map((b, i) => (
+          <rect key={i} x={part.x + 16 + i * 8} y={part.y + 4} width={4} height={16} fill={BAND_COLORS[b]} />
+        ))}
+        <text x={part.x + 32} y={part.y + 33} textAnchor="middle" fontSize={6.5} fill="#6b7280">
+          {ohms >= 1000 ? `${ohms / 1000}kΩ` : `${ohms}Ω`}{iMa != null && running ? ` ${iMa.toFixed(1)}mA` : ''}
+        </text>
+        {renderPins(part)}
+      </g>
+    )
+  }
+  function renderCapacitor(part: CircuitPart) {
+    const uf = Number(part.props.uf ?? 100)
+    return (
+      <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
+        <line x1={part.x + 12} y1={part.y + 20} x2={part.x + 12} y2={part.y + 38} stroke="#8a8f98" strokeWidth={2} />
+        <line x1={part.x + 28} y1={part.y + 20} x2={part.x + 28} y2={part.y + 38} stroke="#8a8f98" strokeWidth={2} />
+        <rect x={part.x + 6} y={part.y + 6} width={28} height={14} rx={3} fill="#1f4e79" stroke="#3a6ea5" />
+        <line x1={part.x + 15} y1={part.y + 6} x2={part.x + 15} y2={part.y + 20} stroke="#b8c9dd" strokeWidth={2} />
+        <line x1={part.x + 25} y1={part.y + 6} x2={part.x + 25} y2={part.y + 20} stroke="#b8c9dd" strokeWidth={2.6} />
+        <text x={part.x + 20} y={part.y + 32} textAnchor="middle" fontSize={6.5} fill="#6b7280">{uf}µF</text>
+        {renderPins(part)}
+      </g>
+    )
+  }
+  function renderTransistor(part: CircuitPart) {
+    const on = running && (elec?.transistorOn.get(part.id) ?? false)
+    const npn = part.type === 'transistor-npn'
+    const iMa = elec?.elemI.get(`${part.id}:ce`)
+    return (
+      <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
+        {[12, 28, 44].map(dx => <line key={dx} x1={part.x + dx} y1={part.y + 42} x2={part.x + dx} y2={part.y + 64} stroke="#8a8f98" strokeWidth={2} />)}
+        <path d={`M ${part.x + 8} ${part.y + 42} L ${part.x + 8} ${part.y + 14} A 20 20 0 0 1 ${part.x + 48} ${part.y + 14} L ${part.x + 48} ${part.y + 42} Z`}
+          fill={on ? '#1f4e79' : '#24262b'} stroke={on ? '#00a57d' : '#4a4f57'} strokeWidth={on ? 2 : 1.2} />
+        <text x={part.x + 28} y={part.y + 28} textAnchor="middle" fontSize={9} fontWeight={700} fill={on ? '#00a57d' : '#8a8f98'}>{npn ? 'NPN' : 'PNP'}</text>
+        <text x={part.x + 28} y={part.y + 38} textAnchor="middle" fontSize={6} fill="#6b7280">{npn ? 'S8050' : 'S8550'}</text>
+        {on && <circle cx={part.x + 46} cy={part.y + 18} r={4} fill="#00a57d" />}
+        <text x={part.x + 28} y={part.y + 56} textAnchor="middle" fontSize={6} fill="#6b7280">
+          {on ? `ON${iMa != null ? ` ${iMa.toFixed(1)}mA` : ''}` : 'off'} E·B·C
+        </text>
+        {renderPins(part)}
+      </g>
+    )
+  }
+  function renderDiode(part: CircuitPart) {
+    const iMa = elec?.elemI.get(part.id)
+    const conducting = running && (iMa ?? 0) > 0.05
+    return (
+      <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
+        <line x1={part.x} y1={part.y + 12} x2={part.x + 16} y2={part.y + 12} stroke="#8a8f98" strokeWidth={2} />
+        <line x1={part.x + 40} y1={part.y + 12} x2={part.x + 56} y2={part.y + 12} stroke="#8a8f98" strokeWidth={2} />
+        <rect x={part.x + 16} y={part.y + 5} width={24} height={14} rx={3} fill={conducting ? '#8a2020' : '#2c1215'} stroke={conducting ? '#e5484d' : '#4a3038'} />
+        <rect x={part.x + 34} y={part.y + 5} width={4} height={14} fill="#c9cdd4" />
+        <text x={part.x + 28} y={part.y + 32} textAnchor="middle" fontSize={6.5} fill="#6b7280">
+          1N4007{iMa != null && running ? ` ${iMa.toFixed(1)}mA` : ''}
+        </text>
+        {renderPins(part)}
+      </g>
+    )
+  }
+  function renderNtc(part: CircuitPart) {
+    const t = Number(part.props.temp ?? 25)
+    return (
+      <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
+        <line x1={part.x + 12} y1={part.y + 22} x2={part.x + 12} y2={part.y + 44} stroke="#8a8f98" strokeWidth={2} />
+        <line x1={part.x + 32} y1={part.y + 22} x2={part.x + 32} y2={part.y + 44} stroke="#8a8f98" strokeWidth={2} />
+        <circle cx={part.x + 22} cy={part.y + 12} r={11} fill={t > 60 ? '#a34a24' : t < 10 ? '#2a5f8f' : '#4a6b42'} stroke="#4a4f57" strokeWidth={1.2} />
+        <foreignObject x={part.x - 2} y={part.y + 26} width={50} height={18}>
+          <input type="range" min={-20} max={120} value={t} title={`${t}°C — NTC đổi trở kháng thật trong solver`}
+            onPointerDown={e => e.stopPropagation()}
+            onChange={e => onChange({ ...doc, parts: doc.parts.map(q => q.id === part.id ? { ...q, props: { ...q.props, temp: Number(e.target.value) } } : q) })}
+            style={{ width: 48, height: 8, accentColor: '#ab1f24' }} />
+        </foreignObject>
+        <text x={part.x + 22} y={part.y + 58} textAnchor="middle" fontSize={6.5} fill="#6b7280">NTC {t}°C</text>
+        {renderPins(part)}
+      </g>
+    )
+  }
+  function renderHc595(part: CircuitPart) {
+    const q = ic595?.get(part.id) ?? 0
+    return (
+      <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
+        <rect x={part.x + 8} y={part.y + 6} width={104} height={98} rx={5} fill="#16181d" stroke="#4a4f57" strokeWidth={1.2} />
+        <path d={`M ${part.x + 54} ${part.y + 6} a 6 6 0 0 0 12 0`} fill="#2c313a" stroke="#4a4f57" />
+        <text x={part.x + 60} y={part.y + 24} textAnchor="middle" fontSize={9} fontWeight={700} fill="#c9cdd4" fontFamily="monospace">74HC595</text>
+        <text x={part.x + 60} y={part.y + 34} textAnchor="middle" fontSize={6} fill="#6b7280">SHIFT REG</text>
+        {/* 8 LED nhị phân hiển thị thanh ghi */}
+        {Array.from({ length: 8 }, (_, i) => (
+          <circle key={i} cx={part.x + 20 + i * 10.5} cy={part.y + 48} r={3.4}
+            fill={(q >> (7 - i)) & 1 ? '#00a57d' : '#2c313a'} stroke="#4a4f57" strokeWidth={0.8} />
+        ))}
+        <text x={part.x + 60} y={part.y + 62} textAnchor="middle" fontSize={6.5} fill="#6b7280" fontFamily="monospace">
+          Q=0x{q.toString(16).toUpperCase().padStart(2, '0')}
+        </text>
+        {renderPins(part)}
+      </g>
+    )
+  }
+  function renderL293d(part: CircuitPart) {
+    return (
+      <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
+        <rect x={part.x + 10} y={part.y + 8} width={110} height={80} rx={5} fill="#16181d" stroke="#4a4f57" strokeWidth={1.2} />
+        <path d={`M ${part.x + 58} ${part.y + 8} a 7 7 0 0 0 14 0`} fill="#2c313a" stroke="#4a4f57" />
+        <text x={part.x + 65} y={part.y + 40} textAnchor="middle" fontSize={10} fontWeight={700} fill="#c9cdd4" fontFamily="monospace">L293D</text>
+        <text x={part.x + 65} y={part.y + 52} textAnchor="middle" fontSize={6.5} fill="#6b7280">H-BRIDGE ×2</text>
+        {renderPins(part)}
+      </g>
+    )
+  }
+
   // mã NEC của remote 21 nút phổ biến (Car MP3 remote)
   const IR_BUTTONS: [string, number][] = [
     ['PWR', 0xFFA25D], ['MODE', 0xFF629D], ['VOL+', 0xFF906F], ['VOL−', 0xFFA857],
@@ -533,6 +695,13 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
       case 'ultrasonic': return renderUltrasonic(part)
       case 'ldr': return renderLdr(part)
       case 'pot': return renderPot(part)
+      case 'resistor': return renderResistor(part)
+      case 'capacitor': return renderCapacitor(part)
+      case 'transistor-npn': case 'transistor-pnp': return renderTransistor(part)
+      case 'diode': return renderDiode(part)
+      case 'ntc': return renderNtc(part)
+      case 'hc595': return renderHc595(part)
+      case 'l293d': return renderL293d(part)
       case 'ir-receiver': return renderIrReceiver(part)
       case 'ir-remote': return renderIrRemote(part)
       case 'rfid-reader': return renderRfidReader(part)

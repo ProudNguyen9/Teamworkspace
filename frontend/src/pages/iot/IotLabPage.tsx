@@ -2,14 +2,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeft, Bug, Cable, Cpu, LayoutDashboard, Loader2, Play, Plus, Radio, Rss, Save, Square, TerminalSquare, Trash2 } from 'lucide-react'
+import { ArrowLeft, Bug, Cable, ClipboardCheck, Cpu, Gauge, LayoutDashboard, Loader2, Play, Plus, Radio, Rss, Save, Square, TerminalSquare, Trash2, Usb, Waves } from 'lucide-react'
 import { tw } from '../../api'
 import { Spinner, toast, cx } from '../../components/ui'
 import { useProject } from '../ProjectPage'
 import { IotSimClient, type SimEventKind } from '../../lib/iotSim'
 import { CircuitCanvas } from './CircuitCanvas'
 import { SketchEditor } from './SketchEditor'
-import { boardGpioFor, buildNets, newId, parseCircuit, type CircuitDoc, type DashWidget } from './iotModel'
+import { LogicAnalyzer, type PinTrace } from './LogicAnalyzer'
+import { Board3D } from './Board3D'
+import { RealBoard, realBoardSupported } from './realBoard'
+import { boardGpioFor, buildNets, netOf, newId, parseCircuit, type CircuitDoc, type CircuitPin, type DashWidget } from './iotModel'
+import { solveCircuit } from './circuitSim'
 import { IOT_LABS } from './iotLabs'
 
 type SimStatus = 'idle' | 'building' | 'running' | 'failed' | 'stopped'
@@ -34,6 +38,14 @@ const PALETTE: { type: string; name: string; badge?: string }[] = [
   { type: 'dc-motor', name: 'Động cơ DC', badge: 'hành vi' },
   { type: 'ldr', name: 'Quang trở', badge: 'hành vi' },
   { type: 'pot', name: 'Biến trở', badge: 'hành vi' },
+  { type: 'resistor', name: 'Điện trở' },
+  { type: 'capacitor', name: 'Tụ điện', badge: 'hành vi' },
+  { type: 'transistor-npn', name: 'S8050 NPN' },
+  { type: 'transistor-pnp', name: 'S8550 PNP' },
+  { type: 'diode', name: 'Diode' },
+  { type: 'ntc', name: 'NTC 10k', badge: 'hành vi' },
+  { type: 'hc595', name: '74HC595' },
+  { type: 'l293d', name: 'L293D' },
 ]
 
 const STATUS_LABEL: Record<SimStatus, { text: string; cls: string }> = {
@@ -58,12 +70,21 @@ export function IotLabPage() {
   const [serial, setSerial] = useState('')
   const [buildLog, setBuildLog] = useState('')
   const [pinStates, setPinStates] = useState<Record<number, number>>({})
-  const [panel, setPanel] = useState<'serial' | 'build' | 'pins' | 'mqtt' | 'dash'>('serial')
+  const [panel, setPanel] = useState<'serial' | 'build' | 'pins' | 'mqtt' | 'dash' | 'meter' | 'scope' | 'grade'>('serial')
+  const [traces, setTraces] = useState<PinTrace[]>([])
+  const [probeMode, setProbeMode] = useState(false)
+  const [probeA, setProbeA] = useState<CircuitPin | null>(null)
+  const [probeB, setProbeB] = useState<CircuitPin | null>(null)
+  const [boardMode, setBoardMode] = useState<'sim' | 'real'>('sim')
+  const [realOn, setRealOn] = useState(false)
+  const [view3d, setView3d] = useState(false)
   const [mqttLog, setMqttLog] = useState<MqttMsg[]>([])
   const [mqttHist, setMqttHist] = useState<Record<string, { t: number; v: number }[]>>({})
   const [mqttForm, setMqttForm] = useState({ topic: 'dntu/iot/led', payload: '1' })
   const [widgetForm, setWidgetForm] = useState<{ type: DashWidget['type']; topic: string; label: string }>({ type: 'gauge', topic: '', label: '' })
   const [serialIn, setSerialIn] = useState('')
+  const [sr595, setSr595] = useState<Map<string, number>>(new Map())
+  const [lat595, setLat595] = useState<Map<string, number>>(new Map())
   const [busy, setBusy] = useState(false)
   const circuitRef = useRef<CircuitDoc>(circuit)
   circuitRef.current = circuit
@@ -73,10 +94,35 @@ export function IotLabPage() {
   const heldKeys = useRef<HeldKey[]>([])
   const pinsRef = useRef<Record<number, number>>({})
   const serialEnd = useRef<HTMLDivElement>(null)
+  const real = useRef(new RealBoard())
+  const realBuf = useRef('')
 
   const nets = useMemo(() => buildNets(circuit), [circuit])
   const netsRef = useRef(nets)
   netsRef.current = nets
+  const sr595Ref = useRef(sr595)
+  sr595Ref.current = sr595
+
+  // ---- Mô phỏng điện (GĐ4): giải áp/dòng nets; nguồn phụ từ 595 Q + L293D OUT ----
+  const elec = useMemo(() => {
+    if (status !== 'running') return null
+    const extra = new Map<string, number>()
+    const setNet = (partId: string, pinId: string, v: number | null) => {
+      const n = netOf(nets, { part: partId, pin: pinId })
+      if (n && v != null) extra.set(n.key, v)
+    }
+    for (const p of circuit.parts) {
+      if (p.type === 'hc595') {
+        const q = lat595.get(p.id) ?? 0
+        for (let i = 0; i < 8; i++) setNet(p.id, `Q${i}`, (q >> i) & 1 ? 3.3 : 0)
+      } else if (p.type === 'l293d') {
+        const lv = (pinId: string) => { const g = boardGpioFor(nets, { part: p.id, pin: pinId }); return g != null ? (pinStates[g] ?? 0) : 0 }
+        const out = (pinId: string, en: string, inp: string) => { if (lv(en)) setNet(p.id, pinId, lv(inp) ? 3.3 : 0) }
+        out('OUT1', 'EN1', 'IN1'); out('OUT2', 'EN1', 'IN2'); out('OUT3', 'EN2', 'IN3'); out('OUT4', 'EN2', 'IN4')
+      }
+    }
+    return solveCircuit(circuit, pinStates, extra)
+  }, [status, circuit, pinStates, lat595, nets])
 
   // ---------- tải tài liệu IoT ----------
   const { data: doc, isLoading } = useQuery({
@@ -105,9 +151,29 @@ export function IotLabPage() {
       setSerial(l => (l + (p?.d ?? '')).slice(-80_000))
     } else if (kind === 'pin') {
       const n = Number(p?.p), v = Number(p?.v)
+      const prev = pinsRef.current[n]
       setPinStates(m => { const nx = { ...m, [n]: v }; pinsRef.current = nx; return nx })
+      if (prev !== v) setTraces(t => [...t.slice(-2999), { t: performance.now(), gpio: n, v }])
       // keypad: khi firmware đảo chân cột → phản chiếu vào chân hàng của phím đang giữ
       for (const hk of heldKeys.current) if (hk.colGpio === n) void sim.current.setPin(sidRef.current!, hk.rowGpio, v)
+      // 74HC595 (thật logic): cạnh lên SH đẩy DS vào thanh ghi; cạnh lên ST latch ra Q
+      if (prev === 0 && v === 1) {
+        const cur = circuitRef.current
+        for (const ic of cur.parts) {
+          if (ic.type !== 'hc595') continue
+          const gp = (pinId: string) => boardGpioFor(netsRef.current, { part: ic.id, pin: pinId })
+          const sh = gp('SH'), st = gp('ST'), ds = gp('DS')
+          if (n === sh && ds != null) {
+            setSr595(m => {
+              const reg = ((m.get(ic.id) ?? 0) << 1 | (pinsRef.current[ds] ? 1 : 0)) & 0xff
+              const nx = new Map(m); nx.set(ic.id, reg); sr595Ref.current = nx; return nx
+            })
+          } else if (n === st) {
+            // latch: dùng reg hiện tại — lưu riêng để renderer đọc
+            setLat595(m => { const nx = new Map(m); nx.set(ic.id, sr595Ref.current.get(ic.id) ?? 0); return nx })
+          }
+        }
+      }
     } else if (kind === 'mqtt') {
       const msg: MqttMsg = { t: String(p?.t ?? ''), p: String(p?.p ?? ''), ts: Date.now() }
       setMqttLog(l => [...l.slice(-199), msg])
@@ -183,7 +249,8 @@ export function IotLabPage() {
 
   async function run() {
     setBusy(true)
-    setSerial(''); setBuildLog(''); setPinStates({}); pinsRef.current = {}; heldKeys.current = []
+    setSerial(''); setBuildLog(''); setPinStates({}); pinsRef.current = {}; heldKeys.current = []; setTraces([])
+    setSr595(new Map()); setLat595(new Map())
     try {
       const r = await tw.postApiV1WorkspacesSlugProjectsPidIotSim(slug, pid,
         { sketchSource: sketch, circuitJson: JSON.stringify(circuit) })
@@ -261,13 +328,36 @@ export function IotLabPage() {
     }
   }
 
+  const [labId, setLabId] = useState<string | null>(null)
+  const [grade, setGrade] = useState<{ desc: string; pass: boolean }[] | null>(null)
+
   function loadLab(id: string) {
     const lab = IOT_LABS.find(l => l.id === id)
     if (!lab) return
     setSketch(lab.sketch)
     setCircuit(parseCircuit(lab.circuit))
+    setLabId(id); setGrade(null)
     setDirty(true)
     toast.ok(`Đã nạp ${lab.name}.`)
+  }
+
+  /** Chấm bài: đánh giá checks của preset theo log serial / trace chân / MQTT. */
+  function runGrade() {
+    const lab = IOT_LABS.find(l => l.id === labId)
+    if (!lab?.checks?.length) { toast.err('Bài này không có tiêu chí chấm — nạp từ "Bài lab mẫu".'); return }
+    const seen = (gpio: number, v: number) => pinStates[gpio] === v || traces.some(e => e.gpio === gpio && e.v === v)
+    const res = lab.checks.map(c => {
+      let pass = false
+      if (c.type === 'serial') pass = !!c.pattern && new RegExp(c.pattern).test(serial)
+      else if (c.type === 'mqtt') pass = !!c.topic && mqttLog.some(m => m.t === c.topic && (!c.pattern || new RegExp(c.pattern).test(m.p)))
+      else if (c.type === 'pin' && c.gpio != null) {
+        if (c.expect === 'toggle') pass = traces.filter(e => e.gpio === c.gpio).length >= 2
+        else if (c.expect === 'saw0') pass = seen(c.gpio, 0)
+        else pass = seen(c.gpio, 1)
+      }
+      return { desc: c.desc, pass }
+    })
+    setGrade(res); setPanel('grade')
   }
 
   function addPart(type: string) {
@@ -277,12 +367,52 @@ export function IotLabPage() {
   }
 
   function onCircuit(d: CircuitDoc) { setCircuit(d); setDirty(true) }
+  function onProbePin(ref: CircuitPin) {
+    // que đỏ A → que đen B → reset về A
+    if (!probeA || (probeA && probeB)) { setProbeA(ref); setProbeB(null); setPanel('meter') }
+    else { setProbeB(ref); setPanel('meter') }
+  }
   function onSketch(v: string) { setSketch(v); setDirty(true) }
 
   async function sendSerial() {
-    if (!serialIn.trim() || !sidRef.current) return
-    await sim.current.writeSerial(sidRef.current, serialIn)
+    if (!serialIn.trim()) return
+    if (boardMode === 'real') {
+      if (!realOn) return
+      await real.current.write(serialIn + '\n')
+    } else {
+      if (!sidRef.current) return
+      await sim.current.writeSerial(sidRef.current, serialIn)
+    }
     setSerialIn('')
+  }
+
+  /** Dữ liệu UART từ board thật — gom dòng, parse "PIN:<g>:<0|1>" để phản chiếu chân lên mạch. */
+  const onRealData = useCallback((chunk: string) => {
+    realBuf.current += chunk
+    const lines = realBuf.current.split(/\r?\n/)
+    realBuf.current = lines.pop() ?? ''
+    for (const line of lines) {
+      const m = /^PIN:(\d+):([01])\s*$/.exec(line)
+      if (m) {
+        const g = Number(m[1]), v = Number(m[2])
+        const prev = pinsRef.current[g]
+        setPinStates(s => { const nx = { ...s, [g]: v }; pinsRef.current = nx; return nx })
+        if (prev !== v) setTraces(t => [...t.slice(-2999), { t: performance.now(), gpio: g, v }])
+      } else {
+        setSerial(s => (s + line + '\n').slice(-80_000))
+      }
+    }
+  }, [])
+
+  async function connectReal() {
+    if (!realBoardSupported()) { toast.err('Trình duyệt không hỗ trợ Web Serial — dùng Chrome/Edge.'); return }
+    const ok = await real.current.connect(onRealData)
+    if (ok) { setRealOn(true); setStatus('running'); toast.ok('Đã kết nối board thật qua Serial.') }
+    else toast.err('Không kết nối được board.')
+  }
+  async function disconnectReal() {
+    await real.current.disconnect()
+    setRealOn(false); setStatus('idle')
   }
 
   function clearSerial() { setSerial('') }
@@ -317,7 +447,21 @@ export function IotLabPage() {
           <button className="btn btn-outline btn-sm" onClick={save} disabled={busy || !dirty}>
             <Save size={14} /> Lưu{dirty ? ' •' : ''}
           </button>
-          {!running ? (
+          <button className="btn btn-outline btn-sm" onClick={runGrade} disabled={status !== 'running'}
+            title="Chấm bài theo tiêu chí của lab preset đang nạp">
+            <ClipboardCheck size={14} /> Chấm bài
+          </button>
+          <button className={cx('btn btn-sm', boardMode === 'real' ? 'btn-primary' : 'btn-outline')}
+            onClick={() => setBoardMode(m => m === 'sim' ? 'real' : 'sim')}
+            title="Chuyển chế độ mô phỏng QEMU ↔ board ESP32 thật (Web Serial)">
+            <Usb size={14} /> {boardMode === 'sim' ? 'Sim' : 'Board thật'}
+          </button>
+          {boardMode === 'real' && (
+            !realOn
+              ? <button className="btn btn-primary btn-sm" onClick={connectReal}><Cable size={14} /> Kết nối board</button>
+              : <button className="btn btn-outline btn-sm text-dntu-600" onClick={disconnectReal}><Square size={13} /> Ngắt board</button>
+          )}
+          {boardMode === 'sim' && (!running ? (
             <button className="btn btn-primary btn-sm" onClick={run} disabled={busy}>
               {busy ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />} Biên dịch &amp; chạy
             </button>
@@ -325,7 +469,7 @@ export function IotLabPage() {
             <button className="btn btn-outline btn-sm text-dntu-600" onClick={stop} disabled={busy}>
               <Square size={13} /> Dừng
             </button>
-          )}
+          ))}
         </div>
       </div>
 
@@ -350,10 +494,26 @@ export function IotLabPage() {
         </div>
 
         <div className="flex w-[46%] min-w-0 flex-col border-l border-app">
+          {!!elec?.warnings.length && (
+            <div className="shrink-0 border-b border-amber-300 bg-amber-50 px-3 py-1.5 text-[11.5px] text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+              {elec.warnings.map((w, i) => <div key={i}>⚠ {w}</div>)}
+            </div>
+          )}
+          <div className="flex shrink-0 items-center justify-end gap-1 border-b border-app px-2 py-1">
+            <button onClick={() => setView3d(false)}
+              className={cx('rounded-md px-2 py-0.5 text-[11px] font-medium', !view3d ? 'bg-ink-100 text-1 dark:bg-ink-800' : 'text-3 hover:text-1')}>2D</button>
+            <button onClick={() => setView3d(true)}
+              className={cx('rounded-md px-2 py-0.5 text-[11px] font-medium', view3d ? 'bg-ink-100 text-1 dark:bg-ink-800' : 'text-3 hover:text-1')}>3D</button>
+          </div>
           <div className="flex-1 min-h-0 overflow-auto">
-            <CircuitCanvas doc={circuit} pinStates={pinStates} running={status === 'running'}
-              onChange={onCircuit} onInjectPin={injectPin} onKeypad={onKeypad}
-              onIrRemote={onIrRemote} onRfidTap={onRfidTap} />
+            {view3d ? (
+              <Board3D doc={circuit} pinStates={pinStates} elec={elec} running={status === 'running'} />
+            ) : (
+              <CircuitCanvas doc={circuit} pinStates={pinStates} running={status === 'running'}
+                onChange={onCircuit} onInjectPin={injectPin} onKeypad={onKeypad}
+                onIrRemote={onIrRemote} onRfidTap={onRfidTap} elec={elec} ic595={lat595}
+                probeMode={probeMode} probeA={probeA} probeB={probeB} onProbePin={onProbePin} />
+            )}
           </div>
         </div>
       </div>
@@ -367,6 +527,9 @@ export function IotLabPage() {
             ['pins', 'Chân GPIO', <Cable key="i" size={14} />],
             ['mqtt', 'MQTT', <Rss key="i" size={14} />],
             ['dash', 'Dashboard', <LayoutDashboard key="i" size={14} />],
+            ['meter', 'Đồng hồ', <Gauge key="i" size={14} />],
+            ['scope', 'Logic', <Waves key="i" size={14} />],
+            ['grade', 'Chấm bài', <ClipboardCheck key="i" size={14} />],
           ] as const).map(([k, label, icon]) => (
             <button key={k} onClick={() => setPanel(k)}
               className={cx('flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12px] font-medium',
@@ -374,6 +537,13 @@ export function IotLabPage() {
               {icon} {label}
             </button>
           ))}
+          {panel === 'meter' && (
+            <button onClick={() => { setProbeMode(m => !m); setProbeA(null); setProbeB(null) }}
+              className={cx('ml-2 rounded-md px-2.5 py-1 text-[12px] font-medium',
+                probeMode ? 'bg-dntu-100 text-dntu-700 dark:bg-dntu-950 dark:text-dntu-300' : 'text-3 hover:text-1')}>
+              {probeMode ? '● Đang đo — bấm chân trên mạch' : 'Bật que đo'}
+            </button>
+          )}
           {sessionId && <span className="ml-auto flex items-center gap-1.5 font-mono text-[10.5px] text-3"><Radio size={11} className="text-emerald-500" />{sessionId.slice(0, 8)}</span>}
         </div>
 
@@ -492,6 +662,88 @@ export function IotLabPage() {
                 </div>
               )}
             </div>
+          </div>
+        )}
+
+        {panel === 'meter' && (
+          <div className="flex min-h-0 flex-1 items-center gap-6 overflow-x-auto p-4">
+            {(() => {
+              const vn = (ref: CircuitPin | null) => {
+                if (!ref) return null
+                const n = netOf(nets, ref)
+                return n ? (elec?.netV.get(n.key) ?? null) : null
+              }
+              const va = vn(probeA), vb = vn(probeB)
+              const sameNet = probeA && probeB && netOf(nets, probeA)?.key === netOf(nets, probeB)?.key
+              const elemI = probeA ? [...(elec?.elemI.entries() ?? [])].filter(([k]) => k.split(':')[0] === probeA.part) : []
+              return (<>
+                <div className="flex items-center gap-2">
+                  <span className="flex h-8 w-8 items-center justify-center rounded-full bg-dntu-600 font-mono text-[12px] font-bold text-white">A</span>
+                  <div>
+                    <div className="font-mono text-[11px] text-3">{probeA ? `${probeA.part}:${probeA.pin}` : 'chưa chạm'}</div>
+                    <div className="font-mono text-[18px] font-semibold text-1">{va != null ? `${va.toFixed(3)} V` : '—'}</div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="flex h-8 w-8 items-center justify-center rounded-full bg-ink-800 font-mono text-[12px] font-bold text-white dark:bg-ink-200 dark:text-ink-900">B</span>
+                  <div>
+                    <div className="font-mono text-[11px] text-3">{probeB ? `${probeB.part}:${probeB.pin}` : 'chưa chạm'}</div>
+                    <div className="font-mono text-[18px] font-semibold text-1">{vb != null ? `${vb.toFixed(3)} V` : '—'}</div>
+                  </div>
+                </div>
+                <div className="rounded-lg border border-app px-3 py-2">
+                  <div className="text-[10.5px] uppercase tracking-wide text-3">ΔV (A−B)</div>
+                  <div className="font-mono text-[16px] font-semibold text-1">{va != null && vb != null ? `${(va - vb).toFixed(3)} V` : '—'}</div>
+                </div>
+                {probeA && probeB && (
+                  <div className={cx('rounded-lg border px-3 py-2', sameNet ? 'border-emerald-400 bg-emerald-50 dark:bg-emerald-950/40' : 'border-app')}>
+                    <div className="text-[10.5px] uppercase tracking-wide text-3">Thông mạch</div>
+                    <div className={cx('font-mono text-[16px] font-semibold', sameNet ? 'text-emerald-600 dark:text-emerald-300' : 'text-1')}>{sameNet ? 'THÔNG' : 'HỞ'}</div>
+                  </div>
+                )}
+                {elemI.length > 0 && (
+                  <div className="rounded-lg border border-app px-3 py-2">
+                    <div className="text-[10.5px] uppercase tracking-wide text-3">Dòng qua {probeA?.part}</div>
+                    {elemI.map(([k, i]) => <div key={k} className="font-mono text-[13px] text-1">{k}: {i.toFixed(2)} mA</div>)}
+                  </div>
+                )}
+                {!probeMode && <span className="text-[12px] text-3">Bấm “Bật que đo” rồi chạm vào chân linh kiện trên mạch.</span>}
+                {probeMode && !elec && <span className="text-[12px] text-amber-600">Chạy mô phỏng để có số đo.</span>}
+              </>)
+            })()}
+          </div>
+        )}
+
+        {panel === 'scope' && (
+          <div className="min-h-0 flex-1 overflow-hidden p-2">
+            <LogicAnalyzer traces={traces} running={status === 'running'} />
+          </div>
+        )}
+
+        {panel === 'grade' && (
+          <div className="min-h-0 flex-1 overflow-y-auto p-4">
+            {!grade ? (
+              <div className="text-[12.5px] text-3">Nạp một "Bài lab mẫu" rồi bấm <b>Chấm bài</b> — hệ thống kiểm tra serial, mức chân GPIO và message MQTT theo tiêu chí của lab.</div>
+            ) : (
+              <div className="max-w-xl space-y-2">
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="text-[13px] font-semibold text-1">Kết quả chấm — {IOT_LABS.find(l => l.id === labId)?.name}</span>
+                  <span className={cx('rounded-md px-2 py-0.5 font-mono text-[12px] font-semibold',
+                    grade.every(g => g.pass) ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300' : 'bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300')}>
+                    {grade.filter(g => g.pass).length}/{grade.length} đạt
+                  </span>
+                </div>
+                {grade.map((g, i) => (
+                  <div key={i} className={cx('flex items-center gap-2.5 rounded-lg border px-3 py-2 text-[12.5px]',
+                    g.pass ? 'border-emerald-400/50 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300' : 'border-app bg-card text-2')}>
+                    <span className={cx('flex h-5 w-5 items-center justify-center rounded-full font-mono text-[10px] font-bold text-white',
+                      g.pass ? 'bg-emerald-500' : 'bg-ink-300 dark:bg-ink-600')}>{g.pass ? '✓' : '·'}</span>
+                    {g.desc}
+                  </div>
+                ))}
+                {!grade.every(g => g.pass) && <div className="pt-1 text-[11.5px] text-3">Gợi ý: bấm lại <b>Chấm bài</b> sau khi mạch/firmware đáp ứng thêm tiêu chí (ví dụ nhấn nút, quẹt thẻ, gửi MQTT).</div>}
+              </div>
+            )}
           </div>
         )}
 
