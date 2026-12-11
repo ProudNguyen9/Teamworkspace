@@ -171,3 +171,12 @@ Môi trường test: API bản mới chạy trên `:5216` (build ra `D:\temp\api
 - esptool-js flash board thật: license Apache-2.0 OK nhưng cần endpoint tải .bin từ fwbuild (chưa có) — hoãn.
 - Pin-state bridge board thật qua convention `PIN:` — cần firmware in dòng đó (docs trong code).
 - Logic analyzer chỉ đo pin socket QEMU (không đo bus bên trong).
+- `saw0/saw1/toggle` của chấm bài chỉ áp được cho chân OUTPUT board hoặc chân inject (`set`) — pin socket không phát event cho input do QEMU drive (`ir`, `usonic` ECHO).
+
+## Stress test trên UI (6/6 PASS)
+- T1 LED nối thẳng không trở → cảnh báo "quá dòng … cần trở" hiện trên UI.
+- T2 dây 3V3→GND → cảnh báo "Chập nguồn".
+- T3 spam nút 15 click → 16-17 sự kiện BTN PRESSED/RELEASED trên serial, không kẹt.
+- T4 Dừng → chạy lại → F5 → session re-attach, "QEMU đang chạy" giữ nguyên.
+- T5 chấm Lab 3 → ban đầu 2/3 (check `saw1` GPIO18 ECHO không thể đạt vì input-side không phát pin event) → đổi check sang serial `echo µs` → **3/3**.
+- T6 POST /sim khi session đang chạy → 200, không leak (thay session cũ).

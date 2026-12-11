@@ -113,7 +113,7 @@ void loop() {
     checks: [
       { type: 'serial', pattern: 'Khoang cach: [0-9.]+ cm', desc: 'Serial in khoảng cách đo được' },
       { type: 'pin', gpio: 5, expect: 'toggle', desc: 'GPIO5 phát xung TRIG' },
-      { type: 'pin', gpio: 18, expect: 'saw1', desc: 'GPIO18 nhận xung ECHO' },
+      { type: 'serial', pattern: 'echo [0-9]+ us', desc: 'Serial in độ rộng ECHO µs — chứng tỏ xung ECHO về firmware' },
     ],
   },
   {
@@ -213,8 +213,8 @@ void loop() {
 {"id":"w3","a":{"part":"ir1","pin":"GND"},"b":{"part":"board1","pin":"GND3"},"color":"#24262b"}
 ]}`,
     checks: [
+      { type: 'serial', pattern: 'San sang nhan IR', desc: 'Firmware khởi động xong, sẵn sàng nhận IR' },
       { type: 'serial', pattern: 'IR code: 0x[0-9A-Fa-f]{8}', desc: 'Bấm nút remote → serial in mã NEC 8 hex' },
-      { type: 'pin', gpio: 15, expect: 'toggle', desc: 'GPIO15 nhận khung IR' },
     ],
   },
   {
