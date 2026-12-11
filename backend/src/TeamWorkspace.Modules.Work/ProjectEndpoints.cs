@@ -11,8 +11,8 @@ public sealed record SprintTransferResponse(int Moved);
 public sealed record BurndownDayResponse(DateOnly Date, double Ideal, double IdealPoints, int? Remaining, int? RemainingPoints);
 public sealed record BurndownResponse(int Total, int TotalPoints, int Completed, DateOnly Start, DateOnly End, List<BurndownDayResponse> Days);
 public sealed record ProjectRelationResponse(Guid Id, Guid ItemId, Guid OtherItemId, string Type);
-public sealed record ProjectCreateRequest(string Name, string Key, bool IsPrivate = false, string? Description = null, string? Icon = null, string? Color = null, Guid? LeadId = null);
-public sealed record ProjectUpdateRequest(string? Name = null, string? Description = null, string? Icon = null, string? Color = null, string? CoverUrl = null, Guid? LeadId = null, bool? IsPrivate = null, bool? CyclesEnabled = null, bool? ModulesEnabled = null, bool? PagesEnabled = null, bool? ViewsEnabled = null, bool? IntakeEnabled = null, string? EstimateScale = null);
+public sealed record ProjectCreateRequest(string Name, string Key, bool IsPrivate = false, string? Description = null, string? Icon = null, string? Color = null, Guid? LeadId = null, Guid? TemplateId = null);
+public sealed record ProjectUpdateRequest(string? Name = null, string? Description = null, string? Icon = null, string? Color = null, string? CoverUrl = null, Guid? LeadId = null, bool? IsPrivate = null, bool? CyclesEnabled = null, bool? ModulesEnabled = null, bool? PagesEnabled = null, bool? ViewsEnabled = null, bool? IntakeEnabled = null, bool? RequireApprovalToComplete = null, string? EstimateScale = null);
 public sealed record StateRequest(string? Name = null, string? Color = null, string? Group = null);
 public sealed record StateReorderRequest(List<Guid> OrderedIds);
 public sealed record LabelRequest(string Name, string Color);
@@ -29,7 +29,7 @@ public sealed record ViewRequest(string Name, string FiltersJson, string Display
 
 public sealed record ProjectDto(Guid Id, string Name, string Key, string Description, string? CoverUrl, string Icon, string Color,
     bool IsPrivate, Guid? LeadId, string? LeadName, DateTimeOffset? ArchivedAt, bool CyclesEnabled, bool ModulesEnabled, bool PagesEnabled,
-    bool ViewsEnabled, bool IntakeEnabled, string EstimateScale, int MemberCount, int ItemCount, string MyRole, bool IsFavorite, DateTimeOffset CreatedAt);
+    bool ViewsEnabled, bool IntakeEnabled, bool RequireApprovalToComplete, string EstimateScale, int MemberCount, int ItemCount, string MyRole, bool IsFavorite, DateTimeOffset CreatedAt);
 public sealed record StateDto(Guid Id, string Name, string Color, string Group, int Position, bool IsDefault);
 public sealed record LabelDto(Guid Id, string Name, string Color);
 public sealed record KindDto(Guid Id, string Name, string Icon, string Color, bool IsDefault);
@@ -67,17 +67,46 @@ public sealed partial class WorkModule
             db.Add(p);
             db.Add(new ProjectMember { ProjectId = p.Id, WorkspaceId = ws.Id, UserId = uid, Role = ProjectRole.Lead, AddedBy = uid });
 
-            var defaults = new (string n, string c, StateGroup gr)[]
+            // mẫu project (nếu có) thay thế bộ states/kinds/labels mặc định
+            var tpl = r.TemplateId is null ? null
+                : await db.Set<WorkTemplate>().FirstOrDefaultAsync(t => t.Id == r.TemplateId && t.Scope == TemplateScope.Project && t.WorkspaceId == ws.Id, ct)
+                    ?? throw ApiException.BadRequest("Mẫu project không tồn tại.");
+            System.Text.Json.JsonElement? tplRoot = null;
+            if (tpl is not null)
             {
-                ("Backlog", "#8a8f98", StateGroup.Backlog), ("Chưa làm", "#e5484d", StateGroup.Unstarted),
-                ("Đang làm", "#f5a524", StateGroup.Started), ("Hoàn thành", "#00c292", StateGroup.Completed), ("Đã hủy", "#46505c", StateGroup.Cancelled),
-            };
-            for (var i = 0; i < defaults.Length; i++)
-                db.Add(new WorkflowState { ProjectId = p.Id, WorkspaceId = ws.Id, Name = defaults[i].n, Color = defaults[i].c, Group = defaults[i].gr, Position = i * 1000, IsDefault = i == 1 });
+                try { tplRoot = System.Text.Json.JsonDocument.Parse(tpl.PayloadJson).RootElement.Clone(); } catch (System.Text.Json.JsonException) { }
+            }
 
-            var kinds = new (string n, string ic, string c)[] { ("Công việc", "task", "#46505c"), ("Lỗi", "bug", "#e5484d"), ("Tính năng", "sparkle", "#f5a524"), ("Cải tiến", "trend", "#00c292"), ("Epic", "layers", "#7c5cbf") };
-            foreach (var k in kinds)
-                db.Add(new ItemKind { ProjectId = p.Id, Name = k.n, Icon = k.ic, Color = k.c, IsDefault = k.n == "Công việc" });
+            var states = tplRoot is { } tr && tr.TryGetProperty("states", out var sts) && sts.ValueKind == System.Text.Json.JsonValueKind.Array && sts.GetArrayLength() > 0
+                ? sts.EnumerateArray().Select(s => (
+                    s.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "",
+                    s.TryGetProperty("color", out var c) ? c.GetString() ?? "#8a8f98" : "#8a8f98",
+                    s.TryGetProperty("group", out var gr) && Enum.TryParse<StateGroup>(gr.GetString(), true, out var gg) ? gg : StateGroup.Unstarted,
+                    s.TryGetProperty("isDefault", out var d) && d.ValueKind == System.Text.Json.JsonValueKind.True))
+                    .Where(s => s.Item1.Length > 0).ToList()
+                : [("Backlog", "#8a8f98", StateGroup.Backlog, false), ("Chưa làm", "#e5484d", StateGroup.Unstarted, true),
+                    ("Đang làm", "#f5a524", StateGroup.Started, false), ("Hoàn thành", "#00c292", StateGroup.Completed, false), ("Đã hủy", "#46505c", StateGroup.Cancelled, false)];
+            for (var i = 0; i < states.Count; i++)
+                db.Add(new WorkflowState { ProjectId = p.Id, WorkspaceId = ws.Id, Name = states[i].Item1, Color = states[i].Item2, Group = states[i].Item3, Position = i * 1000, IsDefault = states[i].Item4 });
+
+            var kindList = tplRoot is { } tr2 && tr2.TryGetProperty("kinds", out var ks) && ks.ValueKind == System.Text.Json.JsonValueKind.Array && ks.GetArrayLength() > 0
+                ? ks.EnumerateArray().Select(k => (
+                    k.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "",
+                    k.TryGetProperty("icon", out var ic) ? ic.GetString() ?? "task" : "task",
+                    k.TryGetProperty("color", out var c) ? c.GetString() ?? "#46505c" : "#46505c",
+                    k.TryGetProperty("isDefault", out var d) && d.ValueKind == System.Text.Json.JsonValueKind.True))
+                    .Where(k => k.Item1.Length > 0).ToList()
+                : [("Công việc", "task", "#46505c", true), ("Lỗi", "bug", "#e5484d", false), ("Tính năng", "sparkle", "#f5a524", false), ("Cải tiến", "trend", "#00c292", false), ("Epic", "layers", "#7c5cbf", false)];
+            foreach (var k in kindList)
+                db.Add(new ItemKind { ProjectId = p.Id, Name = k.Item1, Icon = k.Item2, Color = k.Item3, IsDefault = k.Item4 });
+
+            if (tplRoot is { } tr3 && tr3.TryGetProperty("labels", out var lbs) && lbs.ValueKind == System.Text.Json.JsonValueKind.Array)
+                foreach (var l in lbs.EnumerateArray())
+                {
+                    var ln = l.TryGetProperty("name", out var n) ? n.GetString() : null;
+                    if (!string.IsNullOrWhiteSpace(ln))
+                        db.Add(new Label { ProjectId = p.Id, Name = ln.Trim(), Color = l.TryGetProperty("color", out var c) ? c.GetString() ?? "#ab1f24" : "#ab1f24" });
+                }
 
             await db.SaveChangesAsync(ct);
             return TypedResults.Created("", await ToDto(p, uid, db, ct));
@@ -122,6 +151,7 @@ public sealed partial class WorkModule
             if (r.PagesEnabled is not null) p.PagesEnabled = r.PagesEnabled.Value;
             if (r.ViewsEnabled is not null) p.ViewsEnabled = r.ViewsEnabled.Value;
             if (r.IntakeEnabled is not null) p.IntakeEnabled = r.IntakeEnabled.Value;
+            if (r.RequireApprovalToComplete is not null) p.RequireApprovalToComplete = r.RequireApprovalToComplete.Value;
             if (r.EstimateScale is not null && Enum.TryParse<EstimateScale>(r.EstimateScale, true, out var es)) p.EstimateScale = es;
             await db.SaveChangesAsync(ct);
             return TypedResults.Ok(await ToDto(p, me.RequiredUserId, db, ct));
@@ -220,6 +250,20 @@ public sealed partial class WorkModule
             if (m.Role == ProjectRole.Lead && await db.Set<ProjectMember>().CountAsync(x => x.ProjectId == p.Id && x.Role == ProjectRole.Lead, ct) == 1)
                 throw ApiException.BadRequest("Bạn là quản trị viên cuối cùng. Hãy chỉ định quản trị viên khác trước khi rời.");
             m.DeletedAt = DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync(ct);
+            return TypedResults.NoContent();
+        });
+
+        // tự tham gia project công khai trong workspace (project riêng tư phải được mời)
+        g.MapPost("/{pid:guid}/join", async (string slug, Guid pid, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
+        {
+            var uid = me.RequiredUserId;
+            var (ws, p, wsm, pm) = await ProjectAccess.RequireReadAsync(db, slug, pid, uid, ct);
+            if (pm is not null) return TypedResults.NoContent();
+            if (p.ArchivedAt is not null) throw ApiException.BadRequest("Project đã lưu trữ, không thể tham gia.");
+            var wsAdmin = wsm.Role is WsRole.Owner or WsRole.Admin;
+            if (p.Network == ProjectNetwork.Private && !wsAdmin) throw ApiException.Forbidden("Project riêng tư — cần quản trị viên mời.");
+            db.Add(new ProjectMember { ProjectId = p.Id, WorkspaceId = ws.Id, UserId = uid, Role = wsm.Role == WsRole.Guest ? ProjectRole.Viewer : ProjectRole.Member, AddedBy = uid });
             await db.SaveChangesAsync(ct);
             return TypedResults.NoContent();
         });
@@ -660,7 +704,7 @@ public sealed partial class WorkModule
         var leadName = p.LeadId is null ? null : (await db.Set<Modules.Identity.User>().FirstOrDefaultAsync(u => u.Id == p.LeadId, ct))?.DisplayName;
         return new ProjectDto(p.Id, p.Name, p.Key, p.Description, p.CoverUrl, p.Icon, p.Color, p.Network == ProjectNetwork.Private,
             p.LeadId, leadName, p.ArchivedAt, p.CyclesEnabled, p.ModulesEnabled, p.PagesEnabled, p.ViewsEnabled, p.IntakeEnabled,
-            p.EstimateScale.ToString(), memberCount, itemCount, member?.Role.ToString() ?? "None", false, p.CreatedAt);
+            p.RequireApprovalToComplete, p.EstimateScale.ToString(), memberCount, itemCount, member?.Role.ToString() ?? "None", false, p.CreatedAt);
     }
 
     private static async Task<SprintDto> ToSprintDto(Sprint s, TwDbContext db, CancellationToken ct)

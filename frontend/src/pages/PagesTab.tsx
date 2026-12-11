@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { tw } from '../api'
 import { useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { FileText, History, Link2, Lock, LockOpen, Plus, Share2, Star, Trash2 } from 'lucide-react'
-import { Avatar, Dropdown, EmptyState, MenuItem, toast, cx } from '../components/ui'
+import { ChevronLeft, FileText, History, Link2, Lock, LockOpen, Plus, Share2, Star, Trash2 } from 'lucide-react'
+import { Avatar, Drawer, Dropdown, EmptyState, MenuItem, toast, cx } from '../components/ui'
 import { timeAgo } from '../lib/utils'
 import type { PageMeta } from '../lib/types'
 import { useAuth } from '../stores/auth'
@@ -120,7 +120,7 @@ function PageEditor({ slug, pid, pageId, onDeleted }: { slug: string; pid: strin
   return (
     <div className="mx-auto max-w-3xl px-4 py-6 sm:px-8">
       <div className="flex items-center gap-2">
-        <input className="flex-1 bg-transparent font-display text-2xl font-bold text-1 outline-none disabled:opacity-60" defaultValue={page.title} key={page.id + page.title}
+        <input className="no-focus-ring flex-1 bg-transparent font-display text-2xl font-bold text-1 outline-none disabled:opacity-60" defaultValue={page.title} key={page.id + page.title}
           disabled={page.isLocked}
           onBlur={e => saveTitle(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
         <PageHistory slug={slug} pid={pid} pageId={pageId} onRestore={async html => { await saveContent(html) }} />
@@ -208,36 +208,32 @@ function PageHistory({ slug, pid, pageId, onRestore }: { slug: string; pid: stri
     <>
       <button className="btn btn-ghost btn-sm px-1.5 text-3" title="Lịch sử phiên bản" onClick={() => setOpen(true)}><History size={15} /></button>
       {open && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-black/30" onClick={() => { setOpen(false); setPreview(null) }}>
-          <div className="h-full w-[420px] overflow-y-auto bg-surface p-4 shadow-2xl" onClick={e => e.stopPropagation()}>
-            <div className="mb-3 flex items-center justify-between">
-              <h3 className="text-[14px] font-bold text-1">Lịch sử phiên bản</h3>
-              <button className="text-3 hover:text-1" onClick={() => { setOpen(false); setPreview(null) }}>✕</button>
+        <Drawer width={460} onClose={() => { setOpen(false); setPreview(null) }}
+          eyebrow={<><History size={13} /> Trang wiki</>}
+          title={preview ? `Bản lưu ${timeAgo(preview.createdAt)}` : 'Lịch sử phiên bản'}
+          actions={preview && <button className="btn btn-primary btn-sm mt-1" onClick={async () => { await onRestore(preview.html); setOpen(false); setPreview(null); toast.ok('Đã khôi phục phiên bản cũ.') }}>Khôi phục bản này</button>}>
+          {preview ? (
+            <div className="px-5 py-4">
+              <button className="mb-3 inline-flex items-center gap-1 text-[13px] text-2 hover:text-1" onClick={() => setPreview(null)}><ChevronLeft size={14} /> Tất cả phiên bản</button>
+              <div className="rich-text rounded-md border border-app px-4 py-3 text-[14px] text-1" dangerouslySetInnerHTML={{ __html: preview.html }} />
             </div>
-            {preview ? (
-              <div>
-                <div className="mb-2 flex items-center gap-2">
-                  <button className="btn btn-ghost btn-sm" onClick={() => setPreview(null)}>← Danh sách</button>
-                  <span className="text-[11px] text-3">{timeAgo(preview.createdAt)}</span>
-                  <button className="btn btn-primary btn-sm ml-auto" onClick={async () => { await onRestore(preview.html); setOpen(false); setPreview(null); toast.ok('Đã khôi phục phiên bản cũ.') }}>Khôi phục bản này</button>
-                </div>
-                <div className="rich-text rounded-lg border border-app p-3 text-2" dangerouslySetInnerHTML={{ __html: preview.html }} />
-              </div>
-            ) : (
-              <div className="space-y-1">
+          ) : (
+            <div className="relative px-5 py-4">
+              {!!data?.length && <span className="absolute bottom-6 left-[31px] top-6 w-px bg-(--tw-border)" aria-hidden />}
+              <div className="space-y-0.5">
                 {(data ?? []).map((v, i) => (
                   <button key={v.id} onClick={() => setPreview(v)}
-                    className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-[12.5px] transition-colors hover:bg-ink-100 dark:hover:bg-ink-800">
-                    <span className={cx('h-2 w-2 shrink-0 rounded-full', i === 0 ? 'bg-mint-500' : 'bg-ink-300')} />
-                    <span className="flex-1 text-2">{i === 0 ? 'Phiên bản gần nhất' : 'Phiên bản cũ'}</span>
-                    <span className="text-[11px] text-3">{timeAgo(v.createdAt)}</span>
+                    className="relative flex w-full items-center gap-3 rounded-md px-2 py-2.5 text-left transition-colors hover:bg-app">
+                    <span className={cx('z-[1] h-2.5 w-2.5 shrink-0 rounded-full ring-4 ring-(--tw-surface)', i === 0 ? 'bg-mint-600' : 'bg-ink-300 dark:bg-ink-600')} />
+                    <span className="flex-1 text-[13.5px] text-1">{i === 0 ? 'Bản lưu gần nhất' : `Bản lưu #${data!.length - i}`}</span>
+                    <span className="text-[12px] text-3">{timeAgo(v.createdAt)}</span>
                   </button>
                 ))}
-                {!data?.length && <div className="py-6 text-center text-xs text-3">Chưa có phiên bản nào — bản lưu sẽ xuất hiện sau mỗi lần sửa nội dung.</div>}
               </div>
-            )}
-          </div>
-        </div>
+              {!data?.length && <p className="py-6 text-center text-[13px] text-3">Chưa có phiên bản nào — bản lưu xuất hiện sau mỗi lần sửa nội dung.</p>}
+            </div>
+          )}
+        </Drawer>
       )}
     </>
   )

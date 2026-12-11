@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { saveTokens } from '../lib/api'
 import { authApi } from '../api/auth'
+import { useWorkspace } from './workspace'
 import type { Me } from '../lib/types'
 import type { MeResponse } from '../api/generated'
 
@@ -25,6 +26,9 @@ function toMe(r: MeResponse): Me {
     isOnboarded: p?.isOnboarded ?? false, isSystemAdmin: (r as any).isSystemAdmin,
   }
 }
+
+// dedupe các call loadMe chạy đồng thời (StrictMode dev, nhiều Guard mount cùng lúc)
+let inflightMe: Promise<void> | null = null
 
 export const useAuth = create<AuthState>((set, getState) => ({
   me: null, loading: false, ready: false,
@@ -54,14 +58,16 @@ export const useAuth = create<AuthState>((set, getState) => ({
     try { await authApi.logout() } catch { /* ignore */ }
     saveTokens(null)
     set({ me: null })
+    useWorkspace.getState().clear()
   },
 
   async loadMe() {
-    try {
-      set({ me: toMe(await authApi.me()), ready: true })
-    } catch {
-      set({ me: null, ready: true })
-    }
+    if (inflightMe) return inflightMe
+    inflightMe = authApi.me()
+      .then(r => { set({ me: toMe(r), ready: true }) })
+      .catch(() => { set({ me: null, ready: true }) })
+      .finally(() => { inflightMe = null })
+    return inflightMe
   },
 
   setMe: (me) => set({ me }),

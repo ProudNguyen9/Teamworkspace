@@ -31,3 +31,9 @@
 - Backend: `dotnet run --project backend/src/TeamWorkspace.Api` — OpenAPI tại `/openapi/v1.json`.
 - Frontend: `cd frontend && npm run dev`. API client sinh bằng **Orval** từ OpenAPI (`npm run gen:api`), không viết tay endpoint.
 - Phân quyền FE: `@casl/ability` + `@casl/react`, ability build từ `/api/v1/auth/me` permissions.
+
+## E2E nhanh (dev)
+
+- Tài khoản seed dev: `admin@teamworkspace.local` / mật khẩu `TeamWorkspace.Test#2026` (xem `backend/src/TeamWorkspace.Api/DevSeed.cs` — hằng `TestPassword`).
+- Playwright có sẵn ở `../capture-runner/node_modules/playwright`; đăng nhập bằng cách gọi `POST /api/v1/auth/login` rồi set `localStorage["tw.tokens"]` = `data` trước khi mở trang.
+- Sidebar tách riêng ở `frontend/src/shell/Sidebar.tsx`; tùy chỉnh điều hướng lưu qua preferences key `nav.sidebar.{slug}` (`shell/navPrefs.ts`).

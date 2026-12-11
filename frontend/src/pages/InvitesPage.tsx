@@ -22,8 +22,7 @@ export function InvitesPage() {
       const res = await tw.postApiV1InvitesRespond({ token, accept })
       if (res.accepted) {
         toast.ok('Đã tham gia workspace!')
-        await loadWorkspaces()
-        const list = await tw.getApiV1Workspaces()
+        const list = await loadWorkspaces(true)
         const ws = list[0]
         if (ws) { nav(`/${ws.slug}`); return }
       } else toast.info('Đã từ chối lời mời.')

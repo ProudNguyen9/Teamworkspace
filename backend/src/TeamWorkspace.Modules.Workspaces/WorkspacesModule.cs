@@ -27,7 +27,7 @@ public sealed record WorkspaceDetail(Guid Id, string Name, string Slug, string D
 public sealed record MemberInfo(Guid Id, Guid UserId, string DisplayName, string Email, string? AvatarUrl, string Role, DateTimeOffset JoinedAt);
 public sealed record InviteInfo(Guid Id, string Email, string Role, Guid? ProjectId, string WorkspaceName, string WorkspaceSlug, string InvitedByName, DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt, string Status, string Token);
 
-public sealed class WorkspacesModule : IModule
+public sealed partial class WorkspacesModule : IModule
 {
     public string Name => "Workspaces";
 
@@ -49,6 +49,11 @@ public sealed class WorkspacesModule : IModule
         model.Entity<Invite>(e => { e.HasIndex(i => i.Token).IsUnique(); e.HasIndex(i => i.Email); });
         model.Entity<Team>(e => e.HasIndex(t => new { t.WorkspaceId, t.Name }).IsUnique().HasFilter("[DeletedAt] IS NULL"));
         model.Entity<TeamMember>(e => { e.HasIndex(m => new { m.TeamId, m.UserId }).IsUnique(); e.HasIndex(m => m.UserId); });
+        model.Entity<Initiative>(e => e.HasIndex(i => i.WorkspaceId));
+        model.Entity<InitiativeProject>(e => { e.HasIndex(p => new { p.InitiativeId, p.ProjectId }).IsUnique(); e.HasIndex(p => p.ProjectId); });
+        model.Entity<Teamspace>(e => e.HasIndex(t => t.WorkspaceId));
+        model.Entity<TeamspaceProject>(e => { e.HasIndex(p => new { p.TeamspaceId, p.ProjectId }).IsUnique(); e.HasIndex(p => p.ProjectId); });
+        model.Entity<Dashboard>(e => e.HasIndex(d => d.WorkspaceId));
     }
 
     public void MapEndpoints(IEndpointRouteBuilder root)
@@ -74,11 +79,20 @@ public sealed class WorkspacesModule : IModule
         ws.MapGet("/", async (ICurrentUser me, TwDbContext db, CancellationToken ct) =>
         {
             var uid = me.RequiredUserId;
-            var ids = await db.Set<WorkspaceMember>().Where(m => m.UserId == uid).Select(m => m.WorkspaceId).ToListAsync(ct);
-            var list = new List<WorkspaceSummary>();
-            foreach (var w in await db.Set<Workspace>().Where(x => ids.Contains(x.Id)).OrderBy(x => x.Name).ToListAsync(ct))
-                list.Add(await SummaryAsync(w, uid, db, ct));
-            return TypedResults.Ok(list);
+            // tính summary theo lô (3 query) thay vì từng workspace — tránh N+1 khi user thuộc nhiều workspace
+            var rows = await (from m in db.Set<WorkspaceMember>()
+                              join w in db.Set<Workspace>() on m.WorkspaceId equals w.Id
+                              where m.UserId == uid
+                              orderby w.Name
+                              select new { w.Id, w.Name, w.Slug, w.Description, w.LogoUrl, w.CreatedAt, m.Role }).ToListAsync(ct);
+            var ids = rows.Select(r => r.Id).ToList();
+            var memberCounts = ids.Count == 0 ? new Dictionary<Guid, int>() : await db.Set<WorkspaceMember>()
+                .Where(m => ids.Contains(m.WorkspaceId)).GroupBy(m => m.WorkspaceId)
+                .Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count, ct);
+            var projectCounts = ids.Count == 0 ? new Dictionary<Guid, int>() : await db.Set<ProjectMember>()
+                .Where(p => ids.Contains(p.WorkspaceId)).Select(p => new { p.WorkspaceId, p.ProjectId }).Distinct()
+                .GroupBy(p => p.WorkspaceId).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count, ct);
+            return TypedResults.Ok(rows.Select(r => new WorkspaceSummary(r.Id, r.Name, r.Slug, r.Description, r.LogoUrl, r.Role.ToString(), memberCounts.GetValueOrDefault(r.Id), projectCounts.GetValueOrDefault(r.Id), r.CreatedAt)).ToList());
         });
 
         ws.MapGet("/slug-check", async (string slug, TwDbContext db, CancellationToken ct) =>
@@ -320,6 +334,8 @@ public sealed class WorkspacesModule : IModule
             await db.SaveChangesAsync(ct);
             return TypedResults.Ok(new InviteRespondResponse(true));
         });
+
+        // endpoints liên dự án (initiatives/teamspaces/dashboards) nằm ở Work module — tránh phụ thuộc vòng
     }
 
     private static async Task<WorkspaceSummary> SummaryAsync(Workspace w, Guid uid, TwDbContext db, CancellationToken ct)

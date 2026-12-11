@@ -19,7 +19,7 @@ export function AdminPage() {
   if (!ov) return null
 
   return (
-    <div className="mx-auto max-w-3xl px-6 py-8">
+    <div className="mx-auto max-w-3xl px-4 py-8 sm:px-6">
       <h1 className="font-display mb-6 text-xl font-bold text-1">Quản trị hệ thống</h1>
 
       <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3">

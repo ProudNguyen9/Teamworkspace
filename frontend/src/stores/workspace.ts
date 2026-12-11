@@ -8,19 +8,25 @@ interface WsState {
   current: WorkspaceSummary | null
   projects: Project[]
   loaded: boolean
-  loadWorkspaces: () => Promise<WorkspaceSummary[]>
+  loadWorkspaces: (force?: boolean) => Promise<WorkspaceSummary[]>
   select: (slug: string) => Promise<void>
   reloadProjects: () => Promise<void>
   clear: () => void
 }
 
+// dedupe các call loadWorkspaces chạy đồng thời — tránh đánh API trùng khi nhiều component mount cùng lúc
+let inflight: Promise<WorkspaceSummary[]> | null = null
+
 export const useWorkspace = create<WsState>((set, getState) => ({
   workspaces: [], current: null, projects: [], loaded: false,
 
-  async loadWorkspaces() {
-    const list = await tw.getApiV1Workspaces()
-    set({ workspaces: list, loaded: true })
-    return list
+  async loadWorkspaces(force = false) {
+    if (inflight) return inflight
+    if (getState().loaded && !force) return getState().workspaces
+    inflight = tw.getApiV1Workspaces()
+      .then(list => { set({ workspaces: list, loaded: true }); return list })
+      .finally(() => { inflight = null })
+    return inflight
   },
 
   async select(slug) {

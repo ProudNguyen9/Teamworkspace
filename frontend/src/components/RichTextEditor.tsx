@@ -77,7 +77,7 @@ export function RichTextEditor({ initialHtml, onSave, onCancel, minHeight = 180,
         ))}
       </div>
       <div ref={ref} contentEditable suppressContentEditableWarning
-        className="rich-text px-4 py-3 text-[14px] leading-relaxed text-1 outline-none" style={{ minHeight }}
+        className="rich-text no-focus-ring px-4 py-3 text-[14px] leading-relaxed text-1 outline-none" style={{ minHeight }}
         onInput={() => onLiveChange?.(ref.current?.innerHTML ?? '')} />
       <div className="flex justify-end gap-2 border-t border-app p-2">
         <button type="button" className="btn btn-outline btn-sm" onClick={onCancel}>Hủy</button>

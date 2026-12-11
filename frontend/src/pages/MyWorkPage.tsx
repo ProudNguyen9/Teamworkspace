@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { tw } from '../api'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
+import { CalendarClock, ChevronRight, FolderKanban } from 'lucide-react'
 import { useAuth } from '../stores/auth'
 import { Avatar, EmptyState, PriorityBadge, cx } from '../components/ui'
 import { fmtDate, dueState } from '../lib/utils'
@@ -12,7 +13,9 @@ export function MyWorkPage() {
   const { slug = '' } = useParams()
   const nav = useNavigate()
   const { me } = useAuth()
-  const [tab, setTab] = useState<'assigned' | 'created' | 'subscribed'>('assigned')
+  const [params, setParams] = useSearchParams()
+  const tab = (['assigned', 'created', 'subscribed'].includes(params.get('tab') ?? '') ? params.get('tab') : 'assigned') as 'assigned' | 'created' | 'subscribed'
+  const setTab = (t: string) => setParams({ tab: t }, { replace: true })
   const { data: projects } = useQuery({ queryKey: ['projects', slug], queryFn: () => tw.getApiV1WorkspacesSlugProjects(slug) })
 
   const queries = useQuery({
@@ -46,10 +49,10 @@ export function MyWorkPage() {
   }, [queries.data])
 
   return (
-    <div className="mx-auto max-w-4xl px-6 py-8">
-      <div className="mb-6 flex items-center gap-3">
+    <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6">
+      <div className="mb-6 flex flex-wrap items-center gap-3">
         <Avatar name={me?.displayName ?? ''} src={me?.avatarUrl} size={40} />
-        <div className="flex-1">
+        <div className="min-w-[240px] flex-1">
           <h1 className="font-display text-xl font-bold text-1">Việc của tôi</h1>
           <p className="text-sm text-2">Công việc bạn phụ trách, tạo hoặc đang theo dõi trong workspace</p>
         </div>
@@ -71,19 +74,53 @@ export function MyWorkPage() {
           </h2>
           <div className="card divide-y divide-(--tw-border)">
             {g.items.map(i => (
-              <button key={i.id} onClick={() => nav(`/${slug}/projects/${i.projectId}/items/${i.id}`)}
-                className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-ink-50 dark:hover:bg-ink-800/40">
-                <span className="chip shrink-0 bg-ink-100 font-mono text-[10px] text-3 dark:bg-ink-800">{i.key}</span>
-                <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-1">{i.title}</span>
-                <span className="hidden text-[11px] text-3 sm:block">{i.projectName}</span>
-                <span className="chip shrink-0" style={{ background: i.stateColor + '1c', color: i.stateColor }}>{i.stateName}</span>
-                <PriorityBadge value={i.priority} />
-                {i.dueDate && <span className={cx('w-16 shrink-0 text-right text-[11px] font-medium', dueState(i.dueDate, i.stateGroup === 'Completed') === 'over' ? 'text-dntu-600' : 'text-3')}>{fmtDate(i.dueDate)}</span>}
-              </button>
+              <WorkItemRow key={i.id} item={i} onOpen={() => nav(`/${slug}/projects/${i.projectId}/items/${i.id}`)} />
             ))}
           </div>
         </div>
       ))}
     </div>
+  )
+}
+
+// Một dòng công việc trong danh sách — cột thẳng hàng: key · tiêu đề · project · trạng thái · ưu tiên · hạn · người phụ trách
+function WorkItemRow({ item: i, onOpen }: { item: ItemSummary & { projectName: string }; onOpen: () => void }) {
+  const done = i.stateGroup === 'Completed'
+  const due = dueState(i.dueDate, done)
+  return (
+    <button onClick={onOpen}
+      className="group flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-app">
+      <span className="chip w-14 shrink-0 justify-center bg-ink-100 font-mono text-[10px] font-semibold text-3 dark:bg-ink-800">{i.key}</span>
+      <span className={cx('min-w-0 flex-1 truncate text-[13px] font-medium', done ? 'text-3 line-through' : 'text-1')}>{i.title}</span>
+      <span className="hidden w-36 shrink-0 items-center gap-1.5 truncate text-[11.5px] text-3 lg:flex" title={i.projectName}>
+        <FolderKanban size={12} className="shrink-0 opacity-70" />
+        <span className="truncate">{i.projectName}</span>
+      </span>
+      <span className="hidden w-28 shrink-0 items-center gap-1.5 text-[11.5px] sm:flex" title={i.stateName}>
+        <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: i.stateColor }} />
+        <span className="truncate" style={{ color: i.stateColor }}>{i.stateName}</span>
+      </span>
+      <span className="hidden w-[104px] shrink-0 md:flex">
+        <PriorityBadge value={i.priority} />
+      </span>
+      <span className={cx('flex w-[88px] shrink-0 items-center justify-end gap-1 text-right text-[11.5px] font-medium tabular-nums',
+        due === 'over' ? 'text-dntu-600' : due === 'soon' ? 'text-amber-600 dark:text-amber-400' : 'text-3')}>
+        {i.dueDate && <CalendarClock size={12} className="shrink-0 opacity-80" />}
+        {i.dueDate ? fmtDate(i.dueDate) : ''}
+      </span>
+      <span className="hidden w-14 shrink-0 justify-end lg:flex">
+        {!!i.assignees.length && (
+          <span className="flex -space-x-1.5">
+            {i.assignees.slice(0, 2).map(a => (
+              <Avatar key={a.id} name={a.displayName} src={a.avatarUrl} size={20} />
+            ))}
+            {i.assignees.length > 2 && (
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-ink-100 text-[9px] font-bold text-2 ring-1 ring-surface dark:bg-ink-800">+{i.assignees.length - 2}</span>
+            )}
+          </span>
+        )}
+      </span>
+      <ChevronRight size={14} className="w-4 shrink-0 text-3 opacity-0 transition-opacity group-hover:opacity-100" />
+    </button>
   )
 }

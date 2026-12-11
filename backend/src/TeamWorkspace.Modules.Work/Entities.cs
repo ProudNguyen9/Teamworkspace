@@ -26,6 +26,7 @@ public sealed class Project : Entity, ISoftDelete, IUpdatable
     public bool PagesEnabled { get; set; } = true;
     public bool ViewsEnabled { get; set; } = true;
     public bool IntakeEnabled { get; set; } = true;
+    public bool RequireApprovalToComplete { get; set; }
     public EstimateScale EstimateScale { get; set; } = EstimateScale.Points;
     public DateTimeOffset UpdatedAt { get; set; }
     public DateTimeOffset? DeletedAt { get; set; }
@@ -116,6 +117,8 @@ public sealed class WorkItem : Entity, ISoftDelete, IUpdatable
     public int? EstimatePoints { get; set; }
     public Guid? SprintId { get; set; }
     public Guid? TeamId { get; set; }
+    public Guid? MilestoneId { get; set; }
+    public Guid? ReleaseId { get; set; }
     public double SortOrder { get; set; } = 65535;
     public bool IsDraft { get; set; }
     public Guid? CreatedBy { get; set; }
@@ -213,4 +216,166 @@ public sealed class SavedView : Entity, ISoftDelete, IUpdatable
     public double Position { get; set; } = 65535;
     public DateTimeOffset UpdatedAt { get; set; }
     public DateTimeOffset? DeletedAt { get; set; }
+}
+
+// ============================ chức năng nâng cao ============================
+
+public enum ApprovalStatus { Pending, Approved, Rejected }
+public enum AutomationTrigger { ItemCreated, StateChanged, DueSoon, Overdue }
+public enum AutomationAction { SetState, SetPriority, Assign, AddLabel, Archive, NotifyLead }
+public enum RecurrenceFreq { Daily, Weekly, Monthly }
+public enum CustomFieldType { Text, Number, Date, Select, Checkbox, Member }
+public enum TemplateScope { Item, Page, Project }
+public enum ReleaseStatus { Planned, Released, Archived }
+public enum RepoProvider { GitHub, GitLab }
+
+/// <summary>Quy tắc chuyển trạng thái: giới hạn vai trò tối thiểu được chuyển giữa 2 trạng thái.</summary>
+public sealed class TransitionRule : Entity, ISoftDelete
+{
+    public Guid ProjectId { get; set; }
+    public Guid? FromStateId { get; set; } // null = mọi trạng thái nguồn
+    public Guid ToStateId { get; set; }
+    public string MinRole { get; set; } = "lead"; // member | lead | admin
+    public DateTimeOffset? DeletedAt { get; set; }
+}
+
+/// <summary>Yêu cầu phê duyệt trước khi hoàn tất công việc.</summary>
+public sealed class ItemApproval : Entity
+{
+    public Guid ItemId { get; set; }
+    public Guid ApproverId { get; set; }
+    public ApprovalStatus Status { get; set; } = ApprovalStatus.Pending;
+    public string? Note { get; set; }
+    public Guid RequestedById { get; set; }
+    public DateTimeOffset? DecidedAt { get; set; }
+}
+
+/// <summary>Quy tắc tự động: khi sự kiện xảy ra thì thực hiện hành động trên công việc.</summary>
+public sealed class AutomationRule : Entity, ISoftDelete
+{
+    public Guid ProjectId { get; set; }
+    public string Name { get; set; } = "";
+    public AutomationTrigger Trigger { get; set; }
+    public Guid? TriggerStateId { get; set; } // StateChanged: trạng thái đích
+    public int? TriggerDays { get; set; }     // DueSoon: số ngày trước hạn
+    public AutomationAction Action { get; set; }
+    public Guid? ActionTargetId { get; set; } // stateId | userId | labelId
+    public string? ActionValue { get; set; }  // tên priority khi Action=SetPriority
+    public bool Enabled { get; set; } = true;
+    public int Position { get; set; }
+    public DateTimeOffset? DeletedAt { get; set; }
+}
+
+/// <summary>Lịch tạo công việc định kỳ — worker kiểm tra NextRunAt để sinh item.</summary>
+public sealed class RecurringItem : Entity, ISoftDelete
+{
+    public Guid ProjectId { get; set; }
+    public Guid WorkspaceId { get; set; }
+    public string Title { get; set; } = "";
+    public string PayloadJson { get; set; } = "{}"; // kindId, priority, descriptionHtml, assigneeIds, labelIds, moduleIds, estimatePoints
+    public RecurrenceFreq Freq { get; set; } = RecurrenceFreq.Weekly;
+    public int Interval { get; set; } = 1;
+    public DateOnly? Until { get; set; }
+    public DateTimeOffset NextRunAt { get; set; }
+    public bool Active { get; set; } = true;
+    public Guid? CreatedBy { get; set; }
+    public DateTimeOffset? DeletedAt { get; set; }
+}
+
+/// <summary>Định nghĩa trường tùy chỉnh theo project / loại công việc.</summary>
+public sealed class CustomFieldDef : Entity, ISoftDelete
+{
+    public Guid ProjectId { get; set; }
+    public Guid? KindId { get; set; } // null = áp dụng cho mọi loại công việc
+    public string Name { get; set; } = "";
+    public CustomFieldType Type { get; set; } = CustomFieldType.Text;
+    public string OptionsJson { get; set; } = "[]"; // danh sách lựa chọn cho Type=Select
+    public bool Required { get; set; }
+    public int Position { get; set; }
+    public DateTimeOffset? DeletedAt { get; set; }
+}
+
+public sealed class CustomFieldValue : Entity
+{
+    public Guid ItemId { get; set; }
+    public Guid FieldId { get; set; }
+    public string ValueJson { get; set; } = "null"; // string | number | bool | "yyyy-MM-dd" | userId
+}
+
+/// <summary>Mẫu dùng lại: nội dung công việc / trang wiki / cấu hình project.</summary>
+public sealed class WorkTemplate : Entity, ISoftDelete
+{
+    public Guid WorkspaceId { get; set; }
+    public Guid? ProjectId { get; set; } // null = mẫu cấp workspace (VD: mẫu project)
+    public TemplateScope Scope { get; set; }
+    public string Name { get; set; } = "";
+    public string PayloadJson { get; set; } = "{}";
+    public Guid CreatedBy { get; set; }
+    public DateTimeOffset? DeletedAt { get; set; }
+}
+
+/// <summary>Bản ghi giờ làm thực tế trên một công việc.</summary>
+public sealed class Worklog : Entity
+{
+    public Guid ItemId { get; set; }
+    public Guid UserId { get; set; }
+    public int Minutes { get; set; }
+    public DateOnly WorkDate { get; set; }
+    public string Note { get; set; } = "";
+}
+
+/// <summary>Mốc bàn giao của project — nhóm công việc theo deadline lớn.</summary>
+public sealed class Milestone : Entity, ISoftDelete
+{
+    public Guid ProjectId { get; set; }
+    public Guid WorkspaceId { get; set; }
+    public string Name { get; set; } = "";
+    public string Description { get; set; } = "";
+    public DateOnly? DueDate { get; set; }
+    public int Position { get; set; }
+    public DateTimeOffset? DeletedAt { get; set; }
+}
+
+/// <summary>Phiên bản phát hành: gom công việc đã xong vào một lần release.</summary>
+public sealed class Release : Entity, ISoftDelete
+{
+    public Guid ProjectId { get; set; }
+    public Guid WorkspaceId { get; set; }
+    public string Name { get; set; } = "";
+    public string Version { get; set; } = "";
+    public string NotesHtml { get; set; } = "";
+    public ReleaseStatus Status { get; set; } = ReleaseStatus.Planned;
+    public DateOnly? ReleaseDate { get; set; }
+    public DateTimeOffset? DeletedAt { get; set; }
+}
+
+/// <summary>Kết nối repository GitHub/GitLab với project để đồng bộ issue.</summary>
+public sealed class RepoConnection : Entity, ISoftDelete
+{
+    public Guid ProjectId { get; set; }
+    public RepoProvider Provider { get; set; } = RepoProvider.GitHub;
+    public string RepoUrl { get; set; } = ""; // https://github.com/org/repo | https://gitlab.com/org/repo
+    public string? AccessToken { get; set; }  // PAT — tùy chọn, repo public không cần
+    public DateTimeOffset? LastSyncAt { get; set; }
+    public DateTimeOffset? DeletedAt { get; set; }
+}
+
+/// <summary>Liên kết công việc ↔ issue trên hệ thống ngoài (github/gitlab).</summary>
+public sealed class ItemExternalRef : Entity
+{
+    public Guid ItemId { get; set; }
+    public string Provider { get; set; } = "github"; // github | gitlab
+    public string ExternalKey { get; set; } = "";    // owner/repo#12 hoặc project path + iid
+    public string Url { get; set; } = "";
+    public string Title { get; set; } = "";
+}
+
+/// <summary>Liên kết biểu mẫu intake công khai — người ngoài workspace gửi yêu cầu không cần tài khoản.</summary>
+public sealed class IntakeShare : Entity
+{
+    public Guid ProjectId { get; set; }
+    public string Token { get; set; } = Hashes.RandomToken(16);
+    public bool Enabled { get; set; } = true;
+    public bool RequireEmail { get; set; } = true;
+    public bool AllowPriority { get; set; } = true;
 }

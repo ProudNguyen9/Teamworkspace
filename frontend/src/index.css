@@ -1,5 +1,7 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme {
   --font-sans: "Be Vietnam Pro", "Plus Jakarta Sans", system-ui, sans-serif;
   --font-display: "Fraunces", "Be Vietnam Pro", serif;
@@ -71,6 +73,9 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* class component nằm trong layer components để utility Tailwind (hidden, px-*, sm:) vẫn override được */
+@layer components {
+
 /* dùng biến semantic qua class tiện ích riêng */
 .bg-app { background: var(--tw-bg); }
 .bg-surface { background: var(--tw-surface); }
@@ -94,13 +99,14 @@ body {
 .anim-slide-r { animation: slide-in-right .2s cubic-bezier(.2,.9,.3,1); }
 .anim-fade { animation: fade-in .15s ease-out; }
 
-/* input focus ring đỏ DNTU */
+/* input focus ring đỏ DNTU — chỉ 1 vòng: viền đỏ + shadow mềm, không outline (tránh double border) */
 .input {
-  width: 100%; border-radius: .45rem; border: 1px solid var(--tw-border);
+  width: 100%; border-radius: .35rem; border: 1px solid var(--tw-border);
   background: var(--tw-surface); padding: .45rem .7rem; font-size: .8125rem; color: var(--tw-text);
   outline: none; transition: border-color .15s, box-shadow .15s;
 }
 .input:focus { border-color: var(--color-dntu-600); box-shadow: 0 0 0 3px color-mix(in srgb, #ab1f24 15%, transparent); }
+.input:focus-visible { outline: none; }
 .input::placeholder { color: var(--tw-text-3); }
 
 .btn {
@@ -123,8 +129,42 @@ body {
 
 .chip { display: inline-flex; align-items: center; gap: .3rem; border-radius: 999px; padding: .1rem .55rem; font-size: .72rem; font-weight: 600; }
 
-/* kanban column */
-.kanban-col { background: color-mix(in srgb, var(--tw-border) 25%, transparent); }
+/* mực đỏ DNTU cho icon tự vẽ — đỏ đậm ở light, đỏ hồng dịu ở dark */
+.ink-accent { color: var(--color-dntu-600); }
+.dark .ink-accent { color: #f6c3c6; }
+
+/* trạng thái rỗng: giấy vở kẻ dòng, lề đỏ bên trái — chữ nằm trên dòng kẻ */
+.paper-empty {
+  position: relative;
+  background-image: repeating-linear-gradient(to bottom, transparent 0, transparent 31px, color-mix(in srgb, var(--tw-border) 75%, transparent) 31px, color-mix(in srgb, var(--tw-border) 75%, transparent) 32px);
+}
+.paper-empty::before {
+  content: ""; position: absolute; top: 0; bottom: 0; left: 56px; width: 1px;
+  background: color-mix(in srgb, #ab1f24 32%, transparent);
+}
+.paper-empty::after {
+  content: ""; position: absolute; top: 0; bottom: 0; left: 59px; width: 1px;
+  background: color-mix(in srgb, #ab1f24 14%, transparent);
+}
+
+/* kanban: học Trello/Linear — nền giấy ấm, cột trung tính, thẻ trắng nổi bằng bóng;
+   màu trạng thái (--col) chỉ dùng cho icon header, điểm nhấn khi hover/thả */
+.kb-board { background: #f4f0e8; }
+.dark .kb-board { background: var(--tw-bg); }
+.kb-col { background: color-mix(in srgb, #24262b 4.5%, #f4f0e8); }
+.dark .kb-col { background: color-mix(in srgb, #fff 4%, var(--tw-bg)); }
+.kb-soft { color: var(--tw-text-3); }
+.kb-add:hover { background: color-mix(in srgb, var(--col) 12%, transparent); color: var(--tw-text); }
+.kb-card {
+  background: var(--tw-surface); border-radius: 8px;
+  box-shadow: 0 1px 2px rgb(36 38 43 / .07), 0 0 0 1px rgb(36 38 43 / .05);
+  transition: box-shadow .15s, transform .15s, opacity .15s;
+}
+.kb-card:hover { transform: translateY(-1px); box-shadow: 0 3px 10px -2px rgb(36 38 43 / .22), 0 0 0 1px rgb(36 38 43 / .07); }
+.dark .kb-card { box-shadow: 0 0 0 1px var(--tw-border); }
+.dark .kb-card:hover { transform: translateY(-1px); box-shadow: 0 0 0 1px color-mix(in srgb, var(--col) 50%, var(--tw-border)), 0 4px 12px -6px rgb(0 0 0 / .55); }
+.kb-chip { background: color-mix(in srgb, var(--chip) 13%, var(--tw-surface)); color: color-mix(in srgb, var(--chip) 78%, #17191d); }
+.dark .kb-chip { background: color-mix(in srgb, var(--chip) 20%, transparent); color: color-mix(in srgb, var(--chip) 45%, #fff); }
 
 /* nav item sidebar */
 .nav-item {
@@ -135,6 +175,110 @@ body {
 .nav-item:hover { background: color-mix(in srgb, var(--tw-border) 40%, transparent); color: var(--tw-text); }
 .nav-item.active { background: color-mix(in srgb, #ab1f24 10%, transparent); color: var(--color-dntu-600); font-weight: 600; }
 .dark .nav-item.active { color: #f6c3c6; }
+} /* @layer components */
+
+/* lịch chọn ngày (react-day-picker) theo token DNTU: hairline, đỏ tiết chế, radius nhỏ.
+   BẮT BUỘC nằm ngoài @layer: style.css của react-day-picker là unlayered nên luôn thắng rule nằm trong layer. */
+.dntu-cal .rdp-root {
+  --rdp-accent-color: var(--color-dntu-600);
+  --rdp-accent-background-color: color-mix(in srgb, #ab1f24 10%, transparent);
+  --rdp-day-height: 28px;
+  --rdp-day-width: 30px;
+  --rdp-day_button-height: 26px;
+  --rdp-day_button-width: 26px;
+  --rdp-day_button-border-radius: 5px;
+  --rdp-day_button-border: 1px solid transparent;
+  --rdp-selected-border: 1.5px solid var(--color-dntu-600);
+  --rdp-nav_button-height: 24px;
+  --rdp-nav_button-width: 24px;
+  --rdp-nav-height: 28px;
+  --rdp-weekday-opacity: 1;
+  --rdp-weekday-padding: 2px 0 6px;
+  --rdp-outside-opacity: 0.35;
+  --rdp-disabled-opacity: 0.35;
+  --rdp-today-color: var(--color-dntu-600);
+  --rdp-months-gap: 1rem;
+  width: 100%;
+  font-size: 12px;
+  color: var(--tw-text);
+}
+.dntu-cal .rdp-months { width: 100%; max-width: none; justify-content: center; }
+.dntu-cal .rdp-month { width: 100%; }
+.dntu-cal .rdp-month_grid { width: 100%; table-layout: fixed; }
+.dntu-cal .rdp-month_caption {
+  height: 28px;
+  align-items: center;
+  padding: 0 50px 3px 2px;
+  font-size: 12.5px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: var(--tw-text);
+}
+.dntu-cal .rdp-nav { height: 28px; gap: 2px; padding-bottom: 3px; }
+.dntu-cal .rdp-button_previous,
+.dntu-cal .rdp-button_next {
+  border-radius: 5px;
+  color: var(--tw-text-2);
+  transition: background-color .12s, color .12s;
+}
+.dntu-cal .rdp-button_previous:hover:not(:disabled),
+.dntu-cal .rdp-button_next:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--tw-border) 40%, transparent);
+  color: var(--rdp-accent-color);
+}
+.dntu-cal .rdp-chevron { width: 16px; height: 16px; fill: currentColor; }
+.dntu-cal .rdp-weekday {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .045em;
+  color: var(--tw-text-3);
+}
+.dntu-cal .rdp-day { padding: 1px 0; }
+.dntu-cal .rdp-day_button {
+  margin: 0 auto;
+  font-size: 12px;
+  transition: background-color .12s, border-color .12s, color .12s;
+}
+.dntu-cal .rdp-day_button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--tw-border) 42%, transparent);
+}
+.dntu-cal .rdp-today:not(.rdp-selected) .rdp-day_button {
+  background: color-mix(in srgb, #ab1f24 7%, transparent);
+  color: var(--rdp-today-color);
+  font-weight: 700;
+}
+.dntu-cal .rdp-selected { font-size: inherit; font-weight: inherit; }
+.dntu-cal .rdp-selected .rdp-day_button,
+.dntu-cal .rdp-selected .rdp-day_button:hover:not(:disabled) {
+  background: var(--rdp-accent-background-color);
+  color: var(--rdp-accent-color);
+  font-weight: 700;
+}
+.dntu-cal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 6px;
+  border-top: 1px solid var(--tw-border);
+  padding: 6px 2px 0;
+}
+.dntu-cal-action {
+  height: 24px;
+  border-radius: 4px;
+  padding: 0 7px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--tw-text-2);
+  transition: background-color .12s, color .12s;
+}
+.dntu-cal-action:hover { background: color-mix(in srgb, var(--tw-border) 40%, transparent); color: var(--tw-text); }
+.dark .dntu-cal .rdp-root {
+  --rdp-accent-color: #f6c3c6;
+  --rdp-accent-background-color: color-mix(in srgb, #ab1f24 26%, transparent);
+  --rdp-selected-border: 1.5px solid #d4545a;
+  --rdp-today-color: #f6c3c6;
+}
+.dark .dntu-cal .rdp-today:not(.rdp-selected) .rdp-day_button { background: color-mix(in srgb, #ab1f24 18%, transparent); }
 
 /* rich text content */
 .rich-text { font-size: .9rem; line-height: 1.65; }
@@ -153,7 +297,7 @@ body {
 .dark .mention-chip { color: #f6c3c6; }
 
 /* accessibility & polish */
-:focus-visible {
+:focus-visible:not(.input) {
   outline: 2px solid color-mix(in srgb, #ab1f24 70%, transparent);
   outline-offset: 2px;
 }
@@ -242,3 +386,6 @@ body {
 }
 
 .dntu-auth input:focus-visible { outline: none; }
+
+/* ô nhập không viền (tiêu đề ghi chú, tiêu đề công việc) — không dùng vòng focus mặc định */
+.no-focus-ring:focus-visible { outline: none; }

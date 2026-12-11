@@ -1,14 +1,15 @@
 import { Suspense, lazy, useEffect, useState } from 'react'
-import { tw } from './api'
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useNavigate } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useAuth, applyTheme } from './stores/auth'
+import { useWorkspace } from './stores/workspace'
 import { ToastHost, Spinner, ErrorBoundary } from './components/ui'
 import { AppShell } from './shell/AppShell'
 import LoginPage from './pages/auth/CampusLoginPage'
 import RegisterPage from './pages/auth/RegisterPage'
 import { ForgotPasswordPage, ResetPasswordPage, VerifyEmailPage, MagicPage } from './pages/auth/MiscPages'
 import { PublicSharePage } from './pages/PublicSharePage'
+import { PublicIntakePage } from './pages/PublicIntakePage'
 import { lastWorkspace } from './lib/api'
 
 
@@ -27,6 +28,14 @@ const AdminPage = lazy(() => import('./pages/AdminPage').then(m => ({ default: m
 const WelcomePage = lazy(() => import('./pages/WelcomePage').then(m => ({ default: m.WelcomePage })))
 const WorkspaceIntakePage = lazy(() => import('./pages/IntakeTab').then(m => ({ default: m.WorkspaceIntakePage })))
 const ActivityPage = lazy(() => import('./pages/ActivityPage').then(m => ({ default: m.ActivityPage })))
+const DraftsPage = lazy(() => import('./pages/DraftsPage').then(m => ({ default: m.DraftsPage })))
+const ArchivesPage = lazy(() => import('./pages/ArchivesPage').then(m => ({ default: m.ArchivesPage })))
+const ProjectsPage = lazy(() => import('./pages/ProjectsPage').then(m => ({ default: m.ProjectsPage })))
+const StickiesPage = lazy(() => import('./pages/StickiesPage').then(m => ({ default: m.StickiesPage })))
+const WorkspaceItemsPage = lazy(() => import('./pages/WorkspaceItemsPage').then(m => ({ default: m.WorkspaceItemsPage })))
+const InitiativesPage = lazy(() => import('./pages/InitiativesPage').then(m => ({ default: m.InitiativesPage })))
+const TeamspacesPage = lazy(() => import('./pages/TeamspacesPage').then(m => ({ default: m.TeamspacesPage })))
+const DashboardsPage = lazy(() => import('./pages/DashboardsPage').then(m => ({ default: m.DashboardsPage })))
 
 const qc = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 10_000, refetchOnWindowFocus: false } } })
 
@@ -53,10 +62,10 @@ function HomeRedirect() {
   useEffect(() => {
     const last = lastWorkspace.get()
     if (last) { setTarget(`/${last}`); return }
-    tw.getApiV1Workspaces()
+    useWorkspace.getState().loadWorkspaces()
       .then(list => setTarget(list.length ? `/${list[0].slug}` : '/invites'))
       .catch(() => setTarget('/invites'))
-  }, [])
+  }, []) // eslint-disable-line
   if (!target) return <div className="flex h-screen items-center justify-center bg-app"><Spinner size={28} /></div>
   return <Navigate to={target} replace />
 }
@@ -75,6 +84,7 @@ export default function App() {
           <Route path="/verify-email" element={<VerifyEmailPage />} />
           <Route path="/magic" element={<MagicPage />} />
           <Route path="/share/pages/:shareId" element={<PublicSharePage />} />
+          <Route path="/intake/:token" element={<PublicIntakePage />} />
 
           <Route element={<Guard />}>
             <Route path="/welcome" element={<WelcomePage />} />
@@ -86,9 +96,17 @@ export default function App() {
               <Route path="/:slug/my-work" element={<MyWorkPage />} />
               <Route path="/:slug/analytics" element={<AnalyticsPage />} />
               <Route path="/:slug/activity" element={<ActivityPage />} />
+              <Route path="/:slug/drafts" element={<DraftsPage />} />
+              <Route path="/:slug/stickies" element={<StickiesPage />} />
+              <Route path="/:slug/items" element={<WorkspaceItemsPage />} />
+              <Route path="/:slug/initiatives" element={<InitiativesPage />} />
+              <Route path="/:slug/teamspaces" element={<TeamspacesPage />} />
+              <Route path="/:slug/dashboards" element={<DashboardsPage />} />
+              <Route path="/:slug/archives" element={<ArchivesPage />} />
               <Route path="/:slug/members" element={<MembersPage />} />
               <Route path="/:slug/notifications" element={<NotificationsPage />} />
               <Route path="/:slug/settings" element={<WorkspaceSettingsPage />} />
+              <Route path="/:slug/projects" element={<ProjectsPage />} />
               <Route path="/:slug/projects/new" element={<ProjectNew />} />
               <Route path="/:slug/projects/:pid" element={<ProjectPage />} />
               <Route path="/:slug/projects/:pid/items/:iid" element={<ItemDetailPage />} />

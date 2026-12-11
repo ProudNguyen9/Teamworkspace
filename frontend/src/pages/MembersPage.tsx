@@ -2,10 +2,10 @@ import { useState, type FormEvent } from 'react'
 import { tw } from '../api'
 import { useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Copy, MailPlus, Trash2 } from 'lucide-react'
+import { Check, ChevronDown, MailPlus, Plus, Trash2, UserMinus, X } from 'lucide-react'
 import { useWorkspace } from '../stores/workspace'
 import { useAuth } from '../stores/auth'
-import { Avatar, Confirm, Modal, toast } from '../components/ui'
+import { Avatar, Confirm, Dropdown, Modal, ModalFooter, toast } from '../components/ui'
 import { timeAgo } from '../lib/utils'
 import type { MemberInfo } from '../lib/types'
 
@@ -20,8 +20,8 @@ export function MembersPage() {
   const isAdmin = current?.role === 'Owner' || current?.role === 'Admin'
 
   return (
-    <div className="mx-auto max-w-3xl px-6 py-8">
-      <div className="mb-6 flex items-center justify-between">
+    <div className="mx-auto max-w-3xl px-4 py-8 sm:px-6">
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="font-display text-xl font-bold text-1">Thành viên workspace</h1>
           <p className="text-sm text-2">{members?.length ?? 0} thành viên · {current?.name}</p>
@@ -34,9 +34,9 @@ export function MembersPage() {
           <h2 className="mb-3 text-[14px] font-bold text-1">Lời mời đang chờ ({invites.length})</h2>
           {invites.map(i => (
             <div key={i.id} className="flex items-center gap-3 border-b border-app py-2 last:border-0">
-              <span className="chip bg-amber-100 text-amber-700" style={{ background: '#fdf3d8', color: '#92680a' }}>Chờ chấp nhận</span>
-              <span className="flex-1 text-[13px] text-2">{i.email}</span>
-              <span className="text-[11px] text-3">hết hạn {timeAgo(i.expiresAt).replace('trước', 'nữa')}</span>
+              <span className="chip shrink-0 whitespace-nowrap bg-amber-100 text-amber-700" style={{ background: '#fdf3d8', color: '#92680a' }}>Chờ chấp nhận</span>
+              <span className="min-w-0 flex-1 truncate text-[13px] text-2">{i.email}</span>
+              <span className="shrink-0 whitespace-nowrap text-[11px] text-3">hết hạn {timeAgo(i.expiresAt).replace('trước', 'nữa')}</span>
               {isAdmin && <button className="text-3 hover:text-dntu-600" onClick={async () => { await tw.deleteApiV1WorkspacesSlugInvitesInviteId(slug, i.id); refetchInvites() }}><Trash2 size={13} /></button>}
             </div>
           ))}
@@ -53,7 +53,7 @@ export function MembersPage() {
             </div>
             {isAdmin && m.role !== 'Owner' ? (
               <select className="input w-auto py-1 text-xs" value={m.role}
-                onChange={async e => { await tw.patchApiV1WorkspacesSlugMembersMemberId(slug, m.id, { role: e.target.value }); refetch() }}>
+                onChange={async e => { try { await tw.patchApiV1WorkspacesSlugMembersMemberId(slug, m.id, { role: e.target.value }); refetch() } catch (err: any) { toast.err(err.message ?? 'Không đổi được vai trò.') } }}>
                 <option value="Admin">Quản trị</option><option value="Member">Thành viên</option><option value="Guest">Khách</option>
               </select>
             ) : (
@@ -75,50 +75,76 @@ export function MembersPage() {
       )}
 
       <InviteModal open={inviteOpen} onClose={() => setInviteOpen(false)} slug={slug!} onDone={refetchInvites} />
-      <Confirm open={!!kick} onClose={() => setKick(null)} title="Xóa thành viên?"
+      <Confirm open={!!kick} onClose={() => setKick(null)} title="Xóa thành viên khỏi workspace?" confirmLabel="Xóa thành viên" icon={<UserMinus size={18} strokeWidth={1.9} />}
         message={`${kick?.displayName} sẽ mất quyền truy cập workspace và mọi project bên trong.`}
         onConfirm={async () => { await tw.deleteApiV1WorkspacesSlugMembersMemberId(slug, kick!.id); refetch(); toast.ok('Đã xóa thành viên.') }} />
     </div>
   )
 }
 
+const ROLES = [
+  { value: 'Member', label: 'Thành viên', hint: 'Tạo và sửa công việc trong project được tham gia' },
+  { value: 'Admin', label: 'Quản trị', hint: 'Toàn quyền workspace: thành viên, cài đặt, project' },
+  { value: 'Guest', label: 'Khách', hint: 'Chỉ xem — phù hợp giảng viên phản biện, đối tác' },
+]
+
 function InviteModal({ open, onClose, slug, onDone }: { open: boolean; onClose: () => void; slug: string; onDone: () => void }) {
-  const [email, setEmail] = useState('')
-  const [role, setRole] = useState('Member')
+  const [rows, setRows] = useState([{ email: '', role: 'Member' }])
   const [busy, setBusy] = useState(false)
+  const valid = rows.filter(r => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(r.email.trim()))
+  const setRow = (i: number, patch: Partial<{ email: string; role: string }>) => setRows(rs => rs.map((r, j) => j === i ? { ...r, ...patch } : r))
 
   async function submit(e: FormEvent) {
     e.preventDefault()
+    if (!valid.length) return
     setBusy(true)
-    try {
-      await tw.postApiV1WorkspacesSlugInvites(slug, { email: email.trim(), role })
-      toast.ok(`Đã gửi lời mời tới ${email.trim()}.`)
-      setEmail('')
-      onDone(); onClose()
-    } catch (err: any) { toast.err(err.message ?? 'Không gửi được lời mời.') }
-    finally { setBusy(false) }
+    const failed: { email: string; role: string }[] = []
+    let sent = 0
+    for (const r of valid) {
+      try { await tw.postApiV1WorkspacesSlugInvites(slug, { email: r.email.trim(), role: r.role }); sent++ }
+      catch (err: any) { failed.push(r); toast.err(`${r.email.trim()}: ${err.message ?? 'không gửi được lời mời.'}`) }
+    }
+    setBusy(false)
+    if (sent) { toast.ok(sent === 1 ? `Đã gửi lời mời tới ${valid.find(r => !failed.includes(r))?.email.trim()}.` : `Đã gửi ${sent} lời mời.`); onDone() }
+    if (failed.length) setRows(failed)
+    else { setRows([{ email: '', role: 'Member' }]); onClose() }
   }
 
   return (
-    <Modal open={open} onClose={onClose} title="Mời thành viên mới">
-      <form onSubmit={submit} className="space-y-4">
-        <div>
-          <span className="mb-1.5 block text-[13px] font-medium text-2">Email</span>
-          <input className="input" type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="ban.be@dntu.edu.vn" required autoFocus />
-          <span className="mt-1 flex items-center gap-1 text-xs text-3"><Copy size={10} /> Nếu đã có tài khoản, họ nhận được thông báo trong app + email.</span>
+    <Modal open={open} onClose={onClose} size="lg" title="Mời cộng tác"
+      description="Mời bạn cùng nhóm, giảng viên hướng dẫn vào workspace. Người đã có tài khoản nhận thông báo trong app và email.">
+      <form onSubmit={submit}>
+        <div className="space-y-2">
+          {rows.map((r, i) => {
+            const role = ROLES.find(x => x.value === r.role)!
+            return (
+              <div key={i} className="group flex items-center gap-2">
+                <input className="input h-9 min-w-0 flex-1" type="email" value={r.email} onChange={e => setRow(i, { email: e.target.value })} placeholder="ten.sinhvien@dntu.edu.vn" autoFocus={i === rows.length - 1} />
+                <Dropdown align="right" width={280} trigger={
+                  <button type="button" className="inline-flex h-9 w-[104px] items-center justify-between gap-1 rounded-md border border-app bg-surface px-2.5 text-[13px] text-1 transition-colors hover:bg-app sm:w-[132px]">
+                    {role.label}<ChevronDown size={14} className="text-3" />
+                  </button>}>
+                  {close => ROLES.map(x => (
+                    <button type="button" key={x.value} onClick={() => { close(); setRow(i, { role: x.value }) }}
+                      className="flex w-full items-start gap-2.5 rounded-md px-2.5 py-2 text-left transition-colors hover:bg-app">
+                      <span className="mt-0.5 flex w-[14px] justify-center">{x.value === r.role && <Check size={14} className="text-dntu-600" />}</span>
+                      <span><span className="block text-[13px] font-medium text-1">{x.label}</span><span className="block text-[12px] text-3">{x.hint}</span></span>
+                    </button>
+                  ))}
+                </Dropdown>
+                <button type="button" title="Bỏ dòng này" disabled={rows.length === 1} onClick={() => setRows(rs => rs.filter((_, j) => j !== i))}
+                  className="inline-flex h-9 w-8 items-center justify-center rounded-md text-3 transition-colors hover:bg-app hover:text-dntu-600 disabled:invisible"><X size={15} /></button>
+              </div>
+            )
+          })}
         </div>
-        <div>
-          <span className="mb-1.5 block text-[13px] font-medium text-2">Vai trò</span>
-          <select className="input" value={role} onChange={e => setRole(e.target.value)}>
-            <option value="Member">Thành viên — tạo và sửa công việc</option>
-            <option value="Admin">Quản trị — toàn quyền workspace</option>
-            <option value="Guest">Khách — chỉ xem</option>
-          </select>
-        </div>
-        <div className="flex justify-end gap-2">
+        <ModalFooter left={
+          <button type="button" className="inline-flex items-center gap-1 text-[13px] font-medium text-dntu-600 hover:underline disabled:opacity-40" disabled={rows.length >= 10}
+            onClick={() => setRows(rs => [...rs, { email: '', role: rs[rs.length - 1]?.role ?? 'Member' }])}><Plus size={14} /> Thêm email</button>
+        }>
           <button type="button" className="btn btn-outline" onClick={onClose}>Hủy</button>
-          <button className="btn btn-primary" disabled={busy || !email.includes('@')}>{busy ? 'Đang gửi…' : 'Gửi lời mời'}</button>
-        </div>
+          <button className="btn btn-primary" disabled={busy || !valid.length}><MailPlus size={14} /> {busy ? 'Đang gửi…' : valid.length > 1 ? `Gửi ${valid.length} lời mời` : 'Gửi lời mời'}</button>
+        </ModalFooter>
       </form>
     </Modal>
   )

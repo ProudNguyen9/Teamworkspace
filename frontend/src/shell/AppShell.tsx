@@ -1,48 +1,44 @@
-import { authApi } from '../api/auth'
 import type { NotificationItemResponse } from '../api/generated'
 import { tw } from '../api'
-import { useEffect, useState } from 'react'
-import { NavLink, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Link, NavLink, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import {
-  Activity, BarChart3, Bell, Calendar, ChevronDown, ChevronRight, FileText, FolderKanban, GanttChart, Home, Inbox, Keyboard, Layers, List, LogOut, Menu, Moon, Plus, Search, Settings, Star, Sun, Table, User, Users,
+  Moon, PanelLeftOpen, Bell, Check, ChevronDown, ChevronRight, HelpCircle, Keyboard, Layers, LogOut, Mail, Plus, Search, Settings, Sun, User, Users,
 } from 'lucide-react'
 import { useAuth, applyTheme } from '../stores/auth'
+import { authApi } from '../api/auth'
 import { useWorkspace } from '../stores/workspace'
-import { Avatar, Dropdown, MenuItem, Modal, Spinner } from '../components/ui'
+import { Avatar, Dropdown, MenuItem, Spinner } from '../components/ui'
+import { FeedbackArt } from '../components/FeedbackArt'
 import { OwlMark } from '../pages/auth/AuthLayout'
 import { cx } from '../lib/utils'
 import { CommandPalette } from './CommandPalette'
+import { ItemCreateModal } from '../components/ItemCreateModal'
 import { useRealtime } from '../lib/realtime'
 import { CreateWorkspaceModal } from './CreateWorkspace'
+import { ShortcutsModal } from './ShortcutsModal'
 import { useAbility } from '../lib/ability'
+import { WorkspaceSidebar, useSidebar } from './Sidebar'
 
 export function AppShell() {
   const ability = useAbility()
   const { slug = '' } = useParams()
   const nav = useNavigate()
   const loc = useLocation()
-  const { me, logout, setMe } = useAuth()
+  const { me, logout } = useAuth()
   const { workspaces, current, select, loadWorkspaces, projects } = useWorkspace()
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [createWsOpen, setCreateWsOpen] = useState(false)
-  const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
-  const [pendingGoKey, setPendingGoKey] = useState(false)
-  const [projectsOpen, setProjectsOpen] = useState(true)
-  const [expandedProjects, setExpandedProjects] = useState<Record<string, boolean>>({})
+  const pendingPrefix = useRef<{ key: 'g' | 'n' | 'o'; at: number } | null>(null)
+  const [createItemOpen, setCreateItemOpen] = useState(false)
+  const { collapsed: sidebarCollapsed, toggle: toggleSidebar } = useSidebar()
 
   useEffect(() => { loadWorkspaces() }, []) // eslint-disable-line
   useRealtime(!!me)
   useEffect(() => { if (slug) select(slug) }, [slug, workspaces.length]) // eslint-disable-line
-  useEffect(() => { setMobileNavOpen(false) }, [slug])
   useEffect(() => { if (me) applyTheme(me.theme) }, [me?.theme]) // eslint-disable-line
-
-  // tự expand project đang mở trong sidebar
-  useEffect(() => {
-    const m = loc.pathname.match(/^\/[^/]+\/projects\/([0-9a-f-]{36})/)
-    if (m) setExpandedProjects(x => x[m[1]] ? x : { ...x, [m[1]]: true })
-  }, [loc.pathname])
 
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
@@ -50,37 +46,37 @@ export function AppShell() {
       const t = e.target as HTMLElement | null
       const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)
       if (!typing && e.key === '?') { e.preventDefault(); setShortcutsOpen(true) }
-      if (!typing && current) {
-        if (e.key.toLowerCase() === 'g') { setPendingGoKey(true); window.setTimeout(() => setPendingGoKey(false), 900); return }
-        if (pendingGoKey) {
-          const dest = { h: '', m: '/my-work', i: '/intake', a: '/analytics' }[e.key.toLowerCase() as 'h' | 'm' | 'i' | 'a']
-          if (dest !== undefined) { e.preventDefault(); setPendingGoKey(false); nav(`/${current.slug}${dest}`) }
+      if (!typing && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') { e.preventDefault(); toggleSidebar() }
+      if (typing || !current || e.ctrlKey || e.metaKey || e.altKey) return
+      const k = e.key.toLowerCase()
+      const prefix = pendingPrefix.current && Date.now() - pendingPrefix.current.at < 1000 ? pendingPrefix.current.key : null
+      pendingPrefix.current = null
+      if (prefix) {
+        const base = `/${current.slug}`
+        const actions: Record<string, Record<string, () => void>> = {
+          g: { h: () => nav(base), m: () => nav(`${base}/my-work`), i: () => nav(`${base}/intake`), a: () => nav(`${base}/analytics`), t: () => nav(`${base}/notifications`) },
+          n: {
+            i: () => { if (ability.can('create', 'Item')) setCreateItemOpen(true) },
+            p: () => { if (ability.can('create', 'Project')) nav(`${base}/projects/new`) },
+            w: () => setCreateWsOpen(true),
+          },
+          o: { p: () => setPaletteOpen(true), s: () => nav(`${base}/settings`), w: () => setPaletteOpen(true) },
         }
+        const run = actions[prefix][k]
+        if (run) { e.preventDefault(); run() }
+        return
       }
+      if (k === 'g' || k === 'n' || k === 'o') pendingPrefix.current = { key: k, at: Date.now() }
     }
     window.addEventListener('keydown', h)
     return () => window.removeEventListener('keydown', h)
-  }, [pendingGoKey, current, nav])
-
-  const { data: favorites } = useQuery({
-    queryKey: ['favorites', current?.slug],
-    queryFn: () => tw.getApiV1WorkspacesSlugFavorites(current!.slug),
-    enabled: !!current?.slug,
-  })
+  }, [current, nav, loc.pathname, ability, toggleSidebar])
 
   const { data: unread } = useQuery({
     queryKey: ['unread-count'],
     queryFn: () => tw.getApiV1NotificationsUnreadCount(),
     refetchInterval: 30000,
   })
-
-  async function toggleTheme() {
-    if (!me) return
-    const next = me.theme === 'dark' ? 'light' : 'dark'
-    applyTheme(next)
-    setMe({ ...me, theme: next })
-    try { await authApi.updatePreferences({ theme: next }) } catch { /* ignore */ }
-  }
 
   // breadcrumb suy ra từ route — giống header ngữ cảnh của các công cụ quản lý công việc
   const crumbs = buildCrumbs(loc.pathname, current?.name ?? '', projects)
@@ -93,224 +89,193 @@ export function AppShell() {
     )
   }
 
+  const wsBadge = (name: string, size: number, onRed = false) => (
+    <span className={cx('flex shrink-0 items-center justify-center rounded-[4px] font-bold ring-1 ring-inset', onRed ? 'bg-white text-dntu-700 ring-white' : 'text-white ring-black/10')}
+      style={{ width: size, height: size, fontSize: Math.round(size * 0.46), background: onRed ? undefined : 'linear-gradient(160deg, #ab1f24, #8e191e)' }}>
+      {name.trim()[0]?.toUpperCase()}
+    </span>
+  )
+
   return (
-    <div className="flex h-screen overflow-hidden bg-app">
-      {/* ===== sidebar ===== */}
-      {mobileNavOpen && <button aria-label="Đóng menu" className="fixed inset-0 z-40 bg-black/45 md:hidden" onClick={() => setMobileNavOpen(false)} />}
-      <aside onClickCapture={e => { if ((e.target as HTMLElement).closest('a')) setMobileNavOpen(false) }}
-        className={cx('fixed inset-y-0 left-0 z-50 flex w-[252px] shrink-0 flex-col border-r border-app bg-surface transition-transform duration-200 md:static md:z-auto md:translate-x-0', mobileNavOpen ? 'translate-x-0' : '-translate-x-full')}>
-        {/* workspace switcher — compact một dòng */}
-        <div className="px-2.5 pb-1.5 pt-2.5">
-          <Dropdown width={248} trigger={
-            <button className="flex w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-ink-100 dark:hover:bg-ink-800">
-              {current ? (
-                <>
-                  <span className="flex h-6 w-6 items-center justify-center rounded text-[11px] font-bold text-white" style={{ background: '#ab1f24' }}>
-                    {current.name.trim()[0]?.toUpperCase()}
-                  </span>
-                  <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-1">{current.name}</span>
-                  <ChevronDown size={14} className="shrink-0 text-3" />
-                </>
-              ) : (
-                <>
-                  <OwlMark size={24} />
-                  <span className="flex-1 text-[13px] font-semibold text-1">Chọn workspace</span>
-                  <ChevronDown size={14} className="text-3" />
-                </>
-              )}
+    <div className="flex h-screen flex-col overflow-hidden bg-app">
+      {/* ===== thanh điều hướng trên cùng: workspace · tìm kiếm · tác vụ cá nhân ===== */}
+      <header className="relative z-30 flex h-9 shrink-0 items-center gap-3 border-b border-dntu-800 bg-dntu-600 px-3 text-white dark:bg-dntu-800 sm:px-4">
+        <div className="flex min-w-0 flex-1 items-center gap-1">
+          {current && (
+            <>
+              <Link to={`/${current.slug}`} className="flex shrink-0 items-center rounded-full transition-opacity hover:opacity-90" title="Về trang chủ" aria-label="DNTU TeamWorkspace">
+                <img src="/dntu-logo.svg" alt="" width={24} height={24} className="rounded-full shadow-[0_0_0_1.5px_rgb(255_255_255/0.4)]" />
+              </Link>
+              <span aria-hidden className="mx-0.5 h-3.5 w-px rotate-[20deg] bg-white/35" />
+              <Link to={`/${current.slug}`} className="flex h-6 min-w-0 max-w-[140px] items-center rounded-[5px] px-1.5 text-left transition-colors hover:bg-white/10 sm:max-w-[220px]" title="Về trang chủ">
+                <span className="min-w-0 truncate text-[13px] font-medium tracking-[0.01em] text-white/95">{current.name}</span>
+              </Link>
+            </>
+          )}
+          <Dropdown width={280} maxHeight={520} trigger={
+            <button className={cx('flex h-6 items-center gap-2 rounded-[5px] text-left transition-colors hover:bg-white/10', current ? 'w-6 justify-center' : 'px-1.5')} title="Chuyển workspace" aria-label="Chuyển workspace">
+              {!current && <><OwlMark size={22} /><span className="text-[13px] font-semibold text-white">Chọn workspace</span></>}
+              <ChevronDown size={12} strokeWidth={2} className="shrink-0 text-white/60" />
             </button>
           }>
             {close => (
-              <>
-                <div className="px-2.5 pb-1 pt-1.5 text-[11px] font-semibold uppercase tracking-wide text-3">Workspace của bạn</div>
-                {workspaces.map(w => (
-                  <MenuItem key={w.id} label={w.name} onClick={() => { close(); nav(`/${w.slug}`) }}
-                    icon={<span className="flex h-5 w-5 items-center justify-center rounded text-[10px] font-bold text-white" style={{ background: '#ab1f24' }}>{w.name[0]?.toUpperCase()}</span>} />
-                ))}
-                <div className="my-1 border-t border-app" />
-                <MenuItem label="Tạo workspace mới" icon={<Plus size={15} />} onClick={() => { close(); setCreateWsOpen(true) }} />
-              </>
+              <WorkspaceMenu email={me?.email} workspaces={workspaces} current={current} badge={wsBadge}
+                onGo={path => { close(); nav(path) }} onCreate={() => { close(); setCreateWsOpen(true) }} />
             )}
           </Dropdown>
         </div>
 
-        {/* ô tìm kiếm — nằm trong sidebar như Plane/Linear */}
-        <div className="px-2.5 pb-2">
-          <button onClick={() => setPaletteOpen(true)}
-            className="flex w-full items-center gap-2 rounded-md border border-app bg-app px-2.5 py-1.5 text-[12.5px] text-3 transition-colors hover:border-ink-400">
-            <Search size={13} /> <span className="flex-1 text-left">Tìm kiếm hoặc ra lệnh…</span>
-            <kbd className="rounded border border-app bg-surface px-1 text-[10px] font-semibold text-3">Ctrl K</kbd>
+        <div className="flex shrink-0 items-center justify-end gap-1">
+          {/* tìm kiếm / ra lệnh — mở command palette */}
+          <button onClick={() => { setPaletteOpen(true) }} title="Tìm kiếm"
+            className="mr-1 flex h-6 items-center gap-2 rounded-[5px] bg-white/15 px-2.5 text-[12.5px] text-white/85 transition-colors hover:bg-white/25 hover:text-white sm:w-[190px] lg:w-[230px]">
+            <Search size={14} className="shrink-0" />
+            <span className="hidden flex-1 truncate text-left sm:block">Tìm kiếm…</span>
+            <kbd className="hidden shrink-0 rounded-[3px] bg-black/20 px-1.5 font-sans text-[10.5px] font-medium leading-[18px] text-white/80 lg:block">Ctrl K</kbd>
           </button>
-        </div>
-
-        {/* nav */}
-        {current && (
-          <nav className="flex-1 overflow-y-auto px-2.5 pb-2">
-            <NavLink to={`/${current.slug}`} end className={({ isActive }) => cx('nav-item', isActive && 'active')}>
-              <Home size={15} /> Trang chủ
-            </NavLink>
-            <NavLink to={`/${current.slug}/my-work`} className={({ isActive }) => cx('nav-item', isActive && 'active')}>
-              <Layers size={15} /> Việc của tôi
-            </NavLink>
-            <NavLink to={`/${current.slug}/intake`} className={({ isActive }) => cx('nav-item', isActive && 'active')}>
-              <Inbox size={15} /> Hộp thư đến
-            </NavLink>
-            <NavLink to={`/${current.slug}/analytics`} className={({ isActive }) => cx('nav-item', isActive && 'active')}>
-              <BarChart3 size={15} /> Phân tích
-            </NavLink>
-            <NavLink to={`/${current.slug}/activity`} className={({ isActive }) => cx('nav-item', isActive && 'active')}>
-              <Activity size={15} /> Hoạt động
-            </NavLink>
-
-            {!!favorites?.length && (
-              <>
-                <div className="mb-0.5 mt-4 flex items-center gap-1.5 px-1.5">
-                  <Star size={10} className="text-amber-500" fill="currentColor" />
-                  <span className="text-[10.5px] font-semibold uppercase tracking-wider text-3">Yêu thích</span>
-                </div>
-                {favorites.slice(0, 5).map(f => f.targetType === 'project' ? (
-                  <NavLink key={f.id} to={`/${current.slug}/projects/${f.targetId}`} className="nav-item">
-                    <FolderKanban size={14} className="shrink-0" /><span className="min-w-0 flex-1 truncate">{f.detail?.name ?? 'Project'}</span>
-                  </NavLink>
-                ) : f.targetType === 'page' && f.detail?.projectId ? (
-                  <NavLink key={f.id} to={`/${current.slug}/projects/${f.detail.projectId}?tab=pages&page=${f.targetId}`} className="nav-item">
-                    <FileText size={14} className="shrink-0" /><span className="min-w-0 flex-1 truncate">{f.detail?.name ?? 'Trang wiki'}</span>
-                  </NavLink>
-                ) : null)}
-              </>
-            )}
-
-            {/* projects — collapsible, expand từng project ra sub-nav */}
-            <div className="mb-0.5 mt-4 flex items-center justify-between px-1.5">
-              <button className="flex items-center gap-1 text-[10.5px] font-semibold uppercase tracking-wider text-3 hover:text-2" onClick={() => setProjectsOpen(o => !o)}>
-                <ChevronDown size={11} className={cx('transition-transform', !projectsOpen && '-rotate-90')} />
-                Projects
-              </button>
-              {ability.can('create', 'Project') && <button className="rounded p-0.5 text-3 hover:bg-ink-100 hover:text-1 dark:hover:bg-ink-800" title="Tạo project" onClick={() => nav(`/${current.slug}/projects/new`)}>
-                <Plus size={13} />
-              </button>}
-            </div>
-            {projectsOpen && (
-              <>
-                {projects.length === 0 && <div className="px-2 py-2 text-xs text-3">Chưa có project nào.</div>}
-                {projects.map(p => {
-                  const expanded = !!expandedProjects[p.id]
-                  const base = `/${current.slug}/projects/${p.id}`
-                  return (
-                    <div key={p.id}>
-                      <div className="group flex items-center">
-                        <button className="rounded p-1 text-3 hover:text-1" title={expanded ? 'Thu gọn' : 'Mở rộng'}
-                          onClick={() => setExpandedProjects(x => ({ ...x, [p.id]: !x[p.id] }))}>
-                          <ChevronRight size={12} className={cx('transition-transform', expanded && 'rotate-90')} />
-                        </button>
-                        <NavLink to={base} end className={({ isActive }) => cx('nav-item min-w-0 flex-1', isActive && 'active')}>
-                          <span className="flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded text-[8.5px] font-bold text-white" style={{ background: p.color }}>{p.key.slice(0, 2)}</span>
-                          <span className="min-w-0 flex-1 truncate">{p.name}</span>
-                        </NavLink>
-                      </div>
-                      {expanded && (
-                        <div className="ml-7 border-l border-app pl-1.5">
-                          <NavLink to={base} end className="nav-item !py-[5px] text-[12.5px]"><List size={13} /> Công việc</NavLink>
-                          <NavLink to={`${base}?tab=list`} className="nav-item !py-[5px] text-[12.5px]"><Table size={13} /> Danh sách</NavLink>
-                          <NavLink to={`${base}?tab=calendar`} className="nav-item !py-[5px] text-[12.5px]"><Calendar size={13} /> Lịch</NavLink>
-                          <NavLink to={`${base}?tab=gantt`} className="nav-item !py-[5px] text-[12.5px]"><GanttChart size={13} /> Timeline</NavLink>
-                          {p.cyclesEnabled && <NavLink to={`${base}?tab=cycles`} className="nav-item !py-[5px] text-[12.5px]"><Layers size={13} /> Sprint</NavLink>}
-                          {p.modulesEnabled && <NavLink to={`${base}?tab=modules`} className="nav-item !py-[5px] text-[12.5px]"><FolderKanban size={13} /> Modules</NavLink>}
-                          {p.pagesEnabled && <NavLink to={`${base}?tab=pages`} className="nav-item !py-[5px] text-[12.5px]"><FileText size={13} /> Trang wiki</NavLink>}
-                        </div>
-                      )}
-                    </div>
-                  )
-                })}
-              </>
-            )}
-          </nav>
-        )}
-
-        {/* bottom — chỉ còn theme toggle + branding nhỏ */}
-        <div className="flex items-center justify-between border-t border-app px-3 py-2">
-          <span className="flex items-center gap-1.5 text-[11px] text-3"><OwlMark size={14} /> DNTU TeamWorkspace</span>
-          <button className="btn btn-ghost btn-sm px-1.5" onClick={toggleTheme} title="Đổi giao diện sáng/tối">
-            {me?.theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
-          </button>
-        </div>
-      </aside>
-
-      {/* ===== main ===== */}
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-11 shrink-0 items-center gap-2 border-b border-app bg-surface px-3 sm:gap-3 sm:px-4">
-          <button className="btn btn-ghost btn-sm px-1.5 md:hidden" title="Mở menu" onClick={() => setMobileNavOpen(true)}><Menu size={17} /></button>
-          {/* breadcrumb ngữ cảnh */}
-          <nav className="flex min-w-0 items-center gap-1.5 text-[13px]">
-            {crumbs.map((c, i) => (
-              <span key={i} className="flex min-w-0 items-center gap-1.5">
-                {i > 0 && <span className="text-3">/</span>}
-                {c.to
-                  ? <NavLink to={c.to} className="truncate font-medium text-2 hover:text-1">{c.label}</NavLink>
-                  : <span className="truncate font-semibold text-1">{c.label}</span>}
-                {c.badge != null && <span className="rounded bg-dntu-600 px-1.5 py-px text-[10px] font-bold text-white">{c.badge}</span>}
-              </span>
-            ))}
-          </nav>
-          <div className="flex-1" />
           {current && (
-            <NavLink to={`/${current.slug}/members`} className="btn btn-outline btn-sm hidden sm:inline-flex"><Users size={13} /> Thành viên</NavLink>
+            <NavLink to={`/${current.slug}/members`} title="Thành viên workspace"
+              className={({ isActive }) => cx('mr-1 hidden h-6 items-center gap-1.5 rounded-[5px] px-2.5 text-[13px] font-medium transition-colors lg:inline-flex', isActive ? 'bg-white/20 text-white' : 'text-white/85 hover:bg-white/10 hover:text-white')}>
+              <Users size={13} /> Thành viên
+            </NavLink>
           )}
-          <button className="btn btn-ghost btn-sm px-1.5" title="Phím tắt (?)" onClick={() => setShortcutsOpen(true)}><Keyboard size={15} /></button>
           <Dropdown align="right" width={340} trigger={
-            <button className="btn btn-ghost btn-sm relative px-1.5">
+            <button className={cx('relative flex h-6 w-6 items-center justify-center rounded-[5px] text-white/85 transition-colors hover:bg-white/10 hover:text-white', loc.pathname.endsWith('/notifications') && 'bg-white/20 text-white')} title="Thông báo">
               <Bell size={16} />
-              {!!unread?.count && <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-dntu-600 px-1 text-[9px] font-bold text-white">{unread.count > 99 ? '99+' : unread.count}</span>}
+              {!!unread?.count && <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-white px-1 text-[9px] font-bold text-dntu-700 ring-2 ring-dntu-600 dark:ring-dntu-800">{unread.count > 99 ? '99+' : unread.count}</span>}
             </button>
           }>
             {close => <NotificationPanel close={close} slug={current?.slug} />}
           </Dropdown>
-          {/* user avatar top-right như Plane/Linear */}
-          <Dropdown align="right" width={230} trigger={
-            <button className="rounded-full transition-transform hover:scale-105" title={me?.displayName}>
-              <Avatar name={me?.displayName ?? '?'} src={me?.avatarUrl} size={28} />
+          <Dropdown align="right" width={240} trigger={
+            <button className="hidden h-6 w-6 items-center justify-center rounded-[5px] text-white/85 transition-colors hover:bg-white/10 hover:text-white sm:flex" title="Trợ giúp"><HelpCircle size={16} /></button>
+          }>
+            {close => (
+              <>
+                <div className="px-2.5 pb-1 pt-1 text-[10.5px] font-semibold uppercase tracking-wider text-3">Trợ giúp</div>
+                <MenuItem icon={<Search size={15} />} label="Tìm kiếm" onClick={() => { close(); setPaletteOpen(true) }} />
+                <MenuItem icon={<Keyboard size={15} />} label="Phím tắt" onClick={() => { close(); setShortcutsOpen(true) }} />
+                <div className="mt-1 flex items-center gap-2 border-t border-app px-2.5 pb-1 pt-2 text-[11px] text-3">
+                  <img src="/dntu-logo.svg" alt="" width={14} height={14} />
+                  <span className="truncate">DNTU TeamWorkspace · ĐH Công nghệ Đồng Nai</span>
+                </div>
+              </>
+            )}
+          </Dropdown>
+          <Dropdown align="right" width={240} trigger={
+            <button className="ml-1 rounded-full ring-1 ring-white/60 transition hover:ring-2 hover:ring-white" title={me?.displayName}>
+              <Avatar name={me?.displayName ?? '?'} src={me?.avatarUrl} size={22} />
             </button>
           }>
             {close => (
               <>
-                <div className="border-b border-app px-3 py-2">
-                  <div className="truncate text-[13px] font-semibold text-1">{me?.displayName}</div>
-                  <div className="truncate text-[11px] text-3">{me?.email}</div>
+                <div className="mb-1 flex items-center gap-2.5 border-b border-app px-2.5 pb-2 pt-1">
+                  <Avatar name={me?.displayName ?? '?'} src={me?.avatarUrl} size={30} />
+                  <div className="min-w-0">
+                    <div className="truncate text-[13px] font-semibold text-1">{me?.displayName}</div>
+                    <div className="truncate text-[11px] text-3">{me?.email}</div>
+                  </div>
                 </div>
                 <MenuItem icon={<User size={15} />} label="Hồ sơ & cài đặt" onClick={() => { close(); nav('/profile') }} />
+                {current && <MenuItem icon={<Layers size={15} />} label="Việc của tôi" onClick={() => { close(); nav(`/${current.slug}/my-work`) }} />}
+                <MenuItem icon={document.documentElement.classList.contains('dark') ? <Sun size={15} /> : <Moon size={15} />} label="Đổi giao diện sáng/tối"
+                  onClick={() => {
+                    const dark = !document.documentElement.classList.contains('dark')
+                    const theme = dark ? 'dark' : 'light'
+                    applyTheme(theme)
+                    authApi.updatePreferences({ theme }).catch(() => {})
+                    if (me) useAuth.setState({ me: { ...me, theme } })
+                  }} />
                 {me?.isSystemAdmin && <MenuItem icon={<Settings size={15} />} label="Quản trị hệ thống" onClick={() => { close(); nav('/admin') }} />}
                 <div className="my-1 border-t border-app" />
                 <MenuItem icon={<LogOut size={15} />} label="Đăng xuất" danger onClick={async () => { close(); await logout(); nav('/login') }} />
               </>
             )}
           </Dropdown>
-        </header>
+        </div>
+      </header>
 
-        <main className="min-h-0 flex-1 overflow-y-auto">
+      <div className="flex min-h-0 flex-1">
+      <WorkspaceSidebar onCreateItem={() => setCreateItemOpen(true)} />
+
+      {/* ===== main ===== */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {crumbs.length > 0 && (
+          <div className="flex h-10 shrink-0 items-center gap-1.5 border-b border-app bg-surface px-3 sm:px-4">
+            {sidebarCollapsed && current && <button className="-ml-1 flex h-7 w-7 items-center justify-center rounded text-3 transition-colors hover:bg-ink-100 hover:text-1 dark:hover:bg-ink-800" title="Hiện sidebar" onClick={toggleSidebar}><PanelLeftOpen size={16} /></button>}
+            <nav className="flex min-w-0 items-center gap-1.5 text-[13px]">
+              {crumbs.map((c, i) => (
+                <span key={i} className="flex min-w-0 items-center gap-1.5">
+                  {i > 0 && <ChevronRight size={12} strokeWidth={2} className="shrink-0 text-ink-300 dark:text-ink-600" />}
+                  {c.to
+                    ? <NavLink to={c.to} className="truncate font-medium text-2 hover:text-1">{c.label}</NavLink>
+                    : i === crumbs.length - 1
+                      ? <span className="font-display truncate text-[14.5px] font-semibold text-1">{c.label}</span>
+                      : <span className="truncate font-medium text-2">{c.label}</span>}
+                  {c.badge != null && <span className="rounded bg-dntu-600 px-1.5 py-px text-[10px] font-bold text-white">{c.badge}</span>}
+                </span>
+              ))}
+            </nav>
+          </div>
+        )}
+
+        <main className="min-h-0 flex-1 overflow-y-auto bg-surface">
           <Outlet />
         </main>
       </div>
+      </div>
 
-      <Modal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} title="Phím tắt">
-        <div className="space-y-2 text-[13px]">
-          {[
-            ['Ctrl / Cmd + K', 'Mở command palette, tìm và điều hướng'],
-            ['C', 'Tạo công việc mới khi đang ở project'],
-            ['G rồi H / M / I / A', 'Đi tới Home / My work / Intake / Analytics'],
-            ['Ctrl / Cmd + Enter', 'Gửi bình luận'],
-            ['Esc', 'Đóng modal, panel hoặc hủy nhập'],
-            ['?', 'Mở bảng phím tắt này'],
-          ].map(([key, desc]) => (
-            <div key={key} className="flex items-center gap-3 border-b border-app pb-2 last:border-0">
-              <kbd className="min-w-32 rounded-lg border border-app bg-app px-2 py-1 text-center text-[11px] font-bold text-2">{key}</kbd>
-              <span className="text-2">{desc}</span>
-            </div>
-          ))}
-        </div>
-      </Modal>
-      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
+      <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} onCreateWorkspace={() => setCreateWsOpen(true)} onCreateItem={() => setCreateItemOpen(true)} />
+      {current && <ItemCreateModal open={createItemOpen} onClose={() => setCreateItemOpen(false)} slug={current.slug} defaultProjectId={loc.pathname.match(/^\/[^/]+\/projects\/([0-9a-f-]{36})/)?.[1]} />}
       <CreateWorkspaceModal open={createWsOpen} onClose={() => setCreateWsOpen(false)} />
     </div>
+  )
+}
+
+function WorkspaceMenu({ email, workspaces, current, badge, onGo, onCreate }: {
+  email?: string; workspaces: { id: string; slug: string; name: string }[]; current?: { id: string; slug: string } | null
+  badge: (name: string, size: number) => ReactNode; onGo: (path: string) => void; onCreate: () => void
+}) {
+  const [q, setQ] = useState('')
+  const needle = q.trim().toLowerCase()
+  const list = needle ? workspaces.filter(w => w.name.toLowerCase().includes(needle) || w.slug.toLowerCase().includes(needle)) : workspaces
+  return (
+    <>
+      {email && (
+        <div className="mb-1 border-b border-app px-2.5 pb-2 pt-1">
+          <div className="truncate text-[11px] text-3">Đăng nhập với</div>
+          <div className="truncate text-[12.5px] font-medium text-2">{email}</div>
+        </div>
+      )}
+      {workspaces.length > 5 && (
+        <div className="relative px-1 pb-1.5 pt-0.5" onClick={e => e.stopPropagation()}>
+          <Search size={13} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-[55%] text-3" />
+          <input autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder="Tìm workspace…"
+            onKeyDown={e => { if (e.key === 'Enter' && list[0]) { e.preventDefault(); onGo(`/${list[0].slug}`) } }}
+            className="input no-focus-ring h-8 py-0 pl-8 text-[13px]" />
+        </div>
+      )}
+      <div className="flex items-center justify-between px-2.5 pb-1 pt-1 text-[10.5px] font-semibold uppercase tracking-wider text-3">
+        <span>Workspace của bạn</span><span className="tabular-nums normal-case tracking-normal">{needle ? `${list.length}/${workspaces.length}` : workspaces.length}</span>
+      </div>
+      <div className="max-h-[220px] overflow-y-auto">
+        {list.length === 0 && <div className="px-2.5 py-3 text-[13px] text-3">Không có workspace nào khớp “{q}”.</div>}
+        {list.map(w => (
+          <button key={w.id} onClick={() => onGo(`/${w.slug}`)}
+            className={cx('flex w-full items-center gap-2.5 rounded-[4px] px-2.5 py-1.5 text-left text-[13px] transition-colors hover:bg-ink-100 dark:hover:bg-ink-800',
+              w.id === current?.id ? 'font-semibold text-1' : 'font-medium text-2')}>
+            {badge(w.name, 20)}
+            <span className="min-w-0 flex-1 truncate">{w.name}</span>
+            {w.id === current?.id && <Check size={14} className="shrink-0 text-dntu-600" />}
+          </button>
+        ))}
+      </div>
+      <div className="my-1 border-t border-app" />
+      {current && <MenuItem label="Cài đặt workspace" icon={<Settings size={15} />} onClick={() => onGo(`/${current.slug}/settings`)} />}
+      <MenuItem label="Lời mời tham gia" icon={<Mail size={15} />} onClick={() => onGo('/invites')} />
+      <MenuItem label="Tạo workspace mới" icon={<Plus size={15} />} onClick={onCreate} />
+    </>
   )
 }
 
@@ -323,7 +288,7 @@ function buildCrumbs(pathname: string, wsName: string, projects: { id: string; n
   if (parts[1] === 'projects' && parts[2]) {
     const p = projects.find(x => x.id === parts[2])
     if (p) {
-      crumbs.push({ label: 'Projects', to: `/${parts[0]}` })
+      crumbs.push({ label: 'Projects', to: `/${parts[0]}/projects` })
       crumbs.push({ label: p.name, badge: p.itemCount ?? null })
       return crumbs
     }
@@ -331,6 +296,7 @@ function buildCrumbs(pathname: string, wsName: string, projects: { id: string; n
   const names: Record<string, string> = {
     'my-work': 'Việc của tôi', intake: 'Hộp thư đến', analytics: 'Phân tích',
     activity: 'Hoạt động', members: 'Thành viên', notifications: 'Thông báo', settings: 'Cài đặt workspace',
+    projects: 'Projects', drafts: 'Nháp', stickies: 'Ghi chú', archives: 'Lưu trữ',
   }
   if (parts[1] && names[parts[1]]) crumbs.push({ label: names[parts[1]] })
   else if (!parts[1]) crumbs.push({ label: 'Trang chủ' })
@@ -339,7 +305,7 @@ function buildCrumbs(pathname: string, wsName: string, projects: { id: string; n
 
 function NotificationPanel({ close, slug }: { close: () => void; slug?: string }) {
   const nav = useNavigate()
-  const { data, refetch } = useQuery({
+  const { data, isPending, isError, refetch } = useQuery({
     queryKey: ['notifications-mini'],
     queryFn: () => tw.getApiV1Notifications({ filter: 'unread' }),
   })
@@ -357,7 +323,20 @@ function NotificationPanel({ close, slug }: { close: () => void; slug?: string }
         <button className="text-xs font-medium text-dntu-600 hover:underline" onClick={async () => { await tw.postApiV1NotificationsMarkAllRead(); refetch() }}>Đọc tất cả</button>
       </div>
       <div className="max-h-80 overflow-y-auto">
-        {!data?.items?.length && <div className="px-3 py-6 text-center text-xs text-3">Không có thông báo mới.</div>}
+        {isPending && <div className="flex justify-center py-5" role="status" aria-label="Đang tải thông báo"><Spinner /></div>}
+        {isError && (
+          <div className="flex flex-col items-center gap-2 px-3 py-3 text-center text-xs text-3" role="status">
+            <FeedbackArt kind="error" size={52} />
+            <span>Không tải được thông báo.</span>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => refetch()}>Thử lại</button>
+          </div>
+        )}
+        {data?.items?.length === 0 && !isError && (
+          <div className="flex flex-col items-center gap-2 px-3 py-3 text-center text-xs text-3">
+            <FeedbackArt kind="notifications" size={60} />
+            <span>Không có thông báo mới.</span>
+          </div>
+        )}
         {data?.items?.map(n => (
           <button key={n.id} onClick={() => open(n)} className="flex w-full flex-col gap-0.5 rounded-lg px-2.5 py-2.5 text-left hover:bg-ink-100 dark:hover:bg-ink-800">
             <span className="text-[13px] font-medium text-1">{n.title}</span>

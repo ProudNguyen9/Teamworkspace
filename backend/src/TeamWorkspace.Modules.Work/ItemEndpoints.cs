@@ -25,10 +25,13 @@ public sealed record WorkspaceAnalyticsResponse(int TotalItems, int Completed, i
     int TotalProjects, int Members, List<ProjectProgressResponse> PerProject);
 public sealed record ItemCreateRequest(string Title, bool IsDraft = false, string? DescriptionHtml = null, Guid? StateId = null, Guid? KindId = null, string? Priority = null,
     Guid? ParentId = null, DateOnly? StartDate = null, DateOnly? DueDate = null, int? EstimatePoints = null, Guid? SprintId = null, Guid? TeamId = null,
-    List<Guid>? AssigneeIds = null, List<Guid>? LabelIds = null, List<Guid>? ModuleIds = null);
+    Guid? MilestoneId = null, Guid? ReleaseId = null, Guid? TemplateId = null,
+    List<Guid>? AssigneeIds = null, List<Guid>? LabelIds = null, List<Guid>? ModuleIds = null, Dictionary<Guid, System.Text.Json.JsonElement>? CustomValues = null);
 public sealed record ItemUpdateRequest(string? Title = null, string? DescriptionHtml = null, Guid? StateId = null, Guid? KindId = null, string? Priority = null,
     Guid? ParentId = null, DateOnly? StartDate = null, DateOnly? DueDate = null, bool ClearStartDate = false, bool ClearDueDate = false, bool ClearEstimate = false,
-    int? EstimatePoints = null, Guid? SprintId = null, bool ClearSprint = false, Guid? TeamId = null, bool ClearTeam = false, List<Guid>? AssigneeIds = null, List<Guid>? LabelIds = null, List<Guid>? ModuleIds = null, bool? IsDraft = null);
+    int? EstimatePoints = null, Guid? SprintId = null, bool ClearSprint = false, Guid? TeamId = null, bool ClearTeam = false,
+    Guid? MilestoneId = null, bool ClearMilestone = false, Guid? ReleaseId = null, bool ClearRelease = false,
+    List<Guid>? AssigneeIds = null, List<Guid>? LabelIds = null, List<Guid>? ModuleIds = null, bool? IsDraft = null, Dictionary<Guid, System.Text.Json.JsonElement>? CustomValues = null);
 public sealed record ItemMoveRequest(Guid StateId, double? SortOrder = null);
 public sealed record BulkRequest(List<Guid> Ids, string Action, string? Value = null);
 public sealed record CommentRequest(string BodyHtml, string? BodyText = null, Guid? ParentId = null);
@@ -43,7 +46,9 @@ public sealed record ItemSummary(Guid Id, int Sequence, string Key, string Title
 public sealed record ItemDetail(Guid Id, int Sequence, string Key, string Title, string DescriptionHtml, Guid StateId, Guid? KindId,
     string Priority, Guid? ParentId, string? ParentKey, string? ParentTitle, DateOnly? StartDate, DateOnly? DueDate, int? EstimatePoints,
     Guid? SprintId, string? SprintName, Guid? TeamId, string? TeamName, string? TeamColor, bool IsDraft, bool Archived, List<ItemUser> Assignees, List<LabelDto> Labels, List<Guid> ModuleIds,
-    bool Subscribed, Guid ProjectId, string ProjectKey, string ProjectName, DateTimeOffset? CompletedAt, DateTimeOffset UpdatedAt, DateTimeOffset CreatedAt);
+    bool Subscribed, Guid ProjectId, string ProjectKey, string ProjectName, DateTimeOffset? CompletedAt, DateTimeOffset UpdatedAt, DateTimeOffset CreatedAt,
+    Guid? MilestoneId = null, string? MilestoneName = null, Guid? ReleaseId = null, string? ReleaseName = null,
+    List<CustomFieldValueDto>? CustomValues = null, int WorklogMinutes = 0, int PendingApprovals = 0, bool RequireApprovalToComplete = false);
 public sealed record ItemUser(Guid Id, string DisplayName, string? AvatarUrl = null);
 public sealed record CommentDto(Guid Id, Guid AuthorId, string AuthorName, string? AuthorAvatar, string BodyHtml, Guid? ParentId,
     DateTimeOffset? EditedAt, List<ReactionGroup> Reactions, DateTimeOffset CreatedAt);
@@ -53,6 +58,8 @@ public sealed record PagedResult<T>(List<T> Items, int Total, int Page, int Page
 public sealed record SearchItemResult(Guid Id, string Title, int Sequence, string Key, Guid ProjectId, string ProjectName);
 public sealed record SearchProjectResult(Guid Id, string Name, string Key, string? Icon, string Color);
 public sealed record SearchResponse(List<SearchItemResult> Items, List<SearchProjectResult> Projects);
+public sealed record DraftItemResponse(Guid Id, string Key, string Title, string Priority, DateOnly? DueDate, string StateName, string StateColor,
+    Guid ProjectId, string ProjectName, string ProjectColor, DateTimeOffset UpdatedAt);
 
 public sealed partial class WorkModule
 {
@@ -63,6 +70,7 @@ public sealed partial class WorkModule
         // ---------- list + filter ----------
         g.MapGet("/", async (string slug, Guid pid, ICurrentUser me, TwDbContext db, CancellationToken ct,
             Guid? stateId, Guid? sprintId, Guid? moduleId, Guid? kindId, Guid? assigneeId, Guid? createdById, Guid? subscriberId, Guid? labelId, Guid? parentId, Guid? teamId,
+            Guid? milestoneId, Guid? releaseId,
             string? priority, string? stateGroup, string? q, bool? subtasksOnly, bool? includeSubtasks, bool? archived, bool? drafts,
             string? sort, bool? sortDesc, int? page, int? pageSize) =>
         {
@@ -77,6 +85,8 @@ public sealed partial class WorkModule
             if (teamId is not null) query = query.Where(i => i.TeamId == teamId);
             if (kindId is not null) query = query.Where(i => i.KindId == kindId);
             if (parentId is not null) query = query.Where(i => i.ParentId == parentId);
+            if (milestoneId is not null) query = query.Where(i => i.MilestoneId == milestoneId);
+            if (releaseId is not null) query = query.Where(i => i.ReleaseId == releaseId);
             if (Enum.TryParse<Priority>(priority, true, out var pr)) query = query.Where(i => i.Priority == pr);
             if (!string.IsNullOrWhiteSpace(q)) { var t = q.Trim().ToLower(); query = query.Where(i => i.Title.ToLower().Contains(t) || i.DescriptionText.ToLower().Contains(t)); }
             if (stateGroup is not null && Enum.TryParse<StateGroup>(stateGroup, true, out var sgr))
@@ -117,7 +127,29 @@ public sealed partial class WorkModule
             new Validation().Required(r.Title, "title", "Tiêu đề", 255, 1).ThrowIfInvalid();
             if (p.ArchivedAt is not null) throw ApiException.BadRequest("Project đã lưu trữ, không thể tạo công việc mới.");
 
-            var stateId = r.StateId;
+            // áp mẫu công việc: các trường trong request vẫn thắng payload mẫu
+            var tpl = r.TemplateId is null ? null
+                : await db.Set<WorkTemplate>().FirstOrDefaultAsync(t => t.Id == r.TemplateId && t.Scope == TemplateScope.Item && t.WorkspaceId == p.WorkspaceId && (t.ProjectId == null || t.ProjectId == p.Id), ct)
+                    ?? throw ApiException.BadRequest("Mẫu công việc không tồn tại.");
+            string? tplDesc = null; List<Guid>? tplAssignees = null; List<Guid>? tplLabels = null; List<Guid>? tplModules = null;
+            string? tplPriority = null; Guid? tplKindId = null, tplStateId = null, tplMilestoneId = null, tplReleaseId = null;
+            int? tplEstimate = null, tplDueOffset = null;
+            if (tpl is not null)
+            {
+                try
+                {
+                    var pl = System.Text.Json.JsonDocument.Parse(tpl.PayloadJson).RootElement;
+                    tplDesc = pl.TryGetProperty("descriptionHtml", out var d) ? d.GetString() : null;
+                    tplAssignees = ReadGuidList(pl, "assigneeIds"); tplLabels = ReadGuidList(pl, "labelIds"); tplModules = ReadGuidList(pl, "moduleIds");
+                    tplPriority = pl.TryGetProperty("priority", out var ppr) && ppr.ValueKind == System.Text.Json.JsonValueKind.String ? ppr.GetString() : null;
+                    tplKindId = ReadGuid(pl, "kindId"); tplStateId = ReadGuid(pl, "stateId"); tplMilestoneId = ReadGuid(pl, "milestoneId"); tplReleaseId = ReadGuid(pl, "releaseId");
+                    tplEstimate = pl.TryGetProperty("estimatePoints", out var pest) && pest.TryGetInt32(out var est) ? est : null;
+                    tplDueOffset = pl.TryGetProperty("dueOffsetDays", out var poff) && poff.TryGetInt32(out var offDays) ? offDays : null;
+                }
+                catch (System.Text.Json.JsonException) { }
+            }
+
+            var stateId = r.StateId ?? tplStateId;
             if (stateId is null || !await db.Set<WorkflowState>().AnyAsync(s => s.Id == stateId && s.ProjectId == p.Id, ct))
                 stateId = await db.Set<WorkflowState>().Where(s => s.ProjectId == p.Id && s.IsDefault).Select(s => (Guid?)s.Id).FirstOrDefaultAsync(ct)
                     ?? await db.Set<WorkflowState>().Where(s => s.ProjectId == p.Id).OrderBy(s => s.Position).Select(s => (Guid?)s.Id).FirstOrDefaultAsync(ct)
@@ -126,24 +158,38 @@ public sealed partial class WorkModule
             if (r.ParentId is not null && !await db.Set<WorkItem>().AnyAsync(i => i.Id == r.ParentId && i.ProjectId == p.Id, ct))
                 throw ApiException.BadRequest("Công việc cha không tồn tại.");
 
+            if (r.MilestoneId is not null && !await db.Set<Milestone>().AnyAsync(m => m.Id == r.MilestoneId && m.ProjectId == p.Id, ct))
+                throw ApiException.BadRequest("Mốc bàn giao không tồn tại.", "milestoneId");
+            if (r.ReleaseId is not null && !await db.Set<Release>().AnyAsync(x => x.Id == r.ReleaseId && x.ProjectId == p.Id, ct))
+                throw ApiException.BadRequest("Phiên bản phát hành không tồn tại.", "releaseId");
+
+            // id từ mẫu chỉ áp khi còn tồn tại trong project (mẫu có thể cũ)
+            var effKind = r.KindId ?? (tplKindId is not null && await db.Set<ItemKind>().AnyAsync(k => k.Id == tplKindId && k.ProjectId == p.Id, ct) ? tplKindId : null);
+            var effMilestone = r.MilestoneId ?? (tplMilestoneId is not null && await db.Set<Milestone>().AnyAsync(m => m.Id == tplMilestoneId && m.ProjectId == p.Id, ct) ? tplMilestoneId : null);
+            var effRelease = r.ReleaseId ?? (tplReleaseId is not null && await db.Set<Release>().AnyAsync(x => x.Id == tplReleaseId && x.ProjectId == p.Id, ct) ? tplReleaseId : null);
+            var effDue = r.DueDate ?? (tplDueOffset is { } off ? DateOnly.FromDateTime(DateTime.UtcNow).AddDays(off) : null);
+
             var minSort = await db.Set<WorkItem>().Where(i => i.ProjectId == p.Id && i.StateId == stateId).MinAsync(i => (double?)i.SortOrder, ct) ?? 65535;
             var item = new WorkItem
             {
                 ProjectId = p.Id, WorkspaceId = p.WorkspaceId, Sequence = await ItemSeq.NextAsync(db, p.Id, ct),
-                Title = r.Title.Trim(), DescriptionHtml = SanitizeHtml(r.DescriptionHtml ?? ""),
-                DescriptionText = StripHtml(r.DescriptionHtml ?? ""), StateId = stateId.Value, KindId = r.KindId,
-                Priority = Enum.TryParse<Priority>(r.Priority, true, out var pri) ? pri : Priority.None,
-                ParentId = r.ParentId, StartDate = r.StartDate, DueDate = r.DueDate, EstimatePoints = r.EstimatePoints,
-                SprintId = r.SprintId, TeamId = r.TeamId, SortOrder = minSort - 1024, IsDraft = r.IsDraft, CreatedBy = uid,
+                Title = r.Title.Trim(), DescriptionHtml = SanitizeHtml(r.DescriptionHtml ?? tplDesc ?? ""),
+                DescriptionText = StripHtml(r.DescriptionHtml ?? tplDesc ?? ""), StateId = stateId.Value, KindId = effKind,
+                Priority = Enum.TryParse<Priority>(r.Priority ?? tplPriority, true, out var pri) ? pri : Priority.None,
+                ParentId = r.ParentId, StartDate = r.StartDate, DueDate = effDue, EstimatePoints = r.EstimatePoints ?? tplEstimate,
+                SprintId = r.SprintId, TeamId = r.TeamId, MilestoneId = effMilestone, ReleaseId = effRelease,
+                SortOrder = minSort - 1024, IsDraft = r.IsDraft, CreatedBy = uid,
             };
             db.Add(item);
             db.Add(new ItemSubscriber { ItemId = item.Id, UserId = uid });
-            foreach (var a in (r.AssigneeIds ?? []).Distinct()) db.Add(new WorkItemAssignee { ItemId = item.Id, UserId = a });
-            foreach (var l in (r.LabelIds ?? []).Distinct()) db.Add(new WorkItemLabel { ItemId = item.Id, LabelId = l });
-            foreach (var m in (r.ModuleIds ?? []).Distinct()) db.Add(new WorkItemModule { ItemId = item.Id, ModuleId = m });
+            foreach (var a in (r.AssigneeIds ?? tplAssignees ?? []).Distinct()) db.Add(new WorkItemAssignee { ItemId = item.Id, UserId = a });
+            foreach (var l in (r.LabelIds ?? tplLabels ?? []).Distinct()) db.Add(new WorkItemLabel { ItemId = item.Id, LabelId = l });
+            foreach (var m in (r.ModuleIds ?? tplModules ?? []).Distinct()) db.Add(new WorkItemModule { ItemId = item.Id, ModuleId = m });
+            if (r.CustomValues is { Count: > 0 }) await SetCustomValuesAsync(db, item, uid, r.CustomValues, ct);
             ActivityLog.Add(db, item.Id, uid, "created");
+            await Automations.RunForItemAsync(db, bus, slug, p, item, AutomationTrigger.ItemCreated, null, ct);
             await db.SaveChangesAsync(ct);
-            await bus.PublishAsync(new WorkItemEvent(p.WorkspaceId, slug, p.Id, p.Key, item.Id, p.Key + "-" + item.Sequence, item.Title, "created", uid, (r.AssigneeIds ?? []).Distinct().ToList(), [], ["created"], [uid], null), ct);
+            await bus.PublishAsync(new WorkItemEvent(p.WorkspaceId, slug, p.Id, p.Key, item.Id, p.Key + "-" + item.Sequence, item.Title, "created", uid, (r.AssigneeIds ?? tplAssignees ?? []).Distinct().ToList(), [], ["created"], [uid], null), ct);
             return TypedResults.Created("", await ToDetail(item, uid, db, ct));
         });
 
@@ -158,7 +204,7 @@ public sealed partial class WorkModule
         g.MapPatch("/{iid:guid}", async (string slug, Guid pid, Guid iid, ItemUpdateRequest r, ICurrentUser me, TwDbContext db, IEventBus bus, CancellationToken ct) =>
         {
             var uid = me.RequiredUserId;
-            var (_, p, _, _) = await ProjectAccess.RequireWriteAsync(db, slug, pid, uid, ct);
+            var (_, p, wsm, pm) = await ProjectAccess.RequireWriteAsync(db, slug, pid, uid, ct);
             var item = await db.Set<WorkItem>().FirstOrDefaultAsync(i => i.Id == iid && i.ProjectId == p.Id, ct) ?? throw ApiException.NotFound();
             void Log(string field, object? oldV, object? newV) => ActivityLog.Add(db, item.Id, uid, "updated", field, oldV?.ToString(), newV?.ToString());
 
@@ -170,9 +216,11 @@ public sealed partial class WorkModule
                 item.DescriptionText = StripHtml(r.DescriptionHtml);
                 Log("description", null, null);
             }
-            if (r.StateId is not null && r.StateId != item.StateId)
+            var stateChanged = r.StateId is not null && r.StateId != item.StateId;
+            if (stateChanged)
             {
                 if (!await db.Set<WorkflowState>().AnyAsync(s => s.Id == r.StateId && s.ProjectId == p.Id, ct)) throw ApiException.BadRequest("Trạng thái không hợp lệ.", "stateId");
+                await WorkflowGuard.CheckTransitionAsync(db, p, item, r.StateId!.Value, wsm, pm, ct);
                 Log("state", item.StateId, r.StateId);
                 item.StateId = r.StateId.Value;
             }
@@ -195,7 +243,20 @@ public sealed partial class WorkModule
             if (r.ClearSprint) { item.SprintId = null; Log("sprint", "set", null); }
             if (r.TeamId is not null) { Log("team", item.TeamId, r.TeamId); item.TeamId = r.TeamId == Guid.Empty ? null : r.TeamId; }
             if (r.ClearTeam) { item.TeamId = null; Log("team", "set", null); }
+            if (r.MilestoneId is not null)
+            {
+                if (r.MilestoneId != Guid.Empty && !await db.Set<Milestone>().AnyAsync(m => m.Id == r.MilestoneId && m.ProjectId == p.Id, ct)) throw ApiException.BadRequest("Mốc bàn giao không tồn tại.", "milestoneId");
+                Log("milestone", item.MilestoneId, r.MilestoneId); item.MilestoneId = r.MilestoneId == Guid.Empty ? null : r.MilestoneId;
+            }
+            if (r.ClearMilestone) { item.MilestoneId = null; Log("milestone", "set", null); }
+            if (r.ReleaseId is not null)
+            {
+                if (r.ReleaseId != Guid.Empty && !await db.Set<Release>().AnyAsync(x => x.Id == r.ReleaseId && x.ProjectId == p.Id, ct)) throw ApiException.BadRequest("Phiên bản phát hành không tồn tại.", "releaseId");
+                Log("release", item.ReleaseId, r.ReleaseId); item.ReleaseId = r.ReleaseId == Guid.Empty ? null : r.ReleaseId;
+            }
+            if (r.ClearRelease) { item.ReleaseId = null; Log("release", "set", null); }
             if (r.IsDraft is not null && item.IsDraft != r.IsDraft) { item.IsDraft = r.IsDraft.Value; Log("draft", !r.IsDraft, r.IsDraft); }
+            if (r.CustomValues is { Count: > 0 }) await SetCustomValuesAsync(db, item, uid, r.CustomValues, ct);
 
             List<Guid>? prevAssignees = null;
             if (r.AssigneeIds is not null)
@@ -220,9 +281,9 @@ public sealed partial class WorkModule
             }
 
             // completed timestamp
-            var doneGroups = new[] { StateGroup.Completed, StateGroup.Cancelled };
             var grp = await db.Set<WorkflowState>().Where(s => s.Id == item.StateId).Select(s => s.Group).FirstOrDefaultAsync(ct);
-            item.CompletedAt = doneGroups.Contains(grp) ? item.CompletedAt ?? DateTimeOffset.UtcNow : null;
+            item.CompletedAt = WorkflowGuard.DoneGroups.Contains(grp) ? item.CompletedAt ?? DateTimeOffset.UtcNow : null;
+            if (stateChanged) await Automations.RunForItemAsync(db, bus, slug, p, item, AutomationTrigger.StateChanged, item.StateId, ct);
 
             await db.SaveChangesAsync(ct);
             var subs = await db.Set<ItemSubscriber>().Where(s => s.ItemId == item.Id).Select(s => s.UserId).ToListAsync(ct);
@@ -252,18 +313,20 @@ public sealed partial class WorkModule
         });
 
         // kanban move
-        g.MapPost("/{iid:guid}/move", async (string slug, Guid pid, Guid iid, ItemMoveRequest r, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
+        g.MapPost("/{iid:guid}/move", async (string slug, Guid pid, Guid iid, ItemMoveRequest r, ICurrentUser me, TwDbContext db, IEventBus bus, CancellationToken ct) =>
         {
-            var (_, p, _, _) = await ProjectAccess.RequireWriteAsync(db, slug, pid, me.RequiredUserId, ct);
+            var uid = me.RequiredUserId;
+            var (_, p, wsm, pm) = await ProjectAccess.RequireWriteAsync(db, slug, pid, uid, ct);
             var item = await db.Set<WorkItem>().FirstOrDefaultAsync(i => i.Id == iid && i.ProjectId == p.Id, ct) ?? throw ApiException.NotFound();
             if (!await db.Set<WorkflowState>().AnyAsync(s => s.Id == r.StateId && s.ProjectId == p.Id, ct)) throw ApiException.BadRequest("Trạng thái không hợp lệ.");
             if (item.StateId != r.StateId)
             {
-                ActivityLog.Add(db, item.Id, me.RequiredUserId, "updated", "state", item.StateId.ToString(), r.StateId.ToString());
+                await WorkflowGuard.CheckTransitionAsync(db, p, item, r.StateId, wsm, pm, ct);
+                ActivityLog.Add(db, item.Id, uid, "updated", "state", item.StateId.ToString(), r.StateId.ToString());
                 item.StateId = r.StateId;
-                var doneGroups = new[] { StateGroup.Completed, StateGroup.Cancelled };
                 var grp = await db.Set<WorkflowState>().Where(s => s.Id == item.StateId).Select(s => s.Group).FirstOrDefaultAsync(ct);
-                item.CompletedAt = doneGroups.Contains(grp) ? item.CompletedAt ?? DateTimeOffset.UtcNow : null;
+                item.CompletedAt = WorkflowGuard.DoneGroups.Contains(grp) ? item.CompletedAt ?? DateTimeOffset.UtcNow : null;
+                await Automations.RunForItemAsync(db, bus, slug, p, item, AutomationTrigger.StateChanged, item.StateId, ct);
             }
             if (r.SortOrder is not null) item.SortOrder = r.SortOrder.Value;
             await db.SaveChangesAsync(ct);
@@ -274,7 +337,7 @@ public sealed partial class WorkModule
         g.MapPost("/bulk", async (string slug, Guid pid, BulkRequest r, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
         {
             var uid = me.RequiredUserId;
-            var (_, p, _, _) = await ProjectAccess.RequireWriteAsync(db, slug, pid, uid, ct);
+            var (_, p, wsm, pm) = await ProjectAccess.RequireWriteAsync(db, slug, pid, uid, ct);
             if (r.Ids.Count == 0 || r.Ids.Count > 200) throw ApiException.BadRequest("Chọn từ 1 đến 200 công việc.");
             var items = await db.Set<WorkItem>().Where(i => i.ProjectId == p.Id && r.Ids.Contains(i.Id)).ToListAsync(ct);
             var count = 0;
@@ -285,7 +348,10 @@ public sealed partial class WorkModule
                 {
                     case "state":
                         if (Guid.TryParse(r.Value, out var st) && await db.Set<WorkflowState>().AnyAsync(s => s.Id == st && s.ProjectId == p.Id, ct))
-                        { item.StateId = st; ActivityLog.Add(db, item.Id, uid, "updated", "state", null, r.Value); }
+                        {
+                            await WorkflowGuard.CheckTransitionAsync(db, p, item, st, wsm, pm, ct);
+                            item.StateId = st; ActivityLog.Add(db, item.Id, uid, "updated", "state", null, r.Value);
+                        }
                         break;
                     case "priority":
                         if (Enum.TryParse<Priority>(r.Value, true, out var pri)) { item.Priority = pri; ActivityLog.Add(db, item.Id, uid, "updated", "priority", null, r.Value); }
@@ -504,6 +570,21 @@ public sealed partial class WorkModule
             }));
         });
 
+        // bản nháp của chính user trên mọi project đọc được — trang "Nháp" ở sidebar
+        sg.MapGet("/drafts", async (string slug, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
+        {
+            var uid = me.RequiredUserId;
+            var (ws, wsm) = await WsAccess.RequireAsync(db, slug, uid, WsRole.Guest, ct);
+            var readable = await ProjectAccess.ReadableProjectIdsAsync(db, ws.Id, uid, wsm.Role, ct);
+            var rows = await db.Set<WorkItem>().Where(i => readable.Contains(i.ProjectId) && i.IsDraft && i.ArchivedAt == null && i.CreatedBy == uid)
+                .OrderByDescending(i => i.UpdatedAt).Take(200)
+                .Join(db.Set<Project>(), i => i.ProjectId, p => p.Id, (i, p) => new { i, p })
+                .Join(db.Set<WorkflowState>(), x => x.i.StateId, st => st.Id, (x, st) => new { x.i, x.p, st })
+                .ToListAsync(ct);
+            return TypedResults.Ok(rows.Select(x => new DraftItemResponse(x.i.Id, x.p.Key + "-" + x.i.Sequence, x.i.Title,
+                x.i.Priority.ToString(), x.i.DueDate, x.st.Name, x.st.Color, x.p.Id, x.p.Name, x.p.Color, x.i.UpdatedAt)).ToList());
+        });
+
         sg.MapGet("/search", async (string slug, string q, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
         {
             var uid = me.RequiredUserId;
@@ -604,6 +685,18 @@ public sealed partial class WorkModule
             byState, byPriority, velocity, workload);
     }
 
+    private static List<Guid>? ReadGuidList(System.Text.Json.JsonElement pl, string prop)
+    {
+        if (!pl.TryGetProperty(prop, out var arr) || arr.ValueKind != System.Text.Json.JsonValueKind.Array) return null;
+        var list = new List<Guid>();
+        foreach (var e in arr.EnumerateArray())
+            if (e.ValueKind == System.Text.Json.JsonValueKind.String && Guid.TryParse(e.GetString(), out var g)) list.Add(g);
+        return list;
+    }
+
+    private static Guid? ReadGuid(System.Text.Json.JsonElement pl, string prop)
+        => pl.TryGetProperty(prop, out var e) && e.ValueKind == System.Text.Json.JsonValueKind.String && Guid.TryParse(e.GetString(), out var g) ? g : null;
+
     private static RelationType Inverse(RelationType t) => t switch
     {
         RelationType.Blocking => RelationType.BlockedBy,
@@ -682,12 +775,18 @@ public sealed partial class WorkModule
         var parent = i.ParentId is null ? null : await db.Set<WorkItem>().FirstOrDefaultAsync(x => x.Id == i.ParentId, ct);
         var sprint = i.SprintId is null ? null : await db.Set<Sprint>().FirstOrDefaultAsync(x => x.Id == i.SprintId, ct);
         var team = i.TeamId is null ? null : await db.Set<Modules.Workspaces.Team>().FirstOrDefaultAsync(x => x.Id == i.TeamId, ct);
+        var milestone = i.MilestoneId is null ? null : await db.Set<Milestone>().FirstOrDefaultAsync(x => x.Id == i.MilestoneId, ct);
+        var release = i.ReleaseId is null ? null : await db.Set<Release>().FirstOrDefaultAsync(x => x.Id == i.ReleaseId, ct);
         var subscribed = await db.Set<ItemSubscriber>().AnyAsync(s => s.ItemId == i.Id && s.UserId == uid, ct);
+        var customValues = await GetCustomValuesAsync(db, i, ct);
+        var worklogMinutes = await db.Set<Worklog>().Where(w => w.ItemId == i.Id).SumAsync(w => (int?)w.Minutes, ct) ?? 0;
+        var pendingApprovals = await db.Set<ItemApproval>().CountAsync(a => a.ItemId == i.Id && a.Status == ApprovalStatus.Pending, ct);
         return new ItemDetail(i.Id, i.Sequence, p.Key + "-" + i.Sequence, i.Title, i.DescriptionHtml, i.StateId, i.KindId, i.Priority.ToString(),
             i.ParentId, parent is null ? null : p.Key + "-" + parent.Sequence, parent?.Title, i.StartDate, i.DueDate, i.EstimatePoints,
             i.SprintId, sprint?.Name, i.TeamId, team?.Name, team?.Color, i.IsDraft, i.ArchivedAt is not null,
             users.Select(u => new ItemUser(u.Id, u.DisplayName, u.AvatarUrl)).ToList(), labels, moduleIds, subscribed,
-            p.Id, p.Key, p.Name, i.CompletedAt, i.UpdatedAt, i.CreatedAt);
+            p.Id, p.Key, p.Name, i.CompletedAt, i.UpdatedAt, i.CreatedAt,
+            i.MilestoneId, milestone?.Name, i.ReleaseId, release?.Name, customValues, worklogMinutes, pendingApprovals, p.RequireApprovalToComplete);
     }
 
     private static async Task<CommentDto> ToCommentDto(Comment c, Guid uid, TwDbContext db, CancellationToken ct)

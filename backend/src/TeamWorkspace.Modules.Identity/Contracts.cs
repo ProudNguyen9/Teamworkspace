@@ -41,7 +41,7 @@ public sealed record MeProfileResponse(string Theme, string Language, string Tim
 /// <summary>membership nhúng vào /me để FE dựng CASL ability.</summary>
 public sealed record MembershipInfo(Guid Id, string Name, string SlugOrKey, string Role);
 
-public sealed record SessionInfo(Guid Id, DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt, bool IsCurrent, string? Ip = null, string? UserAgent = null);
+public sealed record SessionInfo(Guid Id, DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt, bool IsCurrent, string? Ip = null, string? UserAgent = null, DateTimeOffset? RevokedAt = null);
 
 public sealed record UpdateProfileRequest(string? DisplayName = null, string? AvatarUrl = null, string? PhoneNumber = null);
 

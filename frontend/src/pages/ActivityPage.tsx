@@ -33,7 +33,7 @@ export function ActivityPage() {
   if (isLoading) return <div className="flex h-full items-center justify-center"><Spinner size={26} /></div>
 
   return (
-    <div className="mx-auto max-w-2xl px-6 py-8">
+    <div className="mx-auto max-w-2xl px-4 py-8 sm:px-6">
       <h1 className="font-display mb-1 text-xl font-bold text-1">Hoạt động workspace</h1>
       <p className="mb-6 text-xs text-3">Mọi thay đổi trên công việc trong các project bạn có quyền xem.</p>
       <div className="space-y-1">

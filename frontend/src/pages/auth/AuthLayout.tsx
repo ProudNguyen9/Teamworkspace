@@ -20,7 +20,7 @@ export function AuthLayout({ children, title, subtitle }: { children: ReactNode;
       <div className="flex w-full flex-col justify-center px-6 py-10 sm:px-14 lg:w-[46%] lg:px-20">
         <div className="mx-auto w-full max-w-md anim-fade">
           <div className="mb-8 flex items-center gap-3">
-            <OwlMark size={42} />
+            <img src="/dntu-logo.svg" alt="DNTU" width={42} height={42} />
             <div>
               <div className="font-display text-lg font-bold leading-tight text-1">DNTU TeamWorkspace</div>
               <div className="text-xs text-3">Đại học Công nghệ Đồng Nai</div>

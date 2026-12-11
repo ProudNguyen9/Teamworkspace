@@ -5,7 +5,7 @@ namespace TeamWorkspace.Modules.Collab;
 
 /// <summary>Chuyển domain events thành thông báo in-app (tôn trọng preferences của từng user) và push realtime.</summary>
 public sealed class NotificationHandlers(TwDbContext db, IRealtimePusher realtime) :
-    IEventHandler<WorkItemEvent>, IEventHandler<CommentEvent>, IEventHandler<WorkspaceInviteEvent>
+    IEventHandler<WorkItemEvent>, IEventHandler<CommentEvent>, IEventHandler<WorkspaceInviteEvent>, IEventHandler<IntakeSubmittedEvent>, IEventHandler<AutomationNoticeEvent>
 {
     private async Task<HashSet<Guid>> PrefsAsync(IEnumerable<Guid> userIds, Func<NotificationPreference, bool> pick, CancellationToken ct)
     {
@@ -73,6 +73,36 @@ public sealed class NotificationHandlers(TwDbContext db, IRealtimePusher realtim
             await db.SaveChangesAsync(ct);
             await PushAsync(notified, "notification", new { kind = "comment", title = $"Bình luận mới trong {e.ItemKey}", body = e.Preview }, ct);
         }
+    }
+
+    public async Task HandleAsync(IntakeSubmittedEvent e, CancellationToken ct)
+    {
+        var targets = e.ProjectLeadIds.Where(id => id != e.ActorId).Distinct().ToList();
+        if (targets.Count == 0) return;
+        var allowed = await PrefsAsync(targets, p => p.ItemAssigned, ct);
+        var notified = targets.Where(allowed.Contains).ToList();
+        foreach (var uid in notified)
+            db.Add(new Notification
+            {
+                UserId = uid, WorkspaceId = e.WorkspaceId, Kind = "intake", ActorId = e.ActorId,
+                Title = $"Yêu cầu mới gửi tới {e.ProjectKey}", Body = e.Title, Url = $"/{e.WorkspaceSlug}/intake",
+            });
+        await db.SaveChangesAsync(ct);
+        await PushAsync(notified, "notification", new { kind = "intake", title = $"Yêu cầu mới gửi tới {e.ProjectKey}", body = e.Title }, ct);
+    }
+
+    public async Task HandleAsync(AutomationNoticeEvent e, CancellationToken ct)
+    {
+        if (e.RecipientIds.Count == 0) return;
+        foreach (var uid in e.RecipientIds.Distinct())
+            db.Add(new Notification
+            {
+                UserId = uid, WorkspaceId = e.WorkspaceId, Kind = "automation",
+                Title = $"Tự động hóa: {e.RuleName}", Body = e.Detail,
+                Url = $"/{e.WorkspaceSlug}/projects/{e.ProjectId}/items/{e.WorkItemId}",
+            });
+        await db.SaveChangesAsync(ct);
+        await PushAsync(e.RecipientIds, "notification", new { kind = "automation", title = $"Tự động hóa: {e.RuleName}", body = e.Detail }, ct);
     }
 
     public async Task HandleAsync(WorkspaceInviteEvent e, CancellationToken ct)

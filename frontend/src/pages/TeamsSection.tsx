@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Plus, Users, X } from 'lucide-react'
+import { Check, ChevronDown, Plus, UserPlus, Users, UsersRound, X } from 'lucide-react'
 import { tw } from '../api'
-import { Avatar, Modal, toast, cx } from '../components/ui'
+import { Avatar, Dropdown, Field, Modal, ModalFooter, toast, cx } from '../components/ui'
 import type { TeamDto, TeamDetailDto } from '../api/generated'
 
 const TEAM_COLORS = ['#AB1F24', '#3366ff', '#0e9f6e', '#e8833a', '#8b5cf6', '#0ea5e9', '#e8c53a', '#24262B']
@@ -89,30 +89,42 @@ function TeamForm({ slug, team, onClose }: { slug: string; team: TeamDto | null;
   }
 
   return (
-    <Modal open onClose={onClose} title={team ? 'Sửa team' : 'Tạo team mới'}>
-      <form onSubmit={submit} className="space-y-3">
-        <div>
-          <span className="mb-1 block text-[13px] font-medium text-2">Tên team</span>
-          <input className="input" value={name} onChange={e => setName(e.target.value)} placeholder="VD: Backend, Design, QA…" autoFocus required />
-        </div>
-        <div>
-          <span className="mb-1 block text-[13px] font-medium text-2">Mô tả</span>
-          <input className="input" value={description} onChange={e => setDescription(e.target.value)} placeholder="Tuỳ chọn" />
-        </div>
-        <div>
-          <span className="mb-1 block text-[13px] font-medium text-2">Màu nhận diện</span>
-          <div className="flex gap-1.5">
-            {TEAM_COLORS.map(c => (
-              <button type="button" key={c} onClick={() => setColor(c)}
-                className={cx('h-6 w-6 rounded-md transition-transform', color === c && 'ring-2 ring-ink-900 ring-offset-1 scale-110 dark:ring-ink-100')}
-                style={{ background: c }} />
-            ))}
+    <Modal open onClose={onClose} title={team ? 'Sửa team' : 'Tạo team mới'}
+      description={team ? undefined : 'Team gom các thành viên theo vai trò — Backend, Thiết kế, Kiểm thử — để giao việc và theo dõi tải.'}>
+      <form onSubmit={submit}>
+        <div className="flex items-center gap-3 rounded-lg border border-app bg-app/60 px-3.5 py-3">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[15px] font-bold text-white transition-colors" style={{ background: color }}>
+            {(name.trim()[0] ?? 'T').toUpperCase()}
+          </span>
+          <div className="min-w-0">
+            <div className="truncate text-[14px] font-semibold text-1">{name.trim() || 'Tên team'}</div>
+            <div className="truncate text-[12.5px] text-3">{description.trim() || 'Mô tả ngắn về team'}</div>
           </div>
         </div>
-        <div className="flex justify-end gap-2 pt-1">
-          <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>Hủy</button>
-          <button className="btn btn-primary btn-sm" disabled={busy || !name.trim()}>{busy ? 'Đang lưu…' : team ? 'Lưu' : 'Tạo team'}</button>
+        <div className="mt-4 space-y-4">
+          <Field label="Tên team">
+            <input className="input h-9" value={name} onChange={e => setName(e.target.value)} placeholder="VD: Backend, Thiết kế, Kiểm thử…" autoFocus required maxLength={80} />
+          </Field>
+          <Field label="Mô tả" optional>
+            <input className="input h-9" value={description} onChange={e => setDescription(e.target.value)} placeholder="Team phụ trách phần nào của đồ án?" />
+          </Field>
+          <div>
+            <span className="mb-2 block text-[13px] font-medium text-1">Màu nhận diện</span>
+            <div className="flex flex-wrap gap-2">
+              {TEAM_COLORS.map(c => (
+                <button type="button" key={c} onClick={() => setColor(c)} aria-label={`Màu ${c}`}
+                  className={cx('flex h-7 w-7 items-center justify-center rounded-full transition-transform hover:scale-105', color === c && 'ring-2 ring-offset-2 ring-offset-(--tw-surface)')}
+                  style={{ background: c, ['--tw-ring-color' as string]: c }}>
+                  {color === c && <Check size={14} strokeWidth={3} className="text-white" />}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
+        <ModalFooter>
+          <button type="button" className="btn btn-outline" onClick={onClose}>Hủy</button>
+          <button className="btn btn-primary" disabled={busy || !name.trim()}>{busy ? 'Đang lưu…' : team ? 'Lưu thay đổi' : 'Tạo team'}</button>
+        </ModalFooter>
       </form>
     </Modal>
   )
@@ -145,36 +157,53 @@ function TeamDetailModal({ slug, teamId, isAdmin, onClose }: { slug: string; tea
   }
 
   return (
-    <Modal open onClose={onClose} title={team ? `Team ${team.name}` : 'Team'}>
-      {!team ? <div className="py-6 text-center text-xs text-3">Đang tải…</div> : (
-        <div className="space-y-3">
-          {team.description && <p className="text-xs text-2">{team.description}</p>}
-          <div className="space-y-1">
+    <Modal open onClose={onClose} size="lg" title={team?.name ?? 'Team'}
+      lead={team && <span className="flex h-8 w-8 items-center justify-center rounded-lg text-[13px] font-bold text-white" style={{ background: team.color }}>{team.name[0]?.toUpperCase()}</span>}
+      description={team ? <>{team.members.length} thành viên{team.description ? ` · ${team.description}` : ''}</> : undefined}>
+      {!team ? (
+        <div className="space-y-3 py-2" aria-busy>{[70, 55, 62].map(w => <div key={w} className="h-3.5 animate-pulse rounded bg-ink-100 dark:bg-ink-800" style={{ width: `${w}%` }} />)}</div>
+      ) : (
+        <>
+          {isAdmin && (
+            <div className="mb-3 flex items-center gap-2">
+              <Dropdown width={320} trigger={
+                <button type="button" disabled={!nonMembers.length} className="inline-flex h-9 w-full min-w-[260px] items-center gap-2 rounded-md border border-app bg-surface px-3 text-left text-[13px] transition-colors hover:bg-app disabled:opacity-50">
+                  {pickUser ? (() => { const m = nonMembers.find(x => x.userId === pickUser); return m ? <><Avatar name={m.displayName} src={m.avatarUrl} size={18} /><span className="truncate text-1">{m.displayName}</span></> : null })()
+                    : <><UserPlus size={14} className="text-3" /><span className="text-3">{nonMembers.length ? 'Chọn thành viên workspace để thêm…' : 'Mọi thành viên đã ở trong team'}</span></>}
+                  <ChevronDown size={14} className="ml-auto text-3" />
+                </button>}>
+                {close => nonMembers.map(m => (
+                  <button type="button" key={m.userId} onClick={() => { close(); setPickUser(m.userId) }} className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left hover:bg-app">
+                    <Avatar name={m.displayName} src={m.avatarUrl} size={22} />
+                    <span className="min-w-0"><span className="block truncate text-[13px] font-medium text-1">{m.displayName}</span><span className="block truncate text-[11.5px] text-3">{m.email}</span></span>
+                  </button>
+                ))}
+              </Dropdown>
+              <button className="btn btn-primary h-9" disabled={!pickUser || addMut.isPending} onClick={() => addMut.mutate(pickUser)}>Thêm</button>
+            </div>
+          )}
+          <div className="overflow-hidden rounded-lg border border-app">
             {team.members.map(m => (
-              <div key={m.id} className="group flex items-center gap-2.5 rounded-lg px-1 py-1.5">
-                <Avatar name={m.displayName} src={m.avatarUrl ?? undefined} size={24} />
+              <div key={m.id} className="group flex items-center gap-3 border-b border-app px-3.5 py-2.5 last:border-b-0">
+                <Avatar name={m.displayName} src={m.avatarUrl ?? undefined} size={28} />
                 <div className="min-w-0 flex-1">
-                  <div className="text-[13px] font-medium text-1">{m.displayName}</div>
-                  <div className="text-[11px] text-3">{m.email}</div>
+                  <div className="truncate text-[13.5px] font-medium text-1">{m.displayName}</div>
+                  <div className="truncate text-[12px] text-3">{m.email}</div>
                 </div>
-                {m.role === 'Lead' && <span className="chip bg-dntu-50 text-dntu-700 dark:bg-dntu-950 dark:text-dntu-300">Trưởng nhóm</span>}
+                {m.role === 'Lead' && <span className="rounded border border-dntu-200 bg-dntu-50 px-1.5 py-px text-[11.5px] font-medium text-dntu-700 dark:border-dntu-900 dark:bg-dntu-950 dark:text-dntu-200">Trưởng nhóm</span>}
                 {isAdmin && (
-                  <button className="hidden group-hover:block" onClick={() => removeMember(m.id)}><X size={13} className="text-3 hover:text-dntu-600" /></button>
+                  <button className="rounded p-1 text-3 opacity-0 transition-opacity hover:text-dntu-600 group-hover:opacity-100" title="Gỡ khỏi team" onClick={() => removeMember(m.id)}><X size={14} /></button>
                 )}
               </div>
             ))}
-            {!team.members.length && <div className="py-2 text-center text-xs text-3">Chưa có thành viên.</div>}
+            {!team.members.length && (
+              <div className="flex flex-col items-center px-6 py-8 text-center">
+                <UsersRound size={20} className="text-ink-300" />
+                <p className="mt-2 text-[13px] text-2">Team chưa có thành viên{isAdmin ? ' — chọn người ở ô phía trên để thêm.' : '.'}</p>
+              </div>
+            )}
           </div>
-          {isAdmin && nonMembers.length > 0 && (
-            <div className="flex gap-2 border-t border-app pt-3">
-              <select className="input flex-1" value={pickUser} onChange={e => setPickUser(e.target.value)}>
-                <option value="">Chọn thành viên workspace…</option>
-                {nonMembers.map(m => <option key={m.userId} value={m.userId}>{m.displayName} — {m.email}</option>)}
-              </select>
-              <button className="btn btn-primary btn-sm" disabled={!pickUser || addMut.isPending} onClick={() => addMut.mutate(pickUser)}>Thêm</button>
-            </div>
-          )}
-        </div>
+        </>
       )}
     </Modal>
   )

@@ -19,3 +19,8 @@ public sealed record WorkspaceInviteEvent(
 public sealed record IntakeSubmittedEvent(
     Guid WorkspaceId, string WorkspaceSlug, Guid ProjectId, string ProjectKey, Guid IntakeId, string Title,
     Guid ActorId, IReadOnlyList<Guid> ProjectLeadIds) : IDomainEvent;
+
+/// <summary>Quy tắc tự động hóa vừa chạy trên một công việc — Collab chuyển thành thông báo cho người nhận.</summary>
+public sealed record AutomationNoticeEvent(
+    Guid WorkspaceId, string WorkspaceSlug, Guid ProjectId, Guid WorkItemId, string ItemTitle,
+    string RuleName, string Detail, IReadOnlyList<Guid> RecipientIds) : IDomainEvent;

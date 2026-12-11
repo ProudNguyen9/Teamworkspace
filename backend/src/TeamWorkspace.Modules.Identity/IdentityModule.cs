@@ -104,12 +104,36 @@ public sealed class IdentityModule : IModule
         auth.MapGet("/me", async (ICurrentUser me, TwDbContext db, CancellationToken ct) =>
             TypedResults.Ok(new ApiEnvelope<MeResponse>(await BuildMeAsync(me.RequiredUserId, db, ct)))).RequireAuthorization();
 
-        auth.MapGet("/sessions", async (ICurrentUser me, TwDbContext db, CancellationToken ct) =>
+        auth.MapGet("/sessions", async (string? status, string? q, int? page, int? pageSize, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
         {
             var uid = me.RequiredUserId;
-            var rows = await db.Set<AuthSession>().Where(s => s.UserId == uid && s.RevokedAt == null && s.ExpiresAt > DateTimeOffset.UtcNow)
-                .OrderByDescending(s => s.CreatedAt).ToListAsync(ct);
-            return TypedResults.Ok(new ApiEnvelope<object>(rows.Select(s => new SessionInfo(s.Id, s.CreatedAt, s.ExpiresAt, s.Id == me.SessionId, s.Ip, s.UserAgent))));
+            var pg = Math.Max(page ?? 1, 1);
+            var size = pageSize is null or < 1 ? 20 : Math.Min(pageSize.Value, 100);
+            var st = (status ?? "").Trim().ToLowerInvariant(); // active | ended | all
+            var term = (q ?? "").Trim();
+            var now = DateTimeOffset.UtcNow;
+
+            IQueryable<AuthSession> rows = db.Set<AuthSession>().Where(s => s.UserId == uid);
+            rows = st switch
+            {
+                "ended" => rows.Where(s => s.RevokedAt != null || s.ExpiresAt <= now),
+                "all" => rows,
+                _ => rows.Where(s => s.RevokedAt == null && s.ExpiresAt > now),
+            };
+            if (term.Length > 0)
+                rows = rows.Where(s => (s.Ip != null && s.Ip.Contains(term)) || (s.UserAgent != null && s.UserAgent.Contains(term)));
+
+            var total = await rows.CountAsync(ct);
+            var list = await rows.OrderByDescending(s => s.CreatedAt).Skip((pg - 1) * size).Take(size).ToListAsync(ct);
+            return TypedResults.Ok(new ApiEnvelope<object>(new Paged<SessionInfo>(
+                list.Select(s => new SessionInfo(s.Id, s.CreatedAt, s.ExpiresAt, s.Id == me.SessionId, s.Ip, s.UserAgent, s.RevokedAt)).ToList(),
+                total, pg, size)));
+        }).RequireAuthorization();
+
+        auth.MapPost("/logout-others", async (ICurrentUser me, AuthService svc, CancellationToken ct) =>
+        {
+            await svc.RevokeAllAsync(me.RequiredUserId, exceptSessionId: me.SessionId, ct);
+            return TypedResults.NoContent();
         }).RequireAuthorization();
 
         auth.MapDelete("/sessions/{id:guid}", async (Guid id, ICurrentUser me, AuthService svc, TwDbContext db, CancellationToken ct) =>

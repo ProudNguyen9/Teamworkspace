@@ -3,26 +3,27 @@ import { tw } from '../api'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  Archive, ArrowRightLeft, CalendarDays, CheckSquare, ChevronRight, Download, FileText, Inbox, KanbanSquare, Layers, List, Plus, Repeat, Settings, Square, Star, Target, Upload, X,
+  Archive, ArrowRight, ArrowRightLeft, CalendarDays, Check, CheckSquare, ChevronRight, Download, FileText, Flag, KanbanSquare, Layers, List, Plus, Repeat, Settings, Square, Star, Upload, UserRound, X,
+  ArrowUpDown, Bookmark, BookmarkPlus, ChevronDown, CircleDashed, CircleDot, Columns3, FileClock, Search, Tag, UsersRound,
 } from 'lucide-react'
 import { downloadFile } from '../lib/api'
-import { Avatar, Confirm, Dropdown, EmptyState, MenuItem, Modal, PriorityBadge, Spinner, toast } from '../components/ui'
+import { Avatar, Confirm, DateChip, Dropdown, EmptyState, MenuItem, Modal, ModalFooter, PriorityBadge, PriorityIcon, SelectChip, Spinner, StateIcon, toast } from '../components/ui'
 import { cx, fmtDate, priorityMeta, dueState, PRIORITIES } from '../lib/utils'
 import type { ItemSummary, State, Sprint } from '../lib/types'
 import { ItemPeek } from './ItemPeek'
-import { ModuleDetailDrawer } from './ModuleDetailDrawer'
+import { KanbanBoard } from './KanbanBoard'
+import { ItemCreateModal } from '../components/ItemCreateModal'
 
 // lazy-load các tab nặng — đặc biệt PagesTab kéo theo Quill/Yjs ~300kB,
 // chỉ tải khi người dùng thực sự mở tab đó thay vì chặn màn board mặc định
 const PagesTab = lazy(() => import('./PagesTab').then(m => ({ default: m.PagesTab })))
-const IntakeTab = lazy(() => import('./IntakeTab').then(m => ({ default: m.IntakeTab })))
 const ProjectSettingsTab = lazy(() => import('./ProjectSettingsTab').then(m => ({ default: m.ProjectSettingsTab })))
 const CalendarTab = lazy(() => import('./CalendarTab').then(m => ({ default: m.CalendarTab })))
 const TableTab = lazy(() => import('./TableTab').then(m => ({ default: m.TableTab })))
 const GanttTab = lazy(() => import('./GanttTab').then(m => ({ default: m.GanttTab })))
-const EpicsTab = lazy(() => import('./EpicsTab').then(m => ({ default: m.EpicsTab })))
 
-type Tab = 'kanban' | 'list' | 'table' | 'calendar' | 'gantt' | 'sprints' | 'modules' | 'epics' | 'pages' | 'intake' | 'settings'
+const TAB_KEYS = ['kanban', 'list', 'table', 'calendar', 'gantt', 'sprints', 'pages', 'settings'] as const
+type Tab = (typeof TAB_KEYS)[number]
 
 export function useProject(slug?: string, pid?: string) {
   return useQuery({
@@ -40,7 +41,9 @@ export function useProject(slug?: string, pid?: string) {
 export function ProjectPage() {
   const { slug = '', pid = '' } = useParams()
   const [params, setParams] = useSearchParams()
-  const tab = (params.get('tab') as Tab) || 'kanban'
+  // tab lạ trong URL (link cũ, intake workspace…) → về Kanban thay vì trang trắng
+  const requested = params.get('tab')
+  const tab: Tab = TAB_KEYS.includes(requested as Tab) ? (requested as Tab) : 'kanban'
   const { data: project, isLoading } = useProject(slug, pid)
   const { data: states } = useQuery({ queryKey: ['states', pid], queryFn: () => tw.getApiV1WorkspacesSlugProjectsPidStates(slug, pid), enabled: !!pid })
 
@@ -59,10 +62,7 @@ export function ProjectPage() {
     { key: 'calendar', label: 'Lịch', icon: <CalendarDays size={15} /> },
     { key: 'gantt', label: 'Timeline', icon: <ChevronRight size={15} /> },
     { key: 'sprints', label: 'Sprints', icon: <Repeat size={15} />, hidden: !project.cyclesEnabled },
-    { key: 'modules', label: 'Modules', icon: <Target size={15} />, hidden: !project.modulesEnabled },
-    { key: 'epics', label: 'Epics', icon: <Layers size={15} /> },
     { key: 'pages', label: 'Wiki', icon: <FileText size={15} />, hidden: !project.pagesEnabled },
-    { key: 'intake', label: 'Intake', icon: <Inbox size={15} />, hidden: !project.intakeEnabled },
     { key: 'settings', label: 'Cài đặt', icon: <Settings size={15} /> },
   ]
 
@@ -71,18 +71,20 @@ export function ProjectPage() {
       {/* header */}
       <div className="border-b border-app bg-surface px-3 pb-0 pt-4 sm:px-5">
         <div className="flex flex-wrap items-center gap-3">
-          <span className="flex h-9 w-9 items-center justify-center rounded-lg text-[11px] font-bold text-white" style={{ background: project.color }}>{project.key}</span>
-          <div className="min-w-0 flex-1">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[11px] font-bold text-white" style={{ background: project.color }}>{project.key}</span>
+          <div className="min-w-[150px] flex-1">
             <h1 className="truncate text-[17px] font-bold text-1">{project.name} {!!project.archivedAt && <span className="chip bg-ink-200 text-3 ml-1">Đã lưu trữ</span>}</h1>
             <div className="text-xs text-3">{project.itemCount} công việc · {project.memberCount} thành viên{project.isPrivate ? ' · Riêng tư' : ''}</div>
           </div>
-          <ImportCsvButton slug={slug!} pid={pid!} />
-          <button className="btn btn-ghost btn-sm px-2" title="Xuất CSV công việc" onClick={async () => {
-            try { await downloadFile(`/api/v1/workspaces/${slug}/projects/${pid}/export`, `${project.key}-export.csv`); toast.ok('Đã tải file CSV.') }
-            catch { toast.err('Không xuất được CSV.') }
-          }}><Download size={15} /></button>
-          <FavoriteStar slug={slug!} projectId={pid!} />
-          <ItemCreateButton slug={slug!} pid={pid!} states={states ?? []} />
+          <div className="flex shrink-0 items-center gap-1.5">
+            <ImportCsvButton slug={slug!} pid={pid!} />
+            <button className="btn btn-ghost btn-sm px-2" title="Xuất CSV công việc" onClick={async () => {
+              try { await downloadFile(`/api/v1/workspaces/${slug}/projects/${pid}/export`, `${project.key}-export.csv`); toast.ok('Đã tải file CSV.') }
+              catch { toast.err('Không xuất được CSV.') }
+            }}><Download size={15} /></button>
+            <FavoriteStar slug={slug!} projectId={pid!} />
+            <ItemCreateButton slug={slug!} pid={pid!} />
+          </div>
         </div>
         <div className="mt-3 flex gap-1 overflow-x-auto">
           {tabs.filter(t => !t.hidden).map(t => (
@@ -102,10 +104,7 @@ export function ProjectPage() {
           {tab === 'calendar' && <CalendarTab slug={slug!} pid={pid!} />}
           {tab === 'gantt' && <GanttTab slug={slug!} pid={pid!} />}
           {tab === 'sprints' && <SprintsTab slug={slug!} pid={pid!} />}
-          {tab === 'modules' && <ModulesTab slug={slug!} pid={pid!} />}
-          {tab === 'epics' && <EpicsTab slug={slug!} pid={pid!} />}
           {tab === 'pages' && <PagesTab slug={slug!} pid={pid!} />}
-          {tab === 'intake' && <IntakeTab slug={slug!} pid={pid!} />}
           {tab === 'settings' && <ProjectSettingsTab slug={slug!} pid={pid!} project={project} />}
         </Suspense>
       </div>
@@ -114,6 +113,10 @@ export function ProjectPage() {
 }
 
 // ================= items view (kanban + list) =================
+const STATE_GROUPS = [
+  { value: 'Backlog', label: 'Tồn đọng', color: '#8a93a5' }, { value: 'Unstarted', label: 'Chưa làm', color: '#5d6779' },
+  { value: 'Started', label: 'Đang làm', color: '#f5a524' }, { value: 'Completed', label: 'Hoàn thành', color: '#00a57d' }, { value: 'Cancelled', label: 'Đã hủy', color: '#e5484d' },
+]
 function ItemsView({ mode, slug, pid, states }: { mode: 'kanban' | 'list'; slug: string; pid: string; states: State[] }) {
   const nav = useNavigate()
   const [peekId, setPeekId] = useState<string | null>(null)
@@ -121,7 +124,6 @@ function ItemsView({ mode, slug, pid, states }: { mode: 'kanban' | 'list'; slug:
   const [groupBy, setGroupBy] = useState<'state' | 'priority' | 'assignee' | 'team'>('state')
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [dragId, setDragId] = useState<string | null>(null)
-  const [dragOver, setDragOver] = useState<string | null>(null)
   const { data: views, refetch: refetchViews } = useQuery({
     queryKey: ['views', pid],
     queryFn: () => tw.getApiV1WorkspacesSlugProjectsPidViews(slug, pid),
@@ -183,7 +185,7 @@ function ItemsView({ mode, slug, pid, states }: { mode: 'kanban' | 'list'; slug:
         items: items.filter(i => !i.teamId).sort((a, b) => a.sortOrder - b.sortOrder),
       }, ...teamCols]
     }
-    return states.map(s => ({ id: s.id, name: s.name, color: s.color, groupKey: s.id, kind: 'state' as const, items: byState.get(s.id) ?? [] }))
+    return states.map(s => ({ id: s.id, name: s.name, color: s.color, groupKey: s.id, kind: 'state' as const, group: s.group, items: byState.get(s.id) ?? [] }))
   }, [groupBy, states, byState, items, projectMembers, teams])
 
   async function move(itemId: string, stateId: string, sortOrder?: number) {
@@ -217,7 +219,7 @@ function ItemsView({ mode, slug, pid, states }: { mode: 'kanban' | 'list'; slug:
         refetch()
       } catch { toast.err('Không đổi được team.') }
     }
-    setDragId(null); setDragOver(null)
+    setDragId(null)
   }
 
   async function bulk(action: string, value?: string) {
@@ -230,77 +232,79 @@ function ItemsView({ mode, slug, pid, states }: { mode: 'kanban' | 'list'; slug:
     } catch { toast.err('Thao tác hàng loạt thất bại.') }
   }
 
+  async function saveView() {
+    const name = prompt('Tên view cho bộ lọc hiện tại:')
+    if (!name?.trim()) return
+    try {
+      await tw.postApiV1WorkspacesSlugProjectsPidViews(slug, pid, { name: name.trim(), filtersJson: JSON.stringify(filter), displayJson: '{}', isShared: true })
+      refetchViews()
+      toast.ok('Đã lưu view.')
+    } catch { toast.err('Không lưu được view.') }
+  }
+
   const openItem = (id: string) => setPeekId(id)
 
   return (
     <div className="flex h-full flex-col">
       {/* filter bar */}
-      <div className="flex items-center gap-2 border-b border-app bg-surface px-4 py-2">
-        <input className="input max-w-56 py-1.5 text-[13px]" placeholder="Lọc theo tiêu đề…" value={filter.q}
-          onChange={e => setFilter(f => ({ ...f, q: e.target.value }))} />
-        <select className="input w-auto py-1.5 text-[13px]" value={filter.priority} onChange={e => setFilter(f => ({ ...f, priority: e.target.value }))}>
-          <option value="">Mọi độ ưu tiên</option>
-          {['Urgent', 'High', 'Medium', 'Low', 'None'].map(p => <option key={p} value={p}>{priorityMeta(p).label}</option>)}
-        </select>
-        <select className="input w-auto py-1.5 text-[13px]" value={filter.labelId} onChange={e => setFilter(f => ({ ...f, labelId: e.target.value }))} title="Lọc theo nhãn">
-          <option value="">Mọi nhãn</option>
-          {(filterLabels ?? []).map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
-        </select>
+      <div className="flex flex-wrap items-center gap-0.5 border-b border-app bg-surface px-4 py-2">
+        <label className="relative flex h-8 w-40 items-center">
+          <Search size={14} className="pointer-events-none absolute left-2.5 text-3" />
+          <input className="no-focus-ring h-8 w-full rounded-md border border-app bg-surface pl-8 pr-7 text-[13px] text-1 outline-none transition-colors placeholder:text-3 hover:border-ink-300 focus:border-dntu-600 focus:shadow-[0_0_0_3px_color-mix(in_srgb,#ab1f24_12%,transparent)] dark:hover:border-ink-600"
+            placeholder="Lọc theo tiêu đề…" value={filter.q} onChange={e => setFilter(f => ({ ...f, q: e.target.value }))} />
+          {filter.q && <button type="button" aria-label="Xóa tìm kiếm" className="absolute right-1.5 rounded p-0.5 text-3 hover:text-1" onClick={() => setFilter(f => ({ ...f, q: '' }))}><X size={13} /></button>}
+        </label>
+        <SelectChip icon={<Flag size={14} />} label="Ưu tiên" allLabel="Mọi độ ưu tiên" value={filter.priority} onChange={v => setFilter(f => ({ ...f, priority: v }))}
+          options={['Urgent', 'High', 'Medium', 'Low', 'None'].map(p => ({ value: p, label: priorityMeta(p).label, icon: <PriorityIcon value={p} /> }))} />
+        <SelectChip icon={<Tag size={14} />} label="Nhãn" allLabel="Mọi nhãn" value={filter.labelId} onChange={v => setFilter(f => ({ ...f, labelId: v }))}
+          options={(filterLabels ?? []).map(l => ({ value: l.id, label: l.name, icon: <span className="h-2.5 w-2.5 rounded-full" style={{ background: l.color }} /> }))} />
         {!!teams?.length && (
-          <select className="input w-auto py-1.5 text-[13px]" value={filter.teamId} onChange={e => setFilter(f => ({ ...f, teamId: e.target.value }))} title="Lọc theo team">
-            <option value="">Mọi team</option>
-            {teams.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
-          </select>
+          <SelectChip icon={<UsersRound size={14} />} label="Team" allLabel="Mọi team" value={filter.teamId} onChange={v => setFilter(f => ({ ...f, teamId: v }))}
+            options={teams.map(t => ({ value: t.id, label: t.name, icon: <span className="h-2.5 w-2.5 rounded-full" style={{ background: t.color }} /> }))} />
         )}
-        <select className="input w-auto py-1.5 text-[13px]" value={filter.stateGroup} onChange={e => setFilter(f => ({ ...f, stateGroup: e.target.value }))}>
-          <option value="">Mọi nhóm trạng thái</option>
-          <option value="Backlog">Tồn đọng</option><option value="Unstarted">Chưa làm</option>
-          <option value="Started">Đang làm</option><option value="Completed">Hoàn thành</option><option value="Cancelled">Đã hủy</option>
-        </select>
+        <SelectChip icon={<CircleDashed size={14} />} label="Trạng thái" allLabel="Mọi nhóm trạng thái" value={filter.stateGroup} onChange={v => setFilter(f => ({ ...f, stateGroup: v }))}
+          options={STATE_GROUPS.map(g => ({ value: g.value, label: g.label, icon: <StateIcon group={g.value} color={g.color} size={14} /> }))} />
         {mode === 'list' && (
-          <select className="input w-auto py-1.5 text-[13px]" value={filter.sort} onChange={e => setFilter(f => ({ ...f, sort: e.target.value }))} title="Sắp xếp theo">
-            <option value="created">Mới tạo trước</option>
-            <option value="updated">Mới cập nhật</option>
-            <option value="due">Hạn gần nhất</option>
-            <option value="priority">Ưu tiên cao</option>
-            <option value="title">Tên A-Z</option>
-          </select>
+          <SelectChip icon={<ArrowUpDown size={14} />} label="Sắp xếp" value={filter.sort} onChange={v => setFilter(f => ({ ...f, sort: v }))}
+            options={[{ value: 'created', label: 'Mới tạo trước' }, { value: 'updated', label: 'Mới cập nhật' }, { value: 'due', label: 'Hạn gần nhất' }, { value: 'priority', label: 'Ưu tiên cao' }, { value: 'title', label: 'Tên A-Z' }]} />
         )}
         {mode === 'kanban' && (
-          <select className="input w-auto py-1.5 text-[13px]" value={groupBy} onChange={e => setGroupBy(e.target.value as 'state' | 'priority' | 'assignee' | 'team')} title="Nhóm cột theo">
-            <option value="state">Nhóm: trạng thái</option>
-            <option value="priority">Nhóm: độ ưu tiên</option>
-            <option value="assignee">Nhóm: người thực hiện</option>
-            {!!teams?.length && <option value="team">Nhóm: team</option>}
-          </select>
+          <SelectChip icon={<Columns3 size={14} />} label="Nhóm cột" title="Nhóm cột theo" value={groupBy} onChange={setGroupBy}
+            options={[
+              { value: 'state' as const, label: 'Trạng thái', icon: <CircleDot size={14} className="text-3" /> },
+              { value: 'priority' as const, label: 'Độ ưu tiên', icon: <Flag size={14} className="text-3" /> },
+              { value: 'assignee' as const, label: 'Người thực hiện', icon: <UserRound size={14} className="text-3" /> },
+              ...(teams?.length ? [{ value: 'team' as const, label: 'Team', icon: <UsersRound size={14} className="text-3" /> }] : []),
+            ]} />
         )}
-        {(filter.q || filter.priority || filter.stateGroup || filter.labelId || filter.teamId) && (
-          <button className="btn btn-ghost btn-sm px-2 text-xs" title="Xóa bộ lọc" onClick={() => setFilter(f => ({ ...f, q: '', priority: '', stateGroup: '', labelId: '', teamId: '', drafts: false }))}>Xóa lọc</button>
+        <button type="button" title="Chỉ hiện bản nháp chưa xuất bản" aria-pressed={filter.drafts} onClick={() => setFilter(f => ({ ...f, drafts: !f.drafts }))}
+          className={cx('inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-[13px] transition-colors',
+            filter.drafts ? 'bg-dntu-50 font-semibold text-dntu-700 dark:bg-dntu-950 dark:text-dntu-200' : 'text-2 hover:bg-app hover:text-1')}>
+          <FileClock size={14} className={filter.drafts ? '' : 'text-3'} /> Bản nháp
+        </button>
+        {(filter.q || filter.priority || filter.stateGroup || filter.labelId || filter.teamId || filter.drafts) && (
+          <button type="button" className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-[12.5px] font-medium text-dntu-600 transition-colors hover:bg-dntu-50 dark:hover:bg-dntu-950" title="Xóa bộ lọc"
+            onClick={() => setFilter(f => ({ ...f, q: '', priority: '', stateGroup: '', labelId: '', teamId: '', drafts: false }))}><X size={13} /> Xóa lọc</button>
         )}
-        <Dropdown trigger={<button className="btn btn-ghost btn-sm px-2 text-xs">Views</button>}>
-          {close => <>
-            {(views ?? []).map(v => (
-              <MenuItem key={v.id} label={v.name} onClick={() => {
-                close()
-                try { setFilter(f => ({ ...f, ...JSON.parse(v.filtersJson || '{}') })) } catch { /* ignore */ }
-              }} />
-            ))}
-            {!(views ?? []).length && <div className="px-2.5 py-2 text-xs text-3">Chưa có view nào</div>}
-          </>}
-        </Dropdown>
-        <button className="btn btn-ghost btn-sm px-2 text-xs" onClick={async () => {
-          const name = prompt('Tên view cho bộ lọc hiện tại:')
-          if (!name?.trim()) return
-          try {
-            await tw.postApiV1WorkspacesSlugProjectsPidViews(slug, pid, { name: name.trim(), filtersJson: JSON.stringify(filter), displayJson: '{}', isShared: true })
-            refetchViews()
-            toast.ok('Đã lưu view.')
-          } catch { toast.err('Không lưu được view.') }
-        }}>+ Lưu view</button>
-        <label className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-2" title="Chỉ hiện bản nháp chưa xuất bản">
-          <input type="checkbox" className="h-3.5 w-3.5 accent-dntu-600" checked={filter.drafts} onChange={e => setFilter(f => ({ ...f, drafts: e.target.checked }))} />
-          Bản nháp
-        </label>
+        <div className="flex items-center">
+          <div className="mx-1 h-4 w-px bg-[var(--tw-border)] opacity-80" />
+          <Dropdown width={240} trigger={
+            <button type="button" className="inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-[13px] text-2 transition-colors hover:bg-app hover:text-1">
+              <Bookmark size={14} className="text-3" /> View đã lưu <ChevronDown size={13} className="opacity-60" />
+            </button>}>
+            {close => <>
+              <MenuItem label="Lưu view hiện tại" icon={<BookmarkPlus size={14} />} onClick={() => { close(); void saveView() }} />
+              <div className="my-1 border-t border-app" />
+              {(views ?? []).map(v => (
+                <MenuItem key={v.id} label={v.name} icon={<Bookmark size={14} />} onClick={() => {
+                  close()
+                  try { setFilter(f => ({ ...f, ...JSON.parse(v.filtersJson || '{}') })) } catch { /* ignore */ }
+                }} />
+              ))}
+              {!(views ?? []).length && <div className="px-2.5 py-2 text-[12.5px] text-3">Chưa có view nào — chọn “Lưu view hiện tại” để lưu bộ lọc.</div>}
+            </>}
+          </Dropdown>
+        </div>
         <div className="flex-1" />
         {mode === 'list' && selected.size > 0 && (
           <div className="anim-fade flex items-center gap-2">
@@ -312,38 +316,20 @@ function ItemsView({ mode, slug, pid, states }: { mode: 'kanban' | 'list'; slug:
             <button className="btn btn-outline btn-sm text-dntu-600" onClick={() => bulk('delete')}>Xóa</button>
           </div>
         )}
-        <span className="text-xs text-3">{data?.total ?? 0} công việc</span>
+        <span className="whitespace-nowrap text-xs tabular-nums text-3">{data?.total ?? 0} công việc</span>
       </div>
 
       {/* kanban */}
       {mode === 'kanban' && (
-        <div className="flex h-full gap-3 overflow-x-auto p-4">
-          {columns.map(col => {
-            return (
-              <div key={col.id}
-                className={cx('kanban-col flex w-72 shrink-0 flex-col rounded-xl border border-transparent transition-colors', dragOver === col.id && 'border-dntu-400 bg-dntu-50/50 dark:bg-dntu-950/30')}
-                onDragOver={e => { e.preventDefault(); setDragOver(col.id) }} onDragLeave={() => setDragOver(null)} onDrop={() => onDrop(col)}>
-                <div className="flex items-center gap-2 px-3 pb-1.5 pt-3">
-                  <span className="h-2.5 w-2.5 rounded-full" style={{ background: col.color }} />
-                  <span className="text-[13px] font-bold text-1">{col.name}</span>
-                  <span className="rounded-full bg-surface px-1.5 text-[11px] font-semibold text-3">{col.items.length}</span>
-                  <div className="flex-1" />
-                  {col.kind === 'state' && <QuickAdd slug={slug} pid={pid} stateId={col.groupKey} onDone={refetch} />}
-                </div>
-                <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-2">
-                  {col.items.map(i => <KanbanCard key={i.id} item={i} onOpen={() => openItem(i.id)} dragId={dragId} setDragId={setDragId} />)}
-                  {!col.items.length && <div className="rounded-lg border border-dashed border-app py-6 text-center text-xs text-3">Kéo công việc vào đây</div>}
-                </div>
-              </div>
-            )
-          })}
+        <div className="min-h-0 flex-1">
+          <KanbanBoard slug={slug} pid={pid} columns={columns} dragId={dragId} setDragId={setDragId} onDrop={onDrop} onOpen={openItem} onCreated={refetch} />
         </div>
       )}
 
       {/* list */}
       {mode === 'list' && (
-        <div className="h-full overflow-y-auto">
-          <table className="w-full text-left text-[13px]">
+        <div className="h-full overflow-auto">
+          <table className="w-full min-w-[720px] text-left text-[13px]">
             <thead className="sticky top-0 z-10 bg-surface">
               <tr className="border-b border-app text-xs text-3">
                 <th className="w-8 px-3 py-2"><button onClick={() => setSelected(sel => sel.size === items.length ? new Set() : new Set(items.map(i => i.id)))}><CheckSquare size={14} /></button></th>
@@ -392,56 +378,8 @@ function ItemsView({ mode, slug, pid, states }: { mode: 'kanban' | 'list'; slug:
   )
 }
 
-function KanbanCard({ item, onOpen, dragId, setDragId }: { item: ItemSummary; onOpen: () => void; dragId: string | null; setDragId: (id: string | null) => void }) {
-  const due = dueState(item.dueDate, item.stateGroup === 'Completed')
-  return (
-    <div draggable onDragStart={() => setDragId(item.id)} onDragEnd={() => setDragId(null)} onClick={onOpen}
-      className={cx('card cursor-pointer px-3 py-2.5 transition-all hover:border-ink-400 active:cursor-grabbing', dragId === item.id && 'opacity-40')}>
-      <div className="font-mono text-[10px] text-3">{item.key}</div>
-      <div className="mt-0.5 flex items-start justify-between gap-2">
-        <span className="min-w-0 flex-1 text-[13px] font-medium leading-snug text-1">{item.title}</span>
-      </div>
-      <div className="mt-2 flex flex-wrap items-center gap-1.5">
-        <PriorityBadge value={item.priority} />
-        {item.kindName && <span className="chip bg-ink-100 text-2 dark:bg-ink-800">{item.kindName}</span>}
-        {item.teamName && <span className="chip" style={{ background: (item.teamColor ?? '#9ca3af') + '1c', color: item.teamColor ?? '#9ca3af' }}>{item.teamName}</span>}
-        {item.labels.slice(0, 2).map(l => <span key={l.id} className="chip" style={{ background: l.color + '1c', color: l.color }}>{l.name}</span>)}
-        <div className="flex-1" />
-        {item.dueDate && <span className={cx('text-[10.5px] font-medium', due === 'over' ? 'text-dntu-600' : due === 'soon' ? 'text-[#e8833a]' : 'text-3')}>{fmtDate(item.dueDate)}</span>}
-        <div className="flex -space-x-1.5">
-          {item.assignees.slice(0, 2).map(a => <Avatar key={a.id} name={a.displayName} src={a.avatarUrl} size={20} />)}
-        </div>
-      </div>
-    </div>
-  )
-}
-
-function QuickAdd({ slug, pid, stateId, onDone }: { slug: string; pid: string; stateId: string; onDone: () => void }) {
+function ItemCreateButton({ slug, pid }: { slug: string; pid: string }) {
   const [open, setOpen] = useState(false)
-  const [title, setTitle] = useState('')
-  async function submit(e: FormEvent) {
-    e.preventDefault()
-    if (!title.trim()) return
-    try {
-      await tw.postApiV1WorkspacesSlugProjectsPidItems(slug, pid, { title: title.trim(), stateId })
-      setTitle(''); setOpen(false); onDone()
-    } catch { toast.err('Không tạo được công việc.') }
-  }
-  if (!open) return <button className="rounded p-0.5 text-3 hover:bg-surface hover:text-1" onClick={() => setOpen(true)}><Plus size={14} /></button>
-  return (
-    <form onSubmit={submit} className="absolute z-20 mt-6 w-56" onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOpen(false) }}>
-      <div className="card anim-pop p-2 shadow-xl">
-        <input autoFocus className="input py-1.5 text-xs" placeholder="Tên công việc…" value={title} onChange={e => setTitle(e.target.value)}
-          onKeyDown={e => { if (e.key === 'Escape') setOpen(false) }} />
-        <button className="btn btn-primary btn-sm mt-1.5 w-full">Thêm nhanh</button>
-      </div>
-    </form>
-  )
-}
-
-function ItemCreateButton({ slug, pid, states }: { slug: string; pid: string; states: State[] }) {
-  const [open, setOpen] = useState(false)
-  const qclient = useQueryClient()
 
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
@@ -449,92 +387,22 @@ function ItemCreateButton({ slug, pid, states }: { slug: string; pid: string; st
       const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)
       if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'c') { e.preventDefault(); setOpen(true) }
     }
+    const open = () => setOpen(true)
     window.addEventListener('keydown', h)
-    return () => window.removeEventListener('keydown', h)
+    window.addEventListener('tw:create-item', open)
+    return () => { window.removeEventListener('keydown', h); window.removeEventListener('tw:create-item', open) }
   }, [])
-  const [title, setTitle] = useState('')
-  const [description, setDescription] = useState('')
-  const [stateId, setStateId] = useState('')
-  const [kindId, setKindId] = useState('')
-  const [priority, setPriority] = useState('None')
-  const [dueDate, setDueDate] = useState('')
-  const { data: labels } = useQuery({ queryKey: ['labels', pid], queryFn: () => tw.getApiV1WorkspacesSlugProjectsPidLabels(slug, pid) })
-  const { data: kinds } = useQuery({ queryKey: ['kinds', pid], queryFn: () => tw.getApiV1WorkspacesSlugProjectsPidKinds(slug, pid) })
-  const [labelIds, setLabelIds] = useState<string[]>([])
-  const [isDraft, setIsDraft] = useState(false)
-
-  async function submit(e: FormEvent) {
-    e.preventDefault()
-    try {
-      await tw.postApiV1WorkspacesSlugProjectsPidItems(slug, pid, {
-        title: title.trim(), stateId: stateId || undefined, kindId: kindId || undefined, priority,
-        dueDate: dueDate || undefined, descriptionHtml: description ? `<p>${description.replace(/\n/g, '<br/>')}</p>` : undefined,
-        labelIds, isDraft,
-      })
-      toast.ok('Đã tạo công việc.')
-      setTitle(''); setDescription(''); setKindId(''); setPriority('None'); setDueDate(''); setLabelIds([]); setIsDraft(false)
-      setOpen(false)
-      qclient.invalidateQueries({ queryKey: ['items', pid] })
-    } catch { toast.err('Không tạo được công việc.') }
-  }
+  const [params, setParams] = useSearchParams()
+  useEffect(() => {
+    if (params.get('new') !== '1') return
+    setOpen(true)
+    setParams(p => { p.delete('new'); return p }, { replace: true })
+  }, [params]) // eslint-disable-line
 
   return (
     <>
       <button className="btn btn-primary btn-sm" onClick={() => setOpen(true)} title="Phím tắt: C"><Plus size={14} /> Công việc mới</button>
-      <Modal open={open} onClose={() => setOpen(false)} title="Công việc mới" wide>
-        <form onSubmit={submit} className="space-y-4">
-          <input className="input text-[15px] font-medium" placeholder="Tên công việc — ví dụ: Thiết kế trang đăng nhập" value={title} onChange={e => setTitle(e.target.value)} required autoFocus />
-          <textarea className="input" rows={4} placeholder="Mô tả chi tiết (không bắt buộc)…" value={description} onChange={e => setDescription(e.target.value)} />
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <label className="block">
-              <span className="mb-1 block text-xs font-medium text-2">Trạng thái</span>
-              <select className="input py-2 text-[13px]" value={stateId} onChange={e => setStateId(e.target.value)}>
-                <option value="">Mặc định</option>
-                {states.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-              </select>
-            </label>
-            <label className="block">
-              <span className="mb-1 block text-xs font-medium text-2">Loại</span>
-              <select className="input py-2 text-[13px]" value={kindId} onChange={e => setKindId(e.target.value)}>
-                <option value="">Mặc định</option>
-                {(kinds ?? []).map(k => <option key={k.id} value={k.id}>{k.name}</option>)}
-              </select>
-            </label>
-            <label className="block">
-              <span className="mb-1 block text-xs font-medium text-2">Ưu tiên</span>
-              <select className="input py-2 text-[13px]" value={priority} onChange={e => setPriority(e.target.value)}>
-                {['None', 'Low', 'Medium', 'High', 'Urgent'].map(p => <option key={p} value={p}>{priorityMeta(p).label}</option>)}
-              </select>
-            </label>
-            <label className="block">
-              <span className="mb-1 block text-xs font-medium text-2">Hạn hoàn thành</span>
-              <input type="date" className="input py-2 text-[13px]" value={dueDate} onChange={e => setDueDate(e.target.value)} />
-            </label>
-          </div>
-          {!!labels?.length && (
-            <div>
-              <span className="mb-1.5 block text-xs font-medium text-2">Nhãn</span>
-              <div className="flex flex-wrap gap-1.5">
-                {labels.map(l => (
-                  <button type="button" key={l.id} onClick={() => setLabelIds(ids => ids.includes(l.id) ? ids.filter(x => x !== l.id) : [...ids, l.id])}
-                    className={cx('chip border transition-all', labelIds.includes(l.id) ? 'border-current' : 'border-transparent opacity-60 hover:opacity-100')}
-                    style={{ background: l.color + '1c', color: l.color }}>
-                    {l.name}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-          <label className="flex cursor-pointer items-center gap-2 text-[13px] text-2">
-            <input type="checkbox" className="h-4 w-4 accent-dntu-600" checked={isDraft} onChange={e => setIsDraft(e.target.checked)} />
-            Lưu làm bản nháp — chưa hiện trong backlog chính
-          </label>
-          <div className="flex justify-end gap-2 border-t border-app pt-4">
-            <button type="button" className="btn btn-outline" onClick={() => setOpen(false)}>Hủy</button>
-            <button className="btn btn-primary" disabled={!title.trim()}>Tạo công việc</button>
-          </div>
-        </form>
-      </Modal>
+      <ItemCreateModal open={open} onClose={() => setOpen(false)} slug={slug} projectId={pid} />
     </>
   )
 }
@@ -579,17 +447,17 @@ function SprintsTab({ slug, pid }: { slug: string; pid: string }) {
           const pct = s.totalItems ? Math.round(s.doneItems * 100 / s.totalItems) : 0
           return (
             <div key={s.id} className="card p-4">
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
                 <button onClick={() => setExpanded(x => x === s.id ? null : s.id)}><ChevronRight size={15} className={cx('text-3 transition-transform', expanded === s.id && 'rotate-90')} /></button>
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="text-[14px] font-bold text-1">{s.name}</span>
-                    <span className="chip" style={{ background: color[st] + '1c', color: color[st] }}>{label[st]}</span>
+                    <span className="chip shrink-0 whitespace-nowrap" style={{ background: color[st] + '1c', color: color[st] }}>{label[st]}</span>
                 <SprintTransfer slug={slug} pid={pid} sprint={s} sprints={sprints ?? []} onDone={refetch} />
                   </div>
                   <div className="mt-0.5 text-xs text-3">{fmtDate(s.startDate)} → {fmtDate(s.endDate)} · {s.doneItems}/{s.totalItems} hoàn thành</div>
                 </div>
-                <div className="w-36">
+                <div className="w-full sm:w-36">
                   <div className="h-2 overflow-hidden rounded-full bg-ink-100 dark:bg-ink-800">
                     <div className="h-full rounded-full bg-mint-500 transition-all" style={{ width: pct + '%' }} />
                   </div>
@@ -615,18 +483,20 @@ function SprintsTab({ slug, pid }: { slug: string; pid: string }) {
         })}
       </div>
 
-      <Modal open={open} onClose={() => setOpen(false)} title="Sprint mới">
-        <form onSubmit={create} className="space-y-4">
-          <input className="input" placeholder="Tên sprint — ví dụ: Sprint tuần 1" value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} required autoFocus />
-          <div className="grid grid-cols-2 gap-3">
-            <label className="block"><span className="mb-1 block text-xs font-medium text-2">Bắt đầu</span>
-              <input type="date" className="input" value={form.startDate} onChange={e => setForm(f => ({ ...f, startDate: e.target.value }))} /></label>
-            <label className="block"><span className="mb-1 block text-xs font-medium text-2">Kết thúc</span>
-              <input type="date" className="input" value={form.endDate} onChange={e => setForm(f => ({ ...f, endDate: e.target.value }))} /></label>
+      <Modal open={open} onClose={() => setOpen(false)} title="Sprint mới" lead={<span className="flex h-7 w-7 items-center justify-center rounded-md bg-dntu-50 text-dntu-600 dark:bg-dntu-950 dark:text-dntu-200"><Layers size={15} /></span>}>
+        <form onSubmit={create}>
+          <input className="input h-10 text-[14.5px] font-medium" placeholder="Tên sprint — ví dụ: Sprint 3 · Hoàn thiện báo cáo giữa kỳ" value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} required autoFocus />
+          <textarea className="input mt-3 min-h-[84px] resize-y text-[14px]" placeholder="Mục tiêu sprint — nhóm cam kết hoàn thành gì khi kết thúc?" value={form.description} onChange={e => setForm(f => ({ ...f, description: e.target.value }))} />
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <DateChip variant="outline" icon={<CalendarDays size={13} className="text-3" />} placeholder="Ngày bắt đầu" value={form.startDate || null} onChange={v => setForm(f => ({ ...f, startDate: v ?? '' }))} />
+            <ArrowRight size={13} className="text-3" />
+            <DateChip variant="outline" icon={<CalendarDays size={13} className="text-3" />} placeholder="Ngày kết thúc" min={form.startDate || undefined} value={form.endDate || null} onChange={v => setForm(f => ({ ...f, endDate: v ?? '' }))} />
+            {sprintSpan(form.startDate, form.endDate)}
           </div>
-          <textarea className="input" rows={2} placeholder="Mục tiêu sprint…" value={form.description} onChange={e => setForm(f => ({ ...f, description: e.target.value }))} />
-          <div className="flex justify-end gap-2"><button type="button" className="btn btn-outline" onClick={() => setOpen(false)}>Hủy</button>
-            <button className="btn btn-primary" disabled={!form.name.trim()}>Tạo sprint</button></div>
+          <ModalFooter left={<span className="text-[12px] text-3">Sprint 1–2 tuần là vừa cho nhóm đồ án.</span>}>
+            <button type="button" className="btn btn-outline" onClick={() => setOpen(false)}>Hủy</button>
+            <button className="btn btn-primary" disabled={!form.name.trim() || (!!form.startDate && !!form.endDate && form.endDate < form.startDate)}>Tạo sprint</button>
+          </ModalFooter>
         </form>
       </Modal>
     </div>
@@ -725,70 +595,6 @@ function SprintItems({ slug, pid, sprintId }: { slug: string; pid: string; sprin
   )
 }
 
-// ================= modules =================
-function ModulesTab({ slug, pid }: { slug: string; pid: string }) {
-  const { data: modules, refetch } = useQuery({ queryKey: ['modules', pid], queryFn: () => tw.getApiV1WorkspacesSlugProjectsPidModules(slug, pid) })
-  const [open, setOpen] = useState(false)
-  const [name, setName] = useState('')
-  const [selectedModuleId, setSelectedModuleId] = useState<string | null>(null)
-  const statusColor: Record<string, string> = { Backlog: '#8a93a5', Planned: '#5d9cec', InProgress: '#f5a524', Paused: '#e8833a', Completed: '#00a57d', Cancelled: '#e5484d' }
-  const statusLabel: Record<string, string> = { Backlog: 'Tồn đọng', Planned: 'Đã lên kế hoạch', InProgress: 'Đang làm', Paused: 'Tạm dừng', Completed: 'Hoàn thành', Cancelled: 'Đã hủy' }
-
-  async function create(e: FormEvent) {
-    e.preventDefault()
-    await tw.postApiV1WorkspacesSlugProjectsPidModules(slug, pid, { name: name.trim() })
-    toast.ok('Đã tạo module.')
-    setName(''); setOpen(false); refetch()
-  }
-
-  return (
-    <div className="h-full overflow-y-auto p-5">
-      <div className="mb-4 flex items-center justify-between">
-        <h2 className="text-[15px] font-bold text-1">Modules — nhóm tính năng/mốc lớn</h2>
-        <button className="btn btn-primary btn-sm" onClick={() => setOpen(true)}><Plus size={14} /> Module mới</button>
-      </div>
-      {!modules?.length && <EmptyState title="Chưa có module" hint="Module nhóm các công việc theo tính năng lớn — ví dụ: Xác thực, Báo cáo, API công khai." />}
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        {modules?.map(m => {
-          const pct = m.totalItems ? Math.round(m.doneItems * 100 / m.totalItems) : 0
-          return (
-            <div key={m.id} className="card cursor-pointer p-4 transition-shadow hover:shadow-md" onClick={() => setSelectedModuleId(m.id)}>
-              <div className="flex items-center justify-between">
-                <span className="text-[14px] font-bold text-1">{m.name}</span>
-                <span className="chip" style={{ background: (statusColor[m.status] ?? '#8a93a5') + '1c', color: statusColor[m.status] }}>{statusLabel[m.status] ?? m.status}</span>
-              </div>
-              {m.description && <p className="mt-1.5 line-clamp-2 text-xs text-2">{m.description}</p>}
-              <div className="mt-3 h-2 overflow-hidden rounded-full bg-ink-100 dark:bg-ink-800">
-                <div className="h-full bg-mint-500" style={{ width: pct + '%' }} />
-              </div>
-              <div className="mt-1.5 flex justify-between text-[11px] text-3">
-                <span>{m.doneItems}/{m.totalItems} việc</span>
-                {m.targetDate && <span>Hạn {fmtDate(m.targetDate)}</span>}
-              </div>
-              <div className="mt-3 flex gap-1.5" onClick={e => e.stopPropagation()}>
-                <select className="input py-1 text-xs" value={m.status} onChange={async e => { await tw.patchApiV1WorkspacesSlugProjectsPidModulesMid(slug, pid, m.id, { status: e.target.value }); refetch() }}>
-                  {Object.keys(statusLabel).map(s => <option key={s} value={s}>{statusLabel[s]}</option>)}
-                </select>
-                <button className="btn btn-ghost btn-sm px-1.5 text-dntu-600" onClick={async () => { await tw.deleteApiV1WorkspacesSlugProjectsPidModulesMid(slug, pid, m.id); refetch() }}><X size={13} /></button>
-              </div>
-            </div>
-          )
-        })}
-      </div>
-      {selectedModuleId && modules?.find(m => m.id === selectedModuleId) && (
-        <ModuleDetailDrawer slug={slug} pid={pid} module={modules.find(m => m.id === selectedModuleId)!} onClose={() => setSelectedModuleId(null)} />
-      )}
-      <Modal open={open} onClose={() => setOpen(false)} title="Module mới">
-        <form onSubmit={create} className="space-y-4">
-          <input className="input" placeholder="Tên module — ví dụ: Xác thực & phân quyền" value={name} onChange={e => setName(e.target.value)} required autoFocus />
-          <div className="flex justify-end gap-2"><button type="button" className="btn btn-outline" onClick={() => setOpen(false)}>Hủy</button>
-            <button className="btn btn-primary" disabled={!name.trim()}>Tạo module</button></div>
-        </form>
-      </Modal>
-    </div>
-  )
-}
-
 export { Confirm }
 
 
@@ -826,25 +632,46 @@ function ImportCsvButton({ slug, pid }: { slug: string; pid: string }) {
   return (
     <>
       <button className="btn btn-ghost btn-sm px-2" title="Nhập CSV công việc" onClick={() => setOpen(true)}><Upload size={15} /></button>
-      <Modal open={open} onClose={() => { setOpen(false); setResult(null) }} title="Nhập công việc từ CSV">
-        <div className="space-y-3">
-          <p className="text-xs text-2">
-            Mỗi dòng một công việc: <code className="rounded bg-ink-100 px-1 dark:bg-ink-800">tiêu đề,trạng thái,ưu tiên,bắt đầu,hạn</code> — chỉ tiêu đề là bắt buộc.
-            Tương thích file CSV xuất từ project khác.
-          </p>
-          <input type="file" accept=".csv,text/csv" className="text-xs text-2" onChange={pickFile} />
-          <textarea className="input min-h-32 font-mono text-[11px]" placeholder={'Viết thiết kế CSDL,Đang làm,High,2026-01-05,2026-01-20\nLàm slide báo cáo,,Medium,,2026-01-25'} value={csv} onChange={e => setCsv(e.target.value)} />
+      <Modal open={open} onClose={() => { setOpen(false); setResult(null) }} size="lg" title="Nhập công việc từ CSV"
+        description="Tạo nhiều công việc một lúc từ bảng tính. Tương thích file CSV xuất từ project khác.">
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-3">
+            Thứ tự cột:
+            {['tiêu đề*', 'trạng thái', 'ưu tiên', 'bắt đầu', 'hạn'].map((c, i) => (
+              <span key={c} className="inline-flex items-center gap-1.5">
+                {i > 0 && <span className="text-ink-300">,</span>}
+                <code className={cx('rounded border px-1.5 py-px font-mono text-[11.5px]', i === 0 ? 'border-dntu-200 bg-dntu-50 text-dntu-700 dark:border-dntu-900 dark:bg-dntu-950 dark:text-dntu-200' : 'border-app bg-app text-2')}>{c}</code>
+              </span>
+            ))}
+          </div>
+
+          <label className={cx('flex cursor-pointer items-center gap-3 rounded-lg border border-dashed px-4 py-3.5 transition-colors hover:border-dntu-400 hover:bg-app', csv ? 'border-mint-500/60' : 'border-ink-300 dark:border-ink-600')}>
+            <span className={cx('flex h-9 w-9 shrink-0 items-center justify-center rounded-md', csv ? 'bg-mint-50 text-mint-700 dark:bg-mint-500/15 dark:text-mint-100' : 'bg-app text-2')}>{csv ? <Check size={17} /> : <Upload size={17} />}</span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-[13.5px] font-medium text-1">{csv ? `Đã nạp ${csvRows(csv)} dòng` : 'Chọn file .csv từ máy'}</span>
+              <span className="block text-[12px] text-3">{csv ? 'Kiểm tra lại nội dung bên dưới trước khi nhập' : 'hoặc dán nội dung trực tiếp vào ô bên dưới'}</span>
+            </span>
+            <input type="file" accept=".csv,text/csv" className="hidden" onChange={pickFile} />
+          </label>
+
+          <textarea className="input min-h-36 resize-y font-mono text-[12px] leading-relaxed" spellCheck={false}
+            placeholder={'Viết thiết kế CSDL,Đang làm,High,2026-01-05,2026-01-20\nLàm slide báo cáo,,Medium,,2026-01-25'} value={csv} onChange={e => setCsv(e.target.value)} />
+
           {result && (
-            <div className="rounded-lg border border-app p-2 text-xs">
-              <span className="font-semibold text-mint-600">Đã tạo {result.created} công việc.</span>
-              {result.errors.map((er, i) => <div key={i} className="mt-0.5 text-dntu-600">{er}</div>)}
+            <div className={cx('rounded-lg border px-3.5 py-3 text-[13px]', result.errors.length ? 'border-amber-200 bg-amber-50 dark:border-amber-500/30 dark:bg-amber-500/10' : 'border-mint-500/40 bg-mint-50 dark:bg-mint-500/10')}>
+              <div className="flex items-center gap-2 font-medium text-1"><Check size={15} className="text-mint-600" /> Đã tạo {result.created} công việc{result.errors.length ? `, ${result.errors.length} dòng lỗi` : ''}</div>
+              {!!result.errors.length && (
+                <ul className="mt-2 max-h-28 space-y-1 overflow-y-auto pl-6 text-[12.5px] text-amber-800 dark:text-amber-100">
+                  {result.errors.map((er, i) => <li key={i} className="list-disc">{er}</li>)}
+                </ul>
+              )}
             </div>
           )}
-          <div className="flex justify-end gap-2">
-            <button className="btn btn-outline btn-sm" onClick={() => { setOpen(false); setResult(null) }}>Đóng</button>
-            <button className="btn btn-primary btn-sm" disabled={!csv.trim() || busy} onClick={submit}>{busy ? 'Đang nhập…' : 'Nhập'}</button>
-          </div>
         </div>
+        <ModalFooter>
+          <button className="btn btn-outline" onClick={() => { setOpen(false); setResult(null) }}>Đóng</button>
+          <button className="btn btn-primary" disabled={!csv.trim() || busy} onClick={submit}>{busy ? 'Đang nhập…' : csv.trim() ? `Nhập ${csvRows(csv)} công việc` : 'Nhập'}</button>
+        </ModalFooter>
       </Modal>
     </>
   )
@@ -886,4 +713,19 @@ function SprintTransfer({ slug, pid, sprint, sprints, onDone }: { slug: string; 
       ))}
     </Dropdown>
   )
+}
+
+/** Độ dài sprint hiển thị cạnh khoảng ngày, hoặc cảnh báo khi ngày kết thúc trước ngày bắt đầu. */
+function sprintSpan(start: string, end: string) {
+  if (!start || !end) return null
+  const days = Math.round((new Date(end).getTime() - new Date(start).getTime()) / 86400000) + 1
+  if (days < 1) return <span className="text-[12px] font-medium text-dntu-600">Ngày kết thúc phải sau ngày bắt đầu</span>
+  const label = days % 7 === 0 ? `${days / 7} tuần` : `${days} ngày`
+  return <span className="rounded bg-app px-1.5 py-0.5 text-[12px] tabular-nums text-2">{label}</span>
+}
+
+function csvRows(csv: string) {
+  const lines = csv.split(/\r?\n/).filter(l => l.trim())
+  const first = lines[0]?.split(',')[0]?.trim().replace(/^"|"$/g, '').toLowerCase()
+  return first === 'title' || first === 'key' ? lines.length - 1 : lines.length
 }

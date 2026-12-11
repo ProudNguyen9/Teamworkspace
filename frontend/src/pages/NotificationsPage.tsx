@@ -11,7 +11,7 @@ export function NotificationsPage() {
 
   const nav = useNavigate()
   const [filter, setFilter] = useState('')
-  const { data, refetch } = useQuery({
+  const { data, isPending, isError, refetch } = useQuery({
     queryKey: ['notifications', filter],
     queryFn: () => tw.getApiV1Notifications({ filter }),
   })
@@ -22,9 +22,9 @@ export function NotificationsPage() {
   }
 
   return (
-    <div className="mx-auto max-w-2xl px-6 py-8">
-      <div className="mb-5 flex items-center gap-3">
-        <h1 className="font-display flex-1 text-xl font-bold text-1">Thông báo</h1>
+    <div className="mx-auto max-w-2xl px-4 py-8 sm:px-6">
+      <div className="mb-5 flex flex-wrap items-center gap-3">
+        <h1 className="font-display min-w-[240px] flex-1 text-xl font-bold text-1">Thông báo</h1>
         <div className="flex gap-1 rounded-lg border border-app p-0.5">
           {[['', 'Tất cả'], ['unread', 'Chưa đọc'], ['archived', 'Lưu trữ']].map(([v, l]) => (
             <button key={v} onClick={() => setFilter(v)}
@@ -34,7 +34,16 @@ export function NotificationsPage() {
         <button className="btn btn-outline btn-sm" onClick={async () => { await tw.postApiV1NotificationsMarkAllRead(); refetch() }}><Check size={13} /> Đọc tất cả</button>
       </div>
 
-      {!data?.items?.length && <EmptyState title="Không có thông báo" hint="Thông báo xuất hiện khi bạn được giao việc, có bình luận mới hoặc được mời vào workspace." />}
+      {isPending && (
+        <div className="space-y-2" role="status" aria-label="Đang tải thông báo">
+          {[1, 2, 3].map(row => <div key={row} className="h-16 animate-pulse rounded-lg bg-ink-100 dark:bg-ink-800" />)}
+        </div>
+      )}
+      {isError && (
+        <EmptyState artwork="error" title="Không tải được thông báo" hint="Kiểm tra kết nối rồi thử tải lại."
+          action={<button type="button" className="btn btn-outline btn-sm" onClick={() => refetch()}>Thử lại</button>} />
+      )}
+      {data?.items?.length === 0 && !isError && <EmptyState artwork="notifications" title="Không có thông báo" hint="Thông báo xuất hiện khi bạn được giao việc, có bình luận mới hoặc được mời vào workspace." />}
       <div className="space-y-2">
         {data?.items?.map(n => (
           <div key={n.id} className={cx('card flex items-center gap-3 p-4 transition-colors', !n.read && 'border-l-4 border-l-dntu-600')}>

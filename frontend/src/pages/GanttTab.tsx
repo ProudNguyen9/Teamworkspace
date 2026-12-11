@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { tw } from '../api'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from '../components/ui'
@@ -38,19 +38,36 @@ export function GanttTab({ slug, pid }: { slug: string; pid: string }) {
     return { rows, start: min, totalDays: total }
   }, [data])
 
+  const todayOff = (Date.now() - start.getTime()) / 86400000
+  const ROW_H = 36
+  const LABEL_W = 180
+
+  // fit: bề rộng 1 ngày co giãn theo khung nhìn, tránh cuộn ngang; zoom cho phép phóng to lại
+  const viewRef = useRef<HTMLDivElement>(null)
+  const [viewW, setViewW] = useState(0)
+  const [zoom, setZoom] = useState(1)
+  useEffect(() => {
+    const el = viewRef.current
+    if (!el) return
+    const ro = new ResizeObserver(() => setViewW(el.clientWidth))
+    ro.observe(el)
+    setViewW(el.clientWidth)
+    return () => ro.disconnect()
+  }, [])
+  const fitDay = viewW ? Math.max(3, Math.min(40, (viewW - LABEL_W) / totalDays)) : 18
+  const DAY = fitDay * zoom
+  // bước nhãn trục tự động: tuần / 2 tuần / tháng sao cho nhãn không chồng lên
+  const tickStep = DAY * 7 >= 44 ? 7 : DAY * 14 >= 44 ? 14 : 30
+
   const weeks = useMemo(() => {
     const out: { label: string; left: number }[] = []
     const d = new Date(start)
-    for (let i = 0; i < totalDays; i += 7) {
+    for (let i = 0; i < totalDays; i += tickStep) {
       out.push({ label: `${d.getDate()}/${d.getMonth() + 1}`, left: i })
-      d.setDate(d.getDate() + 7)
+      d.setDate(d.getDate() + tickStep)
     }
     return out
-  }, [start, totalDays])
-
-  const todayOff = (Date.now() - start.getTime()) / 86400000
-  const DAY = 26 // px mỗi ngày
-  const ROW_H = 36
+  }, [start, totalDays, tickStep])
 
 
   function shiftIso(iso: string, days: number) {
@@ -134,39 +151,50 @@ export function GanttTab({ slug, pid }: { slug: string; pid: string }) {
       if (!a || !b) return []
       return [{
         id: r.id,
-        x1: 180 + (a.left + a.width) * DAY - 4, y1: a.idx * ROW_H + ROW_H / 2,
-        x2: 180 + b.left * DAY, y2: b.idx * ROW_H + ROW_H / 2,
+        x1: LABEL_W + (a.left + a.width) * DAY - 4, y1: a.idx * ROW_H + ROW_H / 2,
+        x2: LABEL_W + b.left * DAY, y2: b.idx * ROW_H + ROW_H / 2,
       }]
     })
   }, [relations, rows])
 
   return (
-    <div className="flex h-full flex-col overflow-auto p-4">
+    <div ref={viewRef} className="flex h-full flex-col overflow-auto p-4">
       {!rows.length ? (
         <div className="py-10 text-center text-sm text-3">Chưa có công việc nào có ngày bắt đầu/hạn hoàn thành. Đặt ngày cho công việc để xem timeline.</div>
       ) : (
-        <div className="relative" style={{ width: totalDays * DAY + 180 }}>
+        <div className="relative" style={{ width: totalDays * DAY + LABEL_W }}>
+          {/* toolbar zoom */}
+          <div className="sticky left-0 z-10 mb-2 flex items-center gap-1.5">
+            {([['÷', 0.7, 'Thu nhỏ'], ['+', 1.4, 'Phóng to']] as const).map(([txt, f, title]) => (
+              <button key={txt} title={title}
+                className="grid h-6 w-6 place-items-center rounded-md border border-app text-[12px] font-semibold text-2 hover:bg-app"
+                onClick={() => setZoom(z => Math.max(0.4, Math.min(6, z * f)))}>{txt}</button>
+            ))}
+            <button className="ml-0.5 h-6 rounded-md border border-app px-2 text-[11px] font-medium text-2 hover:bg-app"
+              onClick={() => setZoom(1)}>Vừa khung</button>
+            {zoom !== 1 && <span className="text-[10.5px] tabular-nums text-3">{Math.round(zoom * 100)}%</span>}
+          </div>
           {/* header tuần */}
-          <div className="sticky top-0 z-10 mb-1 flex h-7 items-end bg-surface pl-[180px]">
+          <div className="sticky top-0 z-10 mb-1 flex h-7 items-end bg-surface" style={{ paddingLeft: LABEL_W }}>
             {weeks.map(w => (
-              <span key={w.left} className="absolute text-[10px] font-medium text-3" style={{ left: 180 + w.left * DAY }}>{w.label}</span>
+              <span key={w.left} className="absolute text-[10px] font-medium text-3" style={{ left: LABEL_W + w.left * DAY }}>{w.label}</span>
             ))}
           </div>
           <div className="relative">
             {/* grid dọc */}
             {weeks.map(w => (
-              <div key={w.left} className="absolute top-0 bottom-0 border-l border-app" style={{ left: 180 + w.left * DAY }} />
+              <div key={w.left} className="absolute top-0 bottom-0 border-l border-app" style={{ left: LABEL_W + w.left * DAY }} />
             ))}
             {/* hôm nay */}
             {todayOff >= 0 && todayOff <= totalDays && (
-              <div className="absolute top-0 bottom-0 w-0.5 bg-dntu-500/70" style={{ left: 180 + todayOff * DAY }} />
+              <div className="absolute top-0 bottom-0 w-0.5 bg-dntu-500/70" style={{ left: LABEL_W + todayOff * DAY }} />
             )}
             {rows.map(({ item, left, width }) => {
               const visual = dragVisual?.id === item.id ? dragVisual : null
               const resizingStart = visual?.mode === 'start'
               const resizingEnd = visual?.mode === 'end'
               const moving = visual?.mode === 'move'
-              const barLeft = 180 + left * DAY + (resizingStart ? visual.dx : 0)
+              const barLeft = LABEL_W + left * DAY + (resizingStart ? visual.dx : 0)
               const barWidth = Math.max(10, width * DAY - 4 + (resizingStart ? -visual.dx : resizingEnd ? visual.dx : 0))
               return (
               <div key={item.id} className="relative flex h-9 items-center border-b border-app/50">
@@ -191,7 +219,7 @@ export function GanttTab({ slug, pid }: { slug: string; pid: string }) {
             })}
             {/* dependency arrows */}
             {depArrows.length > 0 && (
-              <svg className="pointer-events-none absolute left-0 top-0 z-[5]" width={totalDays * DAY + 180} height={rows.length * ROW_H}>
+              <svg className="pointer-events-none absolute left-0 top-0 z-[5]" width={totalDays * DAY + LABEL_W} height={rows.length * ROW_H}>
                 <defs>
                   <marker id="dep-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
                     <path d="M0,0 L8,4 L0,8 z" fill="var(--color-dntu-500)" />

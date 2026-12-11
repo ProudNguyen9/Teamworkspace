@@ -52,12 +52,14 @@ public sealed class TokenService(IConfiguration config, IConnectionMultiplexer r
 
     public async Task CacheRefreshAsync(string hash, Guid sessionId, TimeSpan ttl)
     {
+        if (!redis.IsConnected) return; // Redis chưa kết nối — bỏ qua thay vì chờ syncTimeout
         try { await redis.GetDatabase().StringSetAsync($"tw:rt:{hash}", sessionId.ToString(), ttl); }
         catch { /* Redis lỗi thì vẫn còn kiểm tra qua DB */ }
     }
 
     public async Task DropRefreshAsync(string hash)
     {
+        if (!redis.IsConnected) return;
         try { await redis.GetDatabase().KeyDeleteAsync($"tw:rt:{hash}"); } catch { }
     }
 
@@ -214,6 +216,7 @@ public sealed class AuthService(TwDbContext db, TokenService tokens, IPasswordHa
 
     public async Task<User> ConsumeTokenAsync(string code, TokenPurpose purpose, CancellationToken ct, string? forEmail = null)
     {
+        if (string.IsNullOrWhiteSpace(code)) throw ApiException.Unauthorized("Mã xác nhận không đúng hoặc đã hết hạn.");
         var hash = Hashes.Sha256(code.Trim());
         var token = await db.Set<AccountToken>().FirstOrDefaultAsync(t => t.CodeHash == hash && t.Purpose == purpose, ct)
             ?? throw ApiException.Unauthorized("Mã xác nhận không đúng hoặc đã hết hạn.");

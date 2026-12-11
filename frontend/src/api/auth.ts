@@ -4,7 +4,9 @@ import { getTeamWorkspaceApiV1 } from './generated'
 import { unwrapEnvelope } from './instance'
 import type { AuthTokens, MeResponse } from './generated'
 
-export interface SessionInfo { id: string; device?: string | null; userAgent?: string | null; ip?: string | null; createdAt: string; lastSeenAt?: string | null; isCurrent: boolean }
+export interface SessionInfo { id: string; device?: string | null; userAgent?: string | null; ip?: string | null; createdAt: string; expiresAt: string; revokedAt?: string | null; isCurrent: boolean }
+export interface SessionPage { items: SessionInfo[]; total: number; page: number; pageSize: number }
+export type SessionStatus = 'active' | 'ended' | 'all'
 
 const api = () => getTeamWorkspaceApiV1()
 
@@ -23,9 +25,11 @@ export const authApi = {
     unwrapEnvelope<AuthTokens>(await api().postApiV1AuthMagicLinkVerify({ refreshToken })),
   logout: () => api().postApiV1AuthLogout(),
   logoutAll: () => api().postApiV1AuthLogoutAll(),
+  logoutOthers: () => api().postApiV1AuthLogoutOthers(),
   me: async (): Promise<MeResponse> =>
     unwrapEnvelope<MeResponse>(await api().getApiV1AuthMe()),
-  sessions: async () => unwrapEnvelope<SessionInfo[]>(await api().getApiV1AuthSessions() as unknown),
+  sessions: async (params?: { status?: SessionStatus; q?: string; page?: number; pageSize?: number }): Promise<SessionPage> =>
+    unwrapEnvelope<SessionPage>(await api().getApiV1AuthSessions(params) as unknown),
   revokeSession: (id: string) => api().deleteApiV1AuthSessionsId(id),
   forgotPassword: (email: string) => api().postApiV1AuthForgotPassword({ email }),
   resendVerification: (email: string) => api().postApiV1AuthResendVerification({ email }),

@@ -95,6 +95,13 @@ export default function CampusLoginPage() {
                 {!loading && <ArrowRight className="size-4" />}
               </button>
             </form>
+            <div className="text-center text-xs text-[#8a8c91]">
+              Tài khoản thử nghiệm:{' '}
+              <button type="button" onClick={() => { setIdentifier('admin@teamworkspace.local'); setPassword('TeamWorkspace.Test#2026'); setError('') }}
+                className="rounded bg-[#f3e6e7] px-1.5 py-0.5 font-mono text-[#40343a] hover:bg-[#ecd5d6]">admin@teamworkspace.local</button>
+              {' / '}
+              <code className="rounded bg-[#f3e6e7] px-1.5 py-0.5 text-[#40343a]">TeamWorkspace.Test#2026</code>
+            </div>
           </div>
         </div>
         <p className="border-t border-[#efe3e4] pt-5 text-center text-[13px] text-[#6b6d73]">

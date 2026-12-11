@@ -41,7 +41,7 @@ export function WorkspaceSettingsPage() {
 
   const save = useMutation({
     mutationFn: () => tw.patchApiV1WorkspacesSlug(slug, { name }),
-    onSuccess: async () => { toast.ok('Đã lưu workspace.'); await loadWorkspaces(); qc.invalidateQueries({ queryKey: ['workspaces'] }) },
+    onSuccess: async () => { toast.ok('Đã lưu workspace.'); await loadWorkspaces(true); qc.invalidateQueries({ queryKey: ['workspaces'] }) },
     onError: (e: any) => toast.err(e.message),
   })
 
@@ -59,7 +59,7 @@ export function WorkspaceSettingsPage() {
   if (!current) return null
 
   return (
-    <div className="mx-auto max-w-2xl px-6 py-8">
+    <div className="mx-auto max-w-2xl px-4 py-8 sm:px-6">
       <h1 className="font-display mb-6 text-xl font-bold text-1">Cài đặt workspace</h1>
 
       <section className="card mb-6 p-5">
@@ -199,8 +199,8 @@ export function WorkspaceSettingsPage() {
 
       <Confirm open={confirmDelete} onClose={() => setConfirmDelete(false)} title="Xóa workspace vĩnh viễn?"
         message={`Mọi dữ liệu của "${current.name}" sẽ mất và không thể khôi phục.`}
-        confirmLabel="Xóa vĩnh viễn"
-        onConfirm={async () => { await tw.deleteApiV1WorkspacesSlug(slug); await loadWorkspaces(); nav('/') }} />
+        confirmLabel="Xóa vĩnh viễn" typeToConfirm={current.name}
+        onConfirm={async () => { await tw.deleteApiV1WorkspacesSlug(slug); await loadWorkspaces(true); nav('/') }} />
     </div>
   )
 }

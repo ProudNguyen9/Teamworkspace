@@ -11,6 +11,7 @@ namespace TeamWorkspace.Modules.Collab;
 
 public sealed record FavoriteRequest(string TargetType, Guid TargetId, Guid? FolderId = null);
 public sealed record FolderRequest(string Name);
+public sealed record FavoriteMoveRequest(Guid? FolderId);
 public sealed record RecentRequest(string TargetType, Guid TargetId);
 public sealed record QuickLinkRequest(string Title, string Url);
 public sealed record StickyRequest(string Title, string? ContentHtml = null, string? Color = null);
@@ -69,7 +70,7 @@ public sealed class PageRealtimeAccess(TwDbContext db) : IPageRealtimeAccess
     }
 }
 
-public sealed class CollabModule : IModule
+public sealed partial class CollabModule : IModule
 {
     public string Name => "Collab";
 
@@ -180,6 +181,42 @@ public sealed class CollabModule : IModule
             return TypedResults.Ok(new FavoriteStateResponse(false));
         });
 
+        // chuyển một mục yêu thích vào thư mục (FolderId = null để đưa ra ngoài)
+        ws.MapPatch("/favorites/{fid:guid}", async (string slug, Guid fid, FavoriteMoveRequest r, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
+        {
+            var uid = me.RequiredUserId;
+            var (w, _) = await WsAccess.RequireAsync(db, slug, uid, WsRole.Guest, ct);
+            var f = await db.Set<Favorite>().FirstOrDefaultAsync(x => x.Id == fid && x.UserId == uid && x.WorkspaceId == w.Id, ct) ?? throw ApiException.NotFound();
+            if (r.FolderId is not null && !await db.Set<FavoriteFolder>().AnyAsync(x => x.Id == r.FolderId && x.UserId == uid && x.WorkspaceId == w.Id, ct))
+                throw ApiException.NotFound();
+            f.FolderId = r.FolderId;
+            await db.SaveChangesAsync(ct);
+            return TypedResults.NoContent();
+        });
+
+        ws.MapPatch("/favorite-folders/{fid:guid}", async (string slug, Guid fid, FolderRequest r, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
+        {
+            var uid = me.RequiredUserId;
+            var (w, _) = await WsAccess.RequireAsync(db, slug, uid, WsRole.Guest, ct);
+            if (string.IsNullOrWhiteSpace(r.Name)) throw ApiException.BadRequest("Tên thư mục không được để trống.");
+            var f = await db.Set<FavoriteFolder>().FirstOrDefaultAsync(x => x.Id == fid && x.UserId == uid && x.WorkspaceId == w.Id, ct) ?? throw ApiException.NotFound();
+            f.Name = r.Name.Trim();
+            await db.SaveChangesAsync(ct);
+            return TypedResults.Ok(new FavoriteFolderResponse(f.Id, f.Name));
+        });
+
+        // xóa thư mục: các mục bên trong được giữ lại, chỉ đưa ra ngoài thư mục
+        ws.MapDelete("/favorite-folders/{fid:guid}", async (string slug, Guid fid, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
+        {
+            var uid = me.RequiredUserId;
+            var (w, _) = await WsAccess.RequireAsync(db, slug, uid, WsRole.Guest, ct);
+            var f = await db.Set<FavoriteFolder>().FirstOrDefaultAsync(x => x.Id == fid && x.UserId == uid && x.WorkspaceId == w.Id, ct) ?? throw ApiException.NotFound();
+            await db.Set<Favorite>().Where(x => x.FolderId == fid).ExecuteUpdateAsync(u => u.SetProperty(x => x.FolderId, (Guid?)null), ct);
+            f.DeletedAt = DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync(ct);
+            return TypedResults.NoContent();
+        });
+
         ws.MapPost("/favorite-folders", async (string slug, FolderRequest r, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
         {
             var uid = me.RequiredUserId;
@@ -215,15 +252,24 @@ public sealed class CollabModule : IModule
         {
             var uid = me.RequiredUserId;
             var (w, _) = await WsAccess.RequireAsync(db, slug, uid, WsRole.Guest, ct);
-            var rows = await db.Set<RecentVisit>().Where(x => x.UserId == uid && x.WorkspaceId == w.Id).OrderByDescending(x => x.VisitedAt).Take(15).ToListAsync(ct);
+            // dedupe theo target — POST đã xóa bản cũ nhưng race giữa 2 request đồng thời vẫn có thể tạo trùng
+            var rows = (await db.Set<RecentVisit>().Where(x => x.UserId == uid && x.WorkspaceId == w.Id).ToListAsync(ct))
+                .GroupBy(x => (x.TargetType, x.TargetId))
+                .Select(g => g.OrderByDescending(x => x.VisitedAt).First())
+                .OrderByDescending(x => x.VisitedAt)
+                .Take(15)
+                .ToList();
             var result = new List<RecentResponse>();
             foreach (var r in rows)
             {
                 RecentDetailResponse? detail = r.TargetType switch
                 {
-                    "project" => await db.Set<Modules.Work.Project>().Where(p => p.Id == r.TargetId).Select(p => new RecentDetailResponse(p.Name, p.Key, p.Icon, p.Color, "")).FirstOrDefaultAsync(ct),
-                    "item" => await db.Set<Modules.Work.WorkItem>().Where(i => i.Id == r.TargetId).Select(i => new RecentDetailResponse(i.Title, "", "item", "#46505c", "")).FirstOrDefaultAsync(ct),
-                    "page" => await db.Set<Page>().Where(p => p.Id == r.TargetId).Select(p => new RecentDetailResponse(p.Title, "", "page", "#46505c", "")).FirstOrDefaultAsync(ct),
+                    "project" => await db.Set<Modules.Work.Project>().Where(p => p.Id == r.TargetId).Select(p => new RecentDetailResponse(p.Name, p.Key, p.Icon, p.Color, "/" + slug + "/projects/" + p.Id)).FirstOrDefaultAsync(ct),
+                    "item" => await (from i in db.Set<Modules.Work.WorkItem>()
+                                     join p in db.Set<Modules.Work.Project>() on i.ProjectId equals p.Id
+                                     where i.Id == r.TargetId
+                                     select new RecentDetailResponse(i.Title, p.Key + "-" + i.Sequence, "item", p.Color, "/" + slug + "/projects/" + p.Id + "/items/" + i.Id)).FirstOrDefaultAsync(ct),
+                    "page" => await db.Set<Page>().Where(p => p.Id == r.TargetId).Select(p => new RecentDetailResponse(p.Title, "", "page", "#46505c", "/" + slug + "/projects/" + p.ProjectId + "?tab=pages")).FirstOrDefaultAsync(ct),
                     _ => null,
                 };
                 if (detail is not null) result.Add(new RecentResponse(r.TargetType, r.TargetId, r.VisitedAt, detail));
@@ -573,6 +619,8 @@ public sealed class CollabModule : IModule
             await db.SaveChangesAsync(ct);
             return TypedResults.Ok(new IntakeAcceptedResponse(wi.Id, wi.Sequence));
         });
+
+        MapPublicIntakeEndpoints(root);
     }
 
     private static string SanitizeHtml(string html)

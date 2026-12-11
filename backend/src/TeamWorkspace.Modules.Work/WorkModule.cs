@@ -73,7 +73,8 @@ public sealed partial class WorkModule : IModule
 {
     public string Name => "Work";
 
-    public void ConfigureServices(IServiceCollection services, IConfiguration config) { }
+    public void ConfigureServices(IServiceCollection services, IConfiguration config)
+        => services.AddHostedService<RecurringWorker>();
 
     public void ConfigureModel(ModelBuilder model)
     {
@@ -99,11 +100,31 @@ public sealed partial class WorkModule : IModule
         model.Entity<ItemSubscriber>(e => e.HasIndex(s => new { s.ItemId, s.UserId }).IsUnique());
         model.Entity<ItemActivity>(e => e.HasIndex(a => a.ItemId));
         model.Entity<SavedView>(e => e.HasIndex(v => new { v.WorkspaceId, v.ProjectId }));
+        model.Entity<WorkItem>(e => { e.HasIndex(i => i.MilestoneId); e.HasIndex(i => i.ReleaseId); });
+        model.Entity<TransitionRule>(e => e.HasIndex(r => r.ProjectId));
+        model.Entity<ItemApproval>(e => { e.HasIndex(a => a.ItemId); e.HasIndex(a => new { a.ItemId, a.ApproverId, a.Status }); });
+        model.Entity<AutomationRule>(e => e.HasIndex(r => r.ProjectId));
+        model.Entity<RecurringItem>(e => { e.HasIndex(r => r.ProjectId); e.HasIndex(r => new { r.Active, r.NextRunAt }); });
+        model.Entity<CustomFieldDef>(e => e.HasIndex(f => new { f.ProjectId, f.KindId }));
+        model.Entity<CustomFieldValue>(e => e.HasIndex(v => new { v.ItemId, v.FieldId }).IsUnique());
+        model.Entity<WorkTemplate>(e => e.HasIndex(t => new { t.WorkspaceId, t.Scope }));
+        model.Entity<Worklog>(e => e.HasIndex(w => w.ItemId));
+        model.Entity<Milestone>(e => e.HasIndex(m => m.ProjectId));
+        model.Entity<Release>(e => e.HasIndex(r => r.ProjectId));
+        model.Entity<RepoConnection>(e => e.HasIndex(r => r.ProjectId));
+        model.Entity<ItemExternalRef>(e => e.HasIndex(r => r.ItemId));
+        model.Entity<IntakeShare>(e => { e.HasIndex(s => s.Token).IsUnique(); e.HasIndex(s => s.ProjectId); });
     }
 
     public void MapEndpoints(IEndpointRouteBuilder root)
     {
         MapProjectEndpoints(root);
         MapItemEndpoints(root);
+        MapGovernanceEndpoints(root);
+        MapAutomationEndpoints(root);
+        MapFieldEndpoints(root);
+        MapPlanningEndpoints(root);
+        MapWorkspaceEndpoints(root);
+        MapCrossProjectEndpoints(root);
     }
 }

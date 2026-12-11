@@ -2,6 +2,7 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Threading.Channels;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -9,6 +10,8 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using TeamWorkspace.Modules.Workspaces;
 using TeamWorkspace.SharedKernel;
 
@@ -36,12 +39,39 @@ public sealed record WebhookRequest(string Url, bool? OnItemCreated = null, bool
 public sealed record ImportCsvRequest(string Csv);
 public sealed record TokenCreateRequest(string Name, int? ExpiresInDays = null, List<string>? Scopes = null);
 
-public sealed class WebhookDispatcher(TwDbContext db, IHttpClientFactory http)
+/// <summary>Một lần phát sự kiện webhook tới mọi endpoint của workspace — xử lý ở worker nền, không chặn request.</summary>
+public sealed record WebhookDispatchJob(Guid WorkspaceId, string EventType, string Body);
+
+/// <summary>Hàng đợi in-memory cho webhook delivery. Endpoint chết/chậm không được làm chậm request lưu dữ liệu.</summary>
+public sealed class WebhookQueue
 {
-    public async Task DispatchAsync(Guid workspaceId, string eventType, object payload, CancellationToken ct)
+    private readonly Channel<WebhookDispatchJob> _channel = Channel.CreateUnbounded<WebhookDispatchJob>(
+        new UnboundedChannelOptions { SingleReader = true });
+
+    public void Enqueue(WebhookDispatchJob job) => _channel.Writer.TryWrite(job);
+    public IAsyncEnumerable<WebhookDispatchJob> ReadAllAsync(CancellationToken ct) => _channel.Reader.ReadAllAsync(ct);
+}
+
+/// <summary>Worker nền giao webhook: query hook theo workspace, POST tuần tự (timeout 10s/cái), ghi delivery.</summary>
+public sealed class WebhookWorker(IServiceProvider sp, WebhookQueue queue, ILogger<WebhookWorker> log) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        var hooks = await db.Set<Webhook>().Where(w => w.WorkspaceId == workspaceId && w.IsActive).ToListAsync(ct);
-        hooks = eventType switch
+        await foreach (var job in queue.ReadAllAsync(stoppingToken))
+        {
+            try { await DeliverAsync(job, stoppingToken); }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            { log.LogError(ex, "Webhook delivery thất bại cho {EventType} workspace {WorkspaceId}", job.EventType, job.WorkspaceId); }
+        }
+    }
+
+    private async Task DeliverAsync(WebhookDispatchJob job, CancellationToken ct)
+    {
+        await using var scope = sp.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<TwDbContext>();
+        var http = scope.ServiceProvider.GetRequiredService<IHttpClientFactory>();
+        var hooks = await db.Set<Webhook>().Where(w => w.WorkspaceId == job.WorkspaceId && w.IsActive).ToListAsync(ct);
+        hooks = job.EventType switch
         {
             "item.created" => hooks.Where(h => h.OnItemCreated).ToList(),
             "item.updated" => hooks.Where(h => h.OnItemUpdated).ToList(),
@@ -49,14 +79,23 @@ public sealed class WebhookDispatcher(TwDbContext db, IHttpClientFactory http)
             "comment.created" => hooks.Where(h => h.OnComment).ToList(),
             _ => hooks,
         };
+        if (hooks.Count == 0) return;
         var client = http.CreateClient();
         client.Timeout = TimeSpan.FromSeconds(10);
         foreach (var hook in hooks)
-        {
-            var body = JsonSerializer.Serialize(new { type = eventType, timestamp = DateTimeOffset.UtcNow, data = payload });
-            db.Add(await SendAsync(client, hook, eventType, body, ct));
-        }
+            db.Add(await WebhookDispatcher.SendAsync(client, hook, job.EventType, job.Body, ct));
         await db.SaveChangesAsync(ct);
+    }
+}
+
+public sealed class WebhookDispatcher(WebhookQueue queue)
+{
+    /// <summary>Xếp sự kiện vào hàng đợi nền — trả về ngay, request không phải chờ endpoint bên ngoài.</summary>
+    public Task DispatchAsync(Guid workspaceId, string eventType, object payload, CancellationToken ct)
+    {
+        var body = JsonSerializer.Serialize(new { type = eventType, timestamp = DateTimeOffset.UtcNow, data = payload });
+        queue.Enqueue(new WebhookDispatchJob(workspaceId, eventType, body));
+        return Task.CompletedTask;
     }
 
     /// <summary>Gửi một delivery tới endpoint của webhook, ký HMAC theo secret. Trả về bản ghi delivery (chưa save).
@@ -87,6 +126,8 @@ public sealed class PlatformModule : IModule
     public void ConfigureServices(IServiceCollection services, IConfiguration config)
     {
         services.AddHttpClient();
+        services.AddSingleton<WebhookQueue>();
+        services.AddHostedService<WebhookWorker>();
         services.AddScoped<WebhookDispatcher>();
         services.AddScoped<IEventHandler<WorkItemEvent>, WebhookEventHandlers>();
         services.AddScoped<IEventHandler<CommentEvent>, WebhookEventHandlers>();

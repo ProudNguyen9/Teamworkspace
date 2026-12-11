@@ -200,4 +200,55 @@ public sealed class WorkItemFlowTests(ApiFactory factory) : ApiTestBase(factory)
         Assert.Equal(HttpStatusCode.NotFound, gone.StatusCode);
     }
 
+    [Fact]
+    public async Task Join_project_and_favorite_folders()
+    {
+        var c = Authed(await LoginAsync());
+        var (slug, pid) = await CreateWorkspaceProject(c, "fav");
+
+        // creator đã là lead → join là idempotent
+        Assert.Equal(HttpStatusCode.NoContent, (await c.PostAsJsonAsync($"/api/v1/workspaces/{slug}/projects/{pid}/join", new { })).StatusCode);
+
+        (await c.PostAsJsonAsync($"/api/v1/workspaces/{slug}/favorites", new { targetType = "project", targetId = pid })).EnsureSuccessStatusCode();
+        var folder = await c.PostAsJsonAsync($"/api/v1/workspaces/{slug}/favorite-folders", new { name = "Học kỳ 1" });
+        folder.EnsureSuccessStatusCode();
+        var folderId = Data(await folder.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
+        var favs = Data(await c.GetFromJsonAsync<JsonElement>($"/api/v1/workspaces/{slug}/favorites"));
+        var favId = favs[0].GetProperty("id").GetString()!;
+
+        (await c.PatchAsJsonAsync($"/api/v1/workspaces/{slug}/favorites/{favId}", new { folderId })).EnsureSuccessStatusCode();
+        favs = Data(await c.GetFromJsonAsync<JsonElement>($"/api/v1/workspaces/{slug}/favorites"));
+        Assert.Equal(folderId, favs[0].GetProperty("folderId").GetString());
+
+        (await c.PatchAsJsonAsync($"/api/v1/workspaces/{slug}/favorite-folders/{folderId}", new { name = "Học kỳ 2" })).EnsureSuccessStatusCode();
+        var folders = Data(await c.GetFromJsonAsync<JsonElement>($"/api/v1/workspaces/{slug}/favorite-folders"));
+        Assert.Equal("Học kỳ 2", folders[0].GetProperty("name").GetString());
+
+        (await c.DeleteAsync($"/api/v1/workspaces/{slug}/favorite-folders/{folderId}")).EnsureSuccessStatusCode();
+        favs = Data(await c.GetFromJsonAsync<JsonElement>($"/api/v1/workspaces/{slug}/favorites"));
+        Assert.Equal(1, favs.GetArrayLength());
+        Assert.Equal(JsonValueKind.Null, favs[0].GetProperty("folderId").ValueKind);
+        Assert.Equal(0, Data(await c.GetFromJsonAsync<JsonElement>($"/api/v1/workspaces/{slug}/favorite-folders")).GetArrayLength());
+    }
+
+    [Fact]
+    public async Task Workspace_drafts_list_and_publish()
+    {
+        var c = Authed(await LoginAsync());
+        var (slug, pid) = await CreateWorkspaceProject(c, "drf");
+        (await c.PostAsJsonAsync($"/api/v1/workspaces/{slug}/projects/{pid}/items", new { title = "Việc chính thức" })).EnsureSuccessStatusCode();
+        var draft = await c.PostAsJsonAsync($"/api/v1/workspaces/{slug}/projects/{pid}/items", new { title = "Ý tưởng nháp", isDraft = true });
+        draft.EnsureSuccessStatusCode();
+        var draftId = Data(await draft.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
+
+        var list = Data(await c.GetFromJsonAsync<JsonElement>($"/api/v1/workspaces/{slug}/drafts"));
+        Assert.Equal(1, list.GetArrayLength());
+        Assert.Equal("Ý tưởng nháp", list[0].GetProperty("title").GetString());
+        Assert.Equal("TPJ", list[0].GetProperty("key").GetString()!.Split('-')[0]);
+
+        (await c.PatchAsJsonAsync($"/api/v1/workspaces/{slug}/projects/{pid}/items/{draftId}", new { isDraft = false })).EnsureSuccessStatusCode();
+        var after = Data(await c.GetFromJsonAsync<JsonElement>($"/api/v1/workspaces/{slug}/drafts"));
+        Assert.Equal(0, after.GetArrayLength());
+    }
+
 }

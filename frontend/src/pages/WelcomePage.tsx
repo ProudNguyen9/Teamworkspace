@@ -49,7 +49,7 @@ export function WelcomePage() {
         {step === 0 && (
           <div>
             <h2 className="mb-3 text-center text-[15px] font-semibold text-1">Bạn dùng TeamWorkspace chủ yếu để…</h2>
-            <div className="grid gap-2.5 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               {USE_CASES.map(u => (
                 <button key={u.key} onClick={() => { setUseCase(u.key); setStep(1) }}
                   className={cx('card p-4 text-left transition-all hover:-translate-y-0.5 hover:shadow-md',
