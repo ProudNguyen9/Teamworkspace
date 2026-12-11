@@ -160,7 +160,9 @@ Môi trường test: API bản mới chạy trên `:5216` (build ra `D:\temp\api
 | Board thật | toggle Sim↔Board thật; Web Serial (`realBoard.ts`): connect 115200 → UART→serial monitor, TX gửi lên board; dòng `PIN:<g>:<0|1>` từ firmware → pinStates→mạch ảo sáng theo board | code xong; chưa test phần cứng (cần Chrome/Edge + board thật) |
 | Nạp firmware board thật | `GET /api/v1/iot/sim/{sid}/firmware` → `flash_image.bin` 4MB (owner-check, 404 nếu chưa build); `espFlash.ts` dynamic-import esptool-js: requestPort → ESPLoader sync → writeFlash addr 0 (merged image) % tiến độ → hard_reset; nút "Nạp firmware" ở chế độ Board thật | E2E headless: tải 4096KB qua endpoint + huỷ chọn cổng graceful (`evidence-fw-flash.png`); flash thật cần board vật lý |
 | Cảnh 3D | Board3D.tsx (three+R3F): đế breadboard, board ESP32+pin dots theo pinStates, LED cầu phát sáng theo ledState, trở/tụ/diode/transistor/nút, dây nối cong; kéo để xoay; toggle 2D/3D | `evidence-phase4-3d.png` |
-| Presets | 5 mạch lab nối LED qua trở 330Ω (đúng thực hành; solver báo burn nếu nối thẳng) + `checks` chấm bài cho cả 7 lab | iotLabs.ts |
+| Presets | 5 mạch lab nối LED qua trở 330Ω (đúng thực hành; solver báo burn nếu nối thẳng) + `checks` chấm bài cho cả 9 lab | iotLabs.ts |
+| Lab 8 · 74HC595 | shiftOut(DS23,SH18)+latch ST5 → 8 LED qua trở 330Ω; emulation SH/ST edge → Q → `extra` nguồn → solver thắp LED | `evidence-lab8-grade.png` **3/3 đạt** |
+| Lab 9 · L293D | EN1=GPIO4, IN1/IN2=GPIO16/17 → OUT1/OUT2 `extra` nguồn → motor `netLevel` → quay 2 chiều + hãm | `evidence-lab9-grade.png` **4/4 đạt** |
 
 ## Lỗi đã gặp & sửa (GĐ4)
 - Solver: LED/diode tuyến tính hoá sai → dòng LED=0 trong khi trở dẫn 9mA (vi phạm KCL). Fix: cạnh vf = conductance 1/Ron + bơm `g*vf` vào tử số KCL theo vòng lặp (piecewise-linear), on/off theo dv vòng trước → LED rơi ~2.07V, dòng 3.71mA khớp lý thuyết.

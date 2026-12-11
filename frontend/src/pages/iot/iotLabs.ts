@@ -485,4 +485,128 @@ void loop()
       { type: 'mqtt', topic: 'dntu/iot/led', desc: 'Firmware subscribe xử lý dntu/iot/led (gửi 0/1 từ console)' },
     ],
   },
+  {
+    id: 'hc595',
+    name: 'Lab 8 · 74HC595 — 8 LED qua thanh ghi dịch',
+    desc: 'Điều khiển 8 LED chỉ bằng 3 chân: shiftOut(DS,SH) + latch ST. Q0–Q7 ra LED qua trở 330Ω.',
+    sketch: `// Lab 8 — 74HC595: đếm nhị phân 8 LED qua thanh ghi dịch
+// DS=GPIO23 (data), SH=GPIO18 (clock), ST=GPIO5 (latch)
+const int DS = 23, SH = 18, ST = 5;
+void setup() {
+  Serial.begin(115200);
+  pinMode(DS, OUTPUT); pinMode(SH, OUTPUT); pinMode(ST, OUTPUT);
+  Serial.println("[LAB8] 74HC595 dem nhi phan");
+}
+void loop() {
+  for (int v = 0; v < 256; v++) {
+    shiftOut(DS, SH, MSBFIRST, v);   // 8 cạnh lên SH đẩy bit vào thanh ghi
+    digitalWrite(ST, HIGH);          // cạnh lên ST latch ra Q0..Q7
+    digitalWrite(ST, LOW);
+    Serial.printf("Q = 0x%02X\\n", v);
+    delay(150);
+  }
+}
+`,
+    circuit: `{"version":1,"parts":[
+{"id":"board1","type":"esp32-devkit","x":320,"y":40,"props":{}},
+{"id":"ic1","type":"hc595","x":560,"y":500,"props":{}},
+{"id":"r0","type":"resistor","x":780,"y":480,"props":{"ohms":330}},
+{"id":"r1","type":"resistor","x":826,"y":480,"props":{"ohms":330}},
+{"id":"r2","type":"resistor","x":872,"y":480,"props":{"ohms":330}},
+{"id":"r3","type":"resistor","x":918,"y":480,"props":{"ohms":330}},
+{"id":"r4","type":"resistor","x":964,"y":480,"props":{"ohms":330}},
+{"id":"r5","type":"resistor","x":1010,"y":480,"props":{"ohms":330}},
+{"id":"r6","type":"resistor","x":1056,"y":480,"props":{"ohms":330}},
+{"id":"r7","type":"resistor","x":1102,"y":480,"props":{"ohms":330}},
+{"id":"d0","type":"led","x":790,"y":545,"props":{"color":"red"}},
+{"id":"d1","type":"led","x":836,"y":545,"props":{"color":"red"}},
+{"id":"d2","type":"led","x":882,"y":545,"props":{"color":"red"}},
+{"id":"d3","type":"led","x":928,"y":545,"props":{"color":"red"}},
+{"id":"d4","type":"led","x":974,"y":545,"props":{"color":"red"}},
+{"id":"d5","type":"led","x":1020,"y":545,"props":{"color":"red"}},
+{"id":"d6","type":"led","x":1066,"y":545,"props":{"color":"red"}},
+{"id":"d7","type":"led","x":1112,"y":545,"props":{"color":"red"}}
+],"wires":[
+{"id":"wv","a":{"part":"board1","pin":"3V3"},"b":{"part":"ic1","pin":"VCC"},"color":"#e5484d"},
+{"id":"wg","a":{"part":"ic1","pin":"GND"},"b":{"part":"board1","pin":"GND3"},"color":"#24262b"},
+{"id":"wds","a":{"part":"board1","pin":"GPIO23"},"b":{"part":"ic1","pin":"DS"},"color":"#e5a54d"},
+{"id":"wsh","a":{"part":"board1","pin":"GPIO18"},"b":{"part":"ic1","pin":"SH"},"color":"#4d8fe5"},
+{"id":"wst","a":{"part":"board1","pin":"GPIO5"},"b":{"part":"ic1","pin":"ST"},"color":"#a04de5"},
+{"id":"q0","a":{"part":"ic1","pin":"Q0"},"b":{"part":"r0","pin":"1"},"color":"#00a57d"},
+{"id":"q0b","a":{"part":"r0","pin":"2"},"b":{"part":"d0","pin":"A"},"color":"#00a57d"},
+{"id":"q0k","a":{"part":"d0","pin":"K"},"b":{"part":"board1","pin":"GND3"},"color":"#24262b"},
+{"id":"q1","a":{"part":"ic1","pin":"Q1"},"b":{"part":"r1","pin":"1"},"color":"#00a57d"},
+{"id":"q1b","a":{"part":"r1","pin":"2"},"b":{"part":"d1","pin":"A"},"color":"#00a57d"},
+{"id":"q1k","a":{"part":"d1","pin":"K"},"b":{"part":"board1","pin":"GND3"},"color":"#24262b"},
+{"id":"q2","a":{"part":"ic1","pin":"Q2"},"b":{"part":"r2","pin":"1"},"color":"#00a57d"},
+{"id":"q2b","a":{"part":"r2","pin":"2"},"b":{"part":"d2","pin":"A"},"color":"#00a57d"},
+{"id":"q2k","a":{"part":"d2","pin":"K"},"b":{"part":"board1","pin":"GND3"},"color":"#24262b"},
+{"id":"q3","a":{"part":"ic1","pin":"Q3"},"b":{"part":"r3","pin":"1"},"color":"#00a57d"},
+{"id":"q3b","a":{"part":"r3","pin":"2"},"b":{"part":"d3","pin":"A"},"color":"#00a57d"},
+{"id":"q3k","a":{"part":"d3","pin":"K"},"b":{"part":"board1","pin":"GND3"},"color":"#24262b"},
+{"id":"q4","a":{"part":"ic1","pin":"Q4"},"b":{"part":"r4","pin":"1"},"color":"#00a57d"},
+{"id":"q4b","a":{"part":"r4","pin":"2"},"b":{"part":"d4","pin":"A"},"color":"#00a57d"},
+{"id":"q4k","a":{"part":"d4","pin":"K"},"b":{"part":"board1","pin":"GND3"},"color":"#24262b"},
+{"id":"q5","a":{"part":"ic1","pin":"Q5"},"b":{"part":"r5","pin":"1"},"color":"#00a57d"},
+{"id":"q5b","a":{"part":"r5","pin":"2"},"b":{"part":"d5","pin":"A"},"color":"#00a57d"},
+{"id":"q5k","a":{"part":"d5","pin":"K"},"b":{"part":"board1","pin":"GND3"},"color":"#24262b"},
+{"id":"q6","a":{"part":"ic1","pin":"Q6"},"b":{"part":"r6","pin":"1"},"color":"#00a57d"},
+{"id":"q6b","a":{"part":"r6","pin":"2"},"b":{"part":"d6","pin":"A"},"color":"#00a57d"},
+{"id":"q6k","a":{"part":"d6","pin":"K"},"b":{"part":"board1","pin":"GND3"},"color":"#24262b"},
+{"id":"q7","a":{"part":"ic1","pin":"Q7"},"b":{"part":"r7","pin":"1"},"color":"#00a57d"},
+{"id":"q7b","a":{"part":"r7","pin":"2"},"b":{"part":"d7","pin":"A"},"color":"#00a57d"},
+{"id":"q7k","a":{"part":"d7","pin":"K"},"b":{"part":"board1","pin":"GND3"},"color":"#24262b"}
+]}`,
+    checks: [
+      { type: 'serial', pattern: 'Q = 0x', desc: 'Serial in giá trị đang xuất (Q = 0x…)' },
+      { type: 'pin', gpio: 18, expect: 'toggle', desc: 'SH (GPIO18) đảo mức — clock dịch bit' },
+      { type: 'pin', gpio: 5, expect: 'toggle', desc: 'ST (GPIO5) đảo mức — latch ra Q' },
+    ],
+  },
+  {
+    id: 'l293d',
+    name: 'Lab 9 · L293D — đảo chiều động cơ DC',
+    desc: 'H-bridge: EN1 bật (nối chung EN motor), IN1/IN2 đảo → OUT1/OUT2 đổi chiều → motor quay 2 chiều.',
+    sketch: `// Lab 9 — L293D: đảo chiều động cơ DC qua H-bridge
+// EN1=GPIO4, IN1=GPIO16, IN2=GPIO17 — motor nối OUT1/OUT2
+const int EN = 4, IN1 = 16, IN2 = 17;
+void setup() {
+  Serial.begin(115200);
+  pinMode(EN, OUTPUT); pinMode(IN1, OUTPUT); pinMode(IN2, OUTPUT);
+  digitalWrite(EN, HIGH);            // EN1 mở kênh 1 của H-bridge
+  Serial.println("[LAB9] L293D dao chieu DC motor");
+}
+void loop() {
+  digitalWrite(IN1, HIGH); digitalWrite(IN2, LOW);
+  Serial.println("quay THUAN");  delay(2000);
+  digitalWrite(IN1, LOW);  digitalWrite(IN2, LOW);
+  Serial.println("HAM");         delay(1000);
+  digitalWrite(IN1, LOW);  digitalWrite(IN2, HIGH);
+  Serial.println("quay NGHICH"); delay(2000);
+  digitalWrite(IN1, LOW);  digitalWrite(IN2, LOW);
+  Serial.println("HAM");         delay(1000);
+}
+`,
+    circuit: `{"version":1,"parts":[
+{"id":"board1","type":"esp32-devkit","x":320,"y":40,"props":{}},
+{"id":"drv1","type":"l293d","x":560,"y":500,"props":{}},
+{"id":"m1","type":"dc-motor","x":800,"y":500,"props":{}}
+],"wires":[
+{"id":"we","a":{"part":"board1","pin":"GPIO4"},"b":{"part":"drv1","pin":"EN1"},"color":"#a04de5"},
+{"id":"wi1","a":{"part":"board1","pin":"GPIO16"},"b":{"part":"drv1","pin":"IN1"},"color":"#4d8fe5"},
+{"id":"wi2","a":{"part":"board1","pin":"GPIO17"},"b":{"part":"drv1","pin":"IN2"},"color":"#e5a54d"},
+{"id":"wv1","a":{"part":"board1","pin":"3V3"},"b":{"part":"drv1","pin":"VCC1"},"color":"#e5484d"},
+{"id":"wv2","a":{"part":"board1","pin":"VIN"},"b":{"part":"drv1","pin":"VCC2"},"color":"#e5484d"},
+{"id":"wg","a":{"part":"drv1","pin":"GND"},"b":{"part":"board1","pin":"GND3"},"color":"#24262b"},
+{"id":"wo1","a":{"part":"drv1","pin":"OUT1"},"b":{"part":"m1","pin":"IN1"},"color":"#00a57d"},
+{"id":"wo2","a":{"part":"drv1","pin":"OUT2"},"b":{"part":"m1","pin":"IN2"},"color":"#00a57d"},
+{"id":"wmen","a":{"part":"m1","pin":"EN"},"b":{"part":"board1","pin":"GPIO4"},"color":"#a04de5"}
+]}`,
+    checks: [
+      { type: 'serial', pattern: 'quay THUAN', desc: 'Serial báo chiều quay thuận' },
+      { type: 'serial', pattern: 'quay NGHICH', desc: 'Serial báo chiều quay nghịch (đã đảo)' },
+      { type: 'pin', gpio: 16, expect: 'toggle', desc: 'IN1 (GPIO16) đảo mức' },
+      { type: 'pin', gpio: 17, expect: 'saw1', desc: 'IN2 (GPIO17) từng lên 1 (pha nghịch)' },
+    ],
+  },
 ]
