@@ -749,8 +749,15 @@ namespace TeamWorkspace.Api.Migrations
                     b.Property<Guid>("ProjectId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<Guid?>("ShareToken")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("SketchFilesJson")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<string>("SketchSource")
                         .IsRequired()
+                        .HasMaxLength(512)
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<DateTimeOffset>("UpdatedAt")
@@ -763,6 +770,10 @@ namespace TeamWorkspace.Api.Migrations
 
                     b.HasIndex("ProjectId")
                         .IsUnique();
+
+                    b.HasIndex("ShareToken")
+                        .IsUnique()
+                        .HasFilter("[ShareToken] IS NOT NULL");
 
                     b.ToTable("IotProjects", (string)null);
                 });

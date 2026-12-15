@@ -26,7 +26,7 @@ function Brand() {
   )
 }
 
-const field = 'h-12 w-full rounded-lg border border-[#e4d6d7] bg-white pl-10 pr-10 text-[15px] text-[#1b1d21] outline-none focus-visible:outline-none transition placeholder:text-[#a2a4a9] focus:border-[#ab1f24] focus:ring-2 focus:ring-[#ab1f24]/15'
+const field = 'h-12 w-full rounded-lg border border-[#e4d6d7] bg-white pl-10 pr-10 text-[15px] text-[#1b1d21] outline-none focus-visible:outline-none transition placeholder:text-[#a2a4a9] focus:border-[#ab1f24]'
 
 export default function CampusLoginPage() {
   const { login, loading } = useAuth()

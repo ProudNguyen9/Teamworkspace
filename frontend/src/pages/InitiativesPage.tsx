@@ -1,9 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { tw } from '../api'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useParams, Link } from 'react-router-dom'
-import { Archive, CalendarDays, Check, ChevronDown, CircleCheck, CircleDashed, Clock, Compass, FolderKanban, Plus, Trash2, UserRound, X } from 'lucide-react'
-import { Avatar, Dropdown, EmptyState, Field, MenuItem, Modal, ModalFooter, toast, cx } from '../components/ui'
+import { Archive, CalendarDays, Check, CircleCheck, CircleDashed, Clock, Plus, Trash2, UserRound, X } from 'lucide-react'
+import { Avatar, DateChip, EmptyState, Modal, ModalFooter, SelectChip, toast, cx } from '../components/ui'
 import { fmtDate } from '../lib/utils'
 import type { Initiative, ProjectProgress } from '../lib/types'
 
@@ -37,23 +37,18 @@ export function InitiativesPage() {
   return (
     <div className="flex h-full min-h-0 flex-col">
       {/* header trang kiểu Plane: tiêu đề + bộ lọc + hành động */}
-      <div className="shrink-0 border-b border-app bg-surface px-4 pb-3 pt-4 sm:px-6">
-        <div className="flex flex-wrap items-center gap-3">
-          <h1 className="flex items-center gap-2 font-display text-[17px] font-bold text-1"><Compass size={18} className="text-dntu-600" /> Mục tiêu</h1>
-          {!isLoading && !!all.length && <span className="text-[12px] tabular-nums text-3">{all.length} mục tiêu</span>}
-          <div className="flex-1" />
-          <button className="btn btn-primary btn-sm" onClick={() => setOpen(true)}><Plus size={14} /> Mục tiêu mới</button>
-        </div>
-        <div role="tablist" className="mt-2.5 flex items-center gap-4 overflow-x-auto sm:gap-5">
+      <div className="flex shrink-0 items-center gap-3 border-b border-app bg-surface px-4 pt-2 sm:px-6">
+        <div role="tablist" className="flex min-w-0 flex-1 items-center gap-4 overflow-x-auto overflow-y-hidden sm:gap-5">
           {FILTERS.map(s => (
             <button key={s || 'all'} type="button" role="tab" aria-selected={filter === s} onClick={() => setFilter(s)}
-              className={cx('-mb-px shrink-0 border-b-2 pb-2 text-[13px] font-medium transition-colors',
+              className={cx('shrink-0 border-b-2 pb-2 pt-1 text-[13px] font-medium transition-colors',
                 filter === s ? 'border-dntu-600 text-1' : 'border-transparent text-3 hover:text-1')}>
               {s ? INITIATIVE_STATUS[s as keyof typeof INITIATIVE_STATUS].label : 'Tất cả'}
               <span className="ml-1.5 tabular-nums text-[11px] text-3">{s ? countBy(s) : all.length}</span>
             </button>
           ))}
         </div>
+        <button className="btn btn-primary btn-sm mb-1.5 shrink-0" onClick={() => setOpen(true)}><Plus size={14} /> Mục tiêu mới</button>
       </div>
 
       {/* grid card kiểu Plane Modules */}
@@ -71,13 +66,8 @@ export function InitiativesPage() {
         </div>
       </div>
 
-      {/* peek overview — panel trượt từ phải, kiểu Plane */}
-      {sel && (
-        <InitiativePeek slug={slug} i={sel} projects={projects ?? []} members={members ?? []}
-          onClose={() => setPeekId(null)} onDone={refresh} />
-      )}
-
-      <InitiativeModal slug={slug} open={open} onClose={() => setOpen(false)} members={members ?? []} onDone={refresh} />
+      <InitiativeModal slug={slug} initiative={sel} open={open || !!sel} onClose={() => { setOpen(false); setPeekId(null) }}
+        members={members ?? []} projects={projects ?? []} onDone={refresh} />
     </div>
   )
 }
@@ -127,156 +117,6 @@ function InitiativeCard({ slug, i, members, onPeek, onDone }: {
   )
 }
 
-function InitiativePeek({ slug, i, projects, members, onClose, onDone }: {
-  slug: string; i: Initiative
-  projects: { id: string; name: string; key: string; color: string }[]
-  members: { userId: string; displayName: string }[]
-  onClose: () => void; onDone: () => void
-}) {
-  const [picking, setPicking] = useState(false)
-  const { data: detail, refetch: refetchDetail } = useQuery({
-    queryKey: ['initiative', i.id],
-    queryFn: () => tw.getApiV1WorkspacesSlugInitiativesIid(slug, i.id),
-  })
-  const linked = new Set(i.projectIds)
-  const st = statusOf(i.status)
-  const pct = i.totalItems ? Math.round((i.doneItems / i.totalItems) * 100) : 0
-
-  return (
-    <>
-      <div className="fixed inset-0 z-40 bg-ink-950/25" onClick={onClose} />
-      <aside className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[480px] flex-col border-l border-app bg-surface shadow-2xl">
-        <div className="flex h-12 shrink-0 items-center gap-2 border-b border-app px-4">
-          <span className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[12.5px] font-medium" style={{ color: st.color, background: st.color + '1a' }}>
-            <st.Icon size={14} />{st.label}
-          </span>
-          <div className="flex-1" />
-          <StatusDropdown slug={slug} i={i} onDone={onDone} />
-          <button className="flex h-7 w-7 items-center justify-center rounded-md text-3 hover:bg-app hover:text-1" aria-label="Đóng" onClick={onClose}><X size={16} /></button>
-        </div>
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
-          <h2 className="font-display text-[20px] font-semibold leading-snug text-1">{i.name}</h2>
-
-          <div className="mt-4">
-            <div className="flex items-baseline justify-between">
-              <span className="text-[10.5px] font-semibold uppercase tracking-wide text-3">Tiến độ gộp</span>
-              <span className="text-[12px] font-semibold tabular-nums text-1">{pct}%<span className="ml-1.5 font-medium text-3">{i.doneItems}/{i.totalItems} việc</span></span>
-            </div>
-            <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-ink-200 dark:bg-ink-700">
-              <div className="h-full rounded-full bg-dntu-600 transition-all" style={{ width: `${pct}%` }} />
-            </div>
-          </div>
-
-          {/* thuộc tính */}
-          <dl className="mt-5 space-y-3 border-y border-app py-4 text-[13px]">
-            <div className="flex min-h-7 items-center gap-2">
-              <dt className="flex w-[96px] shrink-0 items-center gap-2 text-2"><UserRound size={14} className="text-3" />Chủ sở hữu</dt>
-              <dd className="min-w-0 flex-1"><OwnerDropdown slug={slug} i={i} members={members} onDone={onDone} /></dd>
-            </div>
-            <div className="flex min-h-7 items-center gap-2">
-              <dt className="flex w-[96px] shrink-0 items-center gap-2 text-2"><CalendarDays size={14} className="text-3" />Hạn</dt>
-              <dd className="min-w-0 flex-1 text-1">
-                {i.targetDate ? fmtDate(i.targetDate) : <span className="inline-flex h-7 items-center rounded-md bg-app px-2 text-3">Chưa đặt</span>}
-              </dd>
-            </div>
-            <div className="flex min-h-7 items-center gap-2">
-              <dt className="flex w-[96px] shrink-0 items-center gap-2 text-2"><FolderKanban size={14} className="text-3" />Project</dt>
-              <dd className="min-w-0 flex-1 font-medium tabular-nums text-1">{i.projectIds.length}</dd>
-            </div>
-          </dl>
-
-          {i.descriptionHtml && <div className="rich-text mt-4 text-[13.5px] leading-[1.7] text-2" dangerouslySetInnerHTML={{ __html: i.descriptionHtml }} />}
-
-          <div className="mt-5">
-            <div className="mb-2 flex items-center justify-between">
-              <span className="text-[10.5px] font-semibold uppercase tracking-wide text-3">Project trong mục tiêu</span>
-              {!picking && <button className="text-[12px] font-medium text-dntu-600 hover:underline" onClick={() => setPicking(true)}><Plus size={12} className="inline" /> Gắn project</button>}
-            </div>
-            {picking && (
-              <ProjectPicker className="mb-2" projects={projects.filter(p => !linked.has(p.id))}
-                onPick={async pid2 => { await tw.putApiV1WorkspacesSlugInitiativesIidProjects(slug, i.id, { projectIds: [...i.projectIds, pid2] }); setPicking(false); onDone(); refetchDetail() }}
-                onClose={() => setPicking(false)} />
-            )}
-            {!detail && <div className="h-16 animate-pulse rounded-md bg-ink-100 dark:bg-ink-800" />}
-            {detail?.projects?.length ? (
-              <ul className="space-y-1.5">
-                {detail.projects.map((p: ProjectProgress) => {
-                  const pp = p.total ? Math.round((p.done / p.total) * 100) : 0
-                  return (
-                    <li key={p.projectId}>
-                      <Link to={`/${slug}/projects/${p.projectId}`} onClick={onClose} className="flex items-center gap-3 rounded-md border border-app bg-surface px-3 py-2 transition-colors hover:border-ink-300 dark:hover:border-ink-600">
-                        <span className="flex h-6 w-8 shrink-0 items-center justify-center rounded-[5px] font-mono text-[9px] font-bold text-white" style={{ background: p.color }}>{p.key.slice(0, 3)}</span>
-                        <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-1">{p.name}</span>
-                        <span className="hidden w-24 sm:block">
-                          <span className="block h-1.5 overflow-hidden rounded-full bg-ink-200 dark:bg-ink-700"><span className="block h-full rounded-full" style={{ width: `${pp}%`, background: p.color }} /></span>
-                        </span>
-                        <span className="shrink-0 text-[11.5px] tabular-nums text-3">{pp}%</span>
-                      </Link>
-                    </li>
-                  )
-                })}
-              </ul>
-            ) : detail && <p className="text-[12.5px] text-3">Chưa gắn project nào.</p>}
-          </div>
-        </div>
-      </aside>
-    </>
-  )
-}
-
-/** Dropdown trạng thái kiểu menu — icon màu + nhãn + tick. */
-function StatusDropdown({ slug, i, onDone }: { slug: string; i: Initiative; onDone: () => void }) {
-  const st = statusOf(i.status)
-  const change = async (v: string) => {
-    if (v === i.status) return
-    try { await tw.patchApiV1WorkspacesSlugInitiativesIid(slug, i.id, { status: v }); onDone() }
-    catch { toast.err('Không đổi được trạng thái.') }
-  }
-  return (
-    <Dropdown align="right" width={200} trigger={
-      <button className="inline-flex h-7 items-center gap-1.5 rounded-md border border-app bg-surface px-2 text-[12.5px] font-medium text-1 transition-colors hover:bg-app">
-        <st.Icon size={14} style={{ color: st.color }} /> {st.label} <ChevronDown size={12} className="opacity-60" />
-      </button>
-    }>
-      {close => (
-        <div className="p-1">
-          {Object.entries(INITIATIVE_STATUS).map(([v, s]) => (
-            <MenuItem key={v} label={s.label}
-              icon={<s.Icon size={14} style={{ color: s.color }} />}
-              onClick={() => { close(); change(v) }} />
-          ))}
-        </div>
-      )}
-    </Dropdown>
-  )
-}
-
-function OwnerDropdown({ slug, i, members, onDone }: { slug: string; i: Initiative; members: { userId: string; displayName: string }[]; onDone: () => void }) {
-  const change = async (ownerId: string) => {
-    try { await tw.patchApiV1WorkspacesSlugInitiativesIid(slug, i.id, { ownerId: ownerId || '00000000-0000-0000-0000-000000000000' }); onDone() }
-    catch { toast.err('Không đổi được chủ sở hữu.') }
-  }
-  return (
-    <Dropdown align="right" width={210} trigger={
-      <button className="inline-flex min-w-0 items-center gap-1.5 text-[13px] text-1 transition-colors hover:text-dntu-600">
-        {i.ownerName ? <><Avatar name={i.ownerName} size={16} /><span className="truncate">{i.ownerName}</span></> : <span className="inline-flex h-7 items-center rounded-md bg-app px-2 text-3">Chưa gán</span>}
-        <ChevronDown size={11} className="shrink-0 opacity-60" />
-      </button>
-    }>
-      {close => (
-        <div className="p-1">
-          <MenuItem label="— Chưa gán —" onClick={() => { close(); change('') }} />
-          {members.map(m => (
-            <MenuItem key={m.userId} label={m.displayName}
-              icon={<Avatar name={m.displayName} size={14} />}
-              onClick={() => { close(); change(m.userId) }} />
-          ))}
-        </div>
-      )}
-    </Dropdown>
-  )
-}
-
 function ProjectPicker({ className, projects, onPick, onClose }: { className?: string; projects: { id: string; name: string; key: string; color: string }[]; onPick: (id: string) => void; onClose: () => void }) {
   if (!projects.length) return <div className={cx('flex items-center gap-2 text-[12.5px] text-3', className)}>Tất cả project đã được gắn. <button className="text-1 underline" onClick={onClose}>Đóng</button></div>
   return (
@@ -305,48 +145,147 @@ function InitiativeSkeleton() {
   )
 }
 
-function InitiativeModal({ slug, open, onClose, members, onDone }: {
-  slug: string; open: boolean; onClose: () => void
-  members: { userId: string; displayName: string }[]; onDone: () => void
+const escHtml = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+const htmlToText = (h?: string | null) => (h ?? '').replace(/<br\s*\/?>/gi, '\n').replace(/<\/p>\s*<p>/gi, '\n').replace(/<[^>]+>/g, '')
+  .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').trim()
+const textToHtml = (t: string) => t.trim() ? `<p>${escHtml(t.trim()).replace(/\n/g, '<br/>')}</p>` : ''
+const NO_OWNER = '00000000-0000-0000-0000-000000000000'
+
+/** Modal tạo / sửa mục tiêu — tiêu đề + mô tả không viền, hàng chip thuộc tính, (khi sửa) danh sách project. */
+function InitiativeModal({ slug, initiative, open, onClose, members, projects, onDone }: {
+  slug: string; initiative: Initiative | null; open: boolean; onClose: () => void
+  members: { userId: string; displayName: string }[]
+  projects: { id: string; name: string; key: string; color: string }[]; onDone: () => void
 }) {
+  const edit = !!initiative
   const [name, setName] = useState('')
   const [desc, setDesc] = useState('')
+  const [descDirty, setDescDirty] = useState(false)
   const [ownerId, setOwnerId] = useState('')
-  const [targetDate, setTargetDate] = useState('')
+  const [status, setStatus] = useState('Planned')
+  const [targetDate, setTargetDate] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [picking, setPicking] = useState(false)
+
+  useEffect(() => {
+    if (!open) return
+    setName(initiative?.name ?? ''); setDesc(htmlToText(initiative?.descriptionHtml)); setDescDirty(false)
+    setOwnerId(initiative?.ownerId ?? ''); setStatus(initiative?.status ?? 'Planned')
+    setTargetDate(initiative?.targetDate ? initiative.targetDate.slice(0, 10) : null); setPicking(false)
+  }, [open, initiative?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const { data: detail, refetch: refetchDetail } = useQuery({
+    queryKey: ['initiative', initiative?.id],
+    queryFn: () => tw.getApiV1WorkspacesSlugInitiativesIid(slug, initiative!.id),
+    enabled: open && edit,
+  })
+  const linked = new Set(initiative?.projectIds ?? [])
 
   async function submit() {
-    if (!name.trim() || busy) return
+    if (name.trim().length < 2 || busy) return
     setBusy(true)
     try {
-      await tw.postApiV1WorkspacesSlugInitiatives(slug, {
-        name: name.trim(), descriptionHtml: desc.trim() ? `<p>${desc.trim()}</p>` : undefined,
-        ownerId: ownerId || undefined, targetDate: targetDate || undefined,
-      })
-      setName(''); setDesc(''); setOwnerId(''); setTargetDate('')
-      onDone(); onClose(); toast.ok('Đã tạo mục tiêu.')
-    } catch { toast.err('Không tạo được mục tiêu.') }
+      if (initiative) {
+        await tw.patchApiV1WorkspacesSlugInitiativesIid(slug, initiative.id, {
+          name: name.trim(), status, targetDate: targetDate || undefined, ownerId: ownerId || NO_OWNER,
+          ...(descDirty ? { descriptionHtml: textToHtml(desc) } : {}),
+        })
+        toast.ok('Đã lưu mục tiêu.')
+      } else {
+        await tw.postApiV1WorkspacesSlugInitiatives(slug, {
+          name: name.trim(), descriptionHtml: textToHtml(desc) || undefined,
+          ownerId: ownerId || undefined, targetDate: targetDate || undefined,
+        })
+        toast.ok('Đã tạo mục tiêu.')
+      }
+      onDone(); onClose()
+    } catch { toast.err(edit ? 'Không lưu được mục tiêu.' : 'Không tạo được mục tiêu.') }
     finally { setBusy(false) }
   }
 
+  async function remove() {
+    if (!initiative) return
+    try { await tw.deleteApiV1WorkspacesSlugInitiativesIid(slug, initiative.id); onDone(); onClose(); toast.ok('Đã xóa mục tiêu.') }
+    catch { toast.err('Không xóa được mục tiêu.') }
+  }
+
+  const st = statusOf(status)
+  const pct = initiative?.totalItems ? Math.round((initiative.doneItems / initiative.totalItems) * 100) : 0
   return (
-    <Modal open={open} onClose={onClose} title="Mục tiêu mới" description="Mục tiêu gom tiến độ của nhiều project cùng hướng tới một kết quả lớn.">
-      <div className="space-y-4">
-        <Field label="Tên mục tiêu"><input className="input" value={name} onChange={e => setName(e.target.value)} placeholder="Ví dụ: Tăng chất lượng đồ án tốt nghiệp" autoFocus /></Field>
-        <Field label="Mô tả" optional><textarea className="input" rows={2} value={desc} onChange={e => setDesc(e.target.value)} placeholder="Kết quả kỳ vọng, phạm vi…" /></Field>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <Field label="Người phụ trách" optional>
-            <select className="input" value={ownerId} onChange={e => setOwnerId(e.target.value)}>
-              <option value="">— Chưa gán —</option>
-              {members.map(m => <option key={m.userId} value={m.userId}>{m.displayName}</option>)}
-            </select>
-          </Field>
-          <Field label="Hạn mục tiêu" optional><input type="date" className="input" value={targetDate} onChange={e => setTargetDate(e.target.value)} /></Field>
+    <Modal open={open} onClose={onClose} size="lg" title={null}>
+      <div className="px-5 pb-3.5 pt-4">
+        <input className="no-focus-ring w-full bg-transparent font-display text-[22px] font-semibold leading-snug text-1 outline-none placeholder:text-ink-300 dark:placeholder:text-ink-600"
+          value={name} onChange={e => setName(e.target.value)} placeholder="Tên mục tiêu" autoFocus maxLength={200}
+          onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void submit() } }} />
+        <textarea className="no-focus-ring mt-1 w-full resize-none bg-transparent text-[13.5px] leading-relaxed text-2 outline-none placeholder:text-3" rows={!desc ? 1 : desc.includes('\n') || desc.length > 80 ? 3 : 2}
+          value={desc} onChange={e => { setDesc(e.target.value); setDescDirty(true) }} placeholder="Mô tả ngắn — kết quả kỳ vọng, phạm vi…" />
+        <div className="mt-4 grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-3">
+          <div>
+            <div className="mb-1 text-[12px] text-3">Trạng thái</div>
+            <SelectChip compact outline icon={<st.Icon size={14} style={{ color: st.color }} />} label="Trạng thái" value={status} onChange={setStatus} width={190}
+              options={Object.entries(INITIATIVE_STATUS).map(([v, x]) => ({ value: v, label: x.label, icon: <x.Icon size={14} style={{ color: x.color }} /> }))} />
+          </div>
+          <div>
+            <div className="mb-1 text-[12px] text-3">Người phụ trách</div>
+            <SelectChip compact outline icon={<UserRound size={14} />} label="Người phụ trách" value={ownerId} onChange={setOwnerId} width={230}
+              options={[{ value: '', label: 'Chưa gán', icon: <UserRound size={14} /> },
+                ...members.map(m => ({ value: m.userId, label: m.displayName, icon: <Avatar name={m.displayName} size={14} /> }))]} />
+          </div>
+          <div>
+            <div className="mb-1 text-[12px] text-3">Hạn hoàn thành</div>
+            <DateChip variant="outline" icon={<CalendarDays size={13} />} placeholder="Chọn ngày" value={targetDate} onChange={setTargetDate} />
+          </div>
         </div>
+        {initiative && (
+          <div className="mt-4">
+            <div className="mb-1 flex items-center justify-between text-[12px] text-3">
+              <span>Tiến độ</span>
+              <span className="tabular-nums"><span className="font-medium text-1">{pct}%</span> · {initiative.doneItems}/{initiative.totalItems} việc</span>
+            </div>
+            <div className="h-1.5 overflow-hidden rounded-full bg-ink-100 dark:bg-ink-800">
+              <div className="h-full rounded-full transition-all" style={{ width: `${pct}%`, background: st.color }} />
+            </div>
+          </div>
+        )}
       </div>
-      <ModalFooter>
-        <button className="btn btn-outline" onClick={onClose}>Hủy</button>
-        <button className="btn btn-primary" disabled={busy || name.trim().length < 2} onClick={submit}><Check size={14} /> Tạo mục tiêu</button>
+
+      {initiative && (
+        <div className="border-t border-app px-5 py-2.5">
+          <div className="flex h-7 items-center justify-between">
+            <span className="text-[13px] font-medium text-1">Project <span className="ml-1 font-normal tabular-nums text-3">{initiative.projectIds.length}</span></span>
+            {!picking && <button type="button" className="inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-[12.5px] font-medium text-dntu-600 hover:bg-dntu-50 dark:hover:bg-dntu-950" onClick={() => setPicking(true)}><Plus size={13} /> Gắn project</button>}
+          </div>
+          {picking && (
+            <ProjectPicker className="my-2" projects={projects.filter(p => !linked.has(p.id))}
+              onPick={async pid2 => { await tw.putApiV1WorkspacesSlugInitiativesIidProjects(slug, initiative.id, { projectIds: [...initiative.projectIds, pid2] }); setPicking(false); onDone(); refetchDetail() }}
+              onClose={() => setPicking(false)} />
+          )}
+          {!detail && <div className="mt-1 h-10 animate-pulse rounded-md bg-ink-100 dark:bg-ink-800" />}
+          {detail?.projects?.length ? (
+            <ul className="-mx-1.5 mt-1">
+              {detail.projects.map((p: ProjectProgress) => {
+                const pp = p.total ? Math.round((p.done / p.total) * 100) : 0
+                return (
+                  <li key={p.projectId}>
+                    <Link to={`/${slug}/projects/${p.projectId}`} onClick={onClose} className="flex items-center gap-2.5 rounded-md px-1.5 py-2 transition-colors hover:bg-app">
+                      <span className="h-2 w-2 shrink-0 rounded-[2px]" style={{ background: p.color }} />
+                      <span className="min-w-0 flex-1 truncate text-[13px] text-1">{p.name}</span>
+                      <span className="text-[12px] tabular-nums text-3">{p.done}/{p.total}</span>
+                      <span className="w-9 text-right text-[12px] tabular-nums text-2">{pp}%</span>
+                    </Link>
+                  </li>
+                )
+              })}
+            </ul>
+          ) : detail && !picking && <p className="text-[13px] text-3">Chưa gắn project nào.</p>}
+        </div>
+      )}
+
+      <ModalFooter left={edit ? (
+        <button type="button" className="inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-[12.5px] text-3 transition-colors hover:bg-dntu-50 hover:text-dntu-700 dark:hover:bg-dntu-950" onClick={remove}><Trash2 size={13} /> Xóa</button>
+      ) : undefined}>
+        <button type="button" className="btn btn-outline" onClick={onClose}>Hủy</button>
+        <button type="button" className="btn btn-primary" disabled={busy || name.trim().length < 2} onClick={submit}><Check size={14} /> {edit ? 'Lưu' : 'Tạo mục tiêu'}</button>
       </ModalFooter>
     </Modal>
   )

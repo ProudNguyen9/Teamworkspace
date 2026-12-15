@@ -29,7 +29,7 @@ const DNTU_DARK: monaco.editor.IStandaloneThemeData = {
   },
 }
 
-export function SketchEditor({ value, onChange, readOnly }: { value: string; onChange: (v: string) => void; readOnly?: boolean }) {
+export function SketchEditor({ value, onChange, readOnly, fileName }: { value: string; onChange: (v: string) => void; readOnly?: boolean; fileName?: string }) {
   const host = useRef<HTMLDivElement>(null)
   const ed = useRef<monaco.editor.IStandaloneCodeEditor | null>(null)
   const theme = useAuth(s => s.me?.theme)
@@ -39,9 +39,11 @@ export function SketchEditor({ value, onChange, readOnly }: { value: string; onC
   useEffect(() => {
     monaco.editor.defineTheme('dntu-dark', DNTU_DARK)
     const dark = theme === 'dark' || (theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches)
+    const ext = fileName?.split('.').pop()?.toLowerCase()
+    const lang = ext === 'json' ? 'json' : 'cpp'
     const e = monaco.editor.create(host.current!, {
       value,
-      language: 'cpp',
+      language: lang,
       theme: dark ? 'dntu-dark' : 'vs',
       readOnly,
       fontSize: 13,

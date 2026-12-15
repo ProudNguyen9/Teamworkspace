@@ -71,8 +71,12 @@ docker run --rm -d --name iot-sim -p 4321:4321 -p 5555:5555 -p 4444:4444 dntu/io
 # 3. Chạy bridge (host .NET 10)
 cd bridge
 dotnet run
-# -> mở http://localhost:5900 : LED GPIO2 nhấp nháy + serial log + nút GPIO23
+# -> mở http://localhost:5900 : dashboard (KPI/gauge/chart realtime + GPIO + serial)
 ```
+
+Dashboard tách 3 file `wwwroot/{index.html,style.css,script.js}` (dark/light, skeleton, reconnect WS).
+Telemetry: firmware `Serial.print` dòng `key=value` hoặc JSON (`temp=25.3 hum=60 lux=1200 rssi=-48`,
+hoặc `{"temp":25.3}`) → tự lên card/gauge/chart. Slider gửi `dim=<0-255>` / `fan=<0-100>` vào UART.
 
 Muốn chạy firmware khác: mount thư mục chứa `flash_image.bin` vào `/fw`
 (`-v %cd%\build:/fw`) hoặc build lại image sau khi sửa `firmware/blink/blink.ino`.

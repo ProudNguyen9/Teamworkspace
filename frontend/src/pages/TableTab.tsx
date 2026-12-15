@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import { CalendarDays } from 'lucide-react'
+import { CalendarDays, Check, ChevronDown } from 'lucide-react'
 import { tw } from '../api'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Avatar, cx, DateChip } from '../components/ui'
+import { Avatar, cx, DateChip, Dropdown, PriorityIcon } from '../components/ui'
 import { dueState } from '../lib/utils'
 import { ItemPeek } from './ItemPeek'
 
@@ -11,6 +11,35 @@ const PAGE_SIZE = 50
 // Bảng spreadsheet — hàng là công việc, sửa nhanh trạng thái/ưu tiên/ngày ngay trong bảng.
 // Phân trang + sắp xếp server-side để chịu được project hàng nghìn việc —
 // sort 'state' là ngoại lệ client-side trong trang vì backend chưa có khóa sắp xếp đó.
+function CellSelect({ value, options, onChange, width = 180 }: {
+  value: string; onChange: (v: string) => void; width?: number
+  options: { value: string; label: string; color?: string; icon?: React.ReactNode }[]
+}) {
+  const cur = options.find(o => o.value === value)
+  return (
+    <Dropdown align="left" width={width} trigger={
+      <button type="button" className="flex h-7 w-full items-center gap-1.5 rounded-md px-1.5 text-left text-xs font-medium transition-colors hover:bg-app">
+        {cur?.icon}
+        <span className="min-w-0 flex-1 truncate" style={cur?.color ? { color: cur.color } : undefined}>{cur?.label ?? '—'}</span>
+        <ChevronDown size={12} className="shrink-0 opacity-40" />
+      </button>}>
+      {close => (
+        <div role="listbox">
+          {options.map(o => (
+            <button key={o.value} type="button" role="option" aria-selected={o.value === value}
+              onClick={() => { close(); if (o.value !== value) onChange(o.value) }}
+              className="flex w-full items-center gap-2.5 rounded-[5px] px-2 py-1.5 text-left text-[13px] transition-colors hover:bg-dntu-50 hover:text-1 dark:hover:bg-dntu-950">
+              <span className="flex w-4 shrink-0 justify-center">{o.icon}</span>
+              <span className="min-w-0 flex-1 truncate">{o.label}</span>
+              {o.value === value && <Check size={14} className="shrink-0 text-dntu-600" />}
+            </button>
+          ))}
+        </div>
+      )}
+    </Dropdown>
+  )
+}
+
 export function TableTab({ slug, pid }: { slug: string; pid: string }) {
   const qclient = useQueryClient()
   const [peekId, setPeekId] = useState<string | null>(null)
@@ -79,16 +108,12 @@ export function TableTab({ slug, pid }: { slug: string; pid: string }) {
                 <button className="block w-full truncate text-left text-[13px] font-medium text-1 hover:text-dntu-600" onClick={() => setPeekId(i.id)}>{i.title}</button>
               </td>
               <td className="border-b border-app px-3 py-1.5">
-                <select className="no-focus-ring w-full cursor-pointer rounded border-0 bg-transparent py-0.5 text-xs font-medium focus:ring-1 focus:ring-dntu-500"
-                  style={{ color: i.stateColor }} value={i.stateId} onChange={e => quickPatch(i.id, { stateId: e.target.value })}>
-                  {(states ?? []).map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-                </select>
+                <CellSelect width={190} value={i.stateId} onChange={v => quickPatch(i.id, { stateId: v })}
+                  options={(states ?? []).map(st => ({ value: st.id, label: st.name, color: st.color, icon: <span className="h-2 w-2 rounded-full" style={{ background: st.color }} /> }))} />
               </td>
               <td className="border-b border-app px-3 py-1.5">
-                <select className="no-focus-ring w-full cursor-pointer rounded border-0 bg-transparent py-0.5 text-xs focus:ring-1 focus:ring-dntu-500"
-                  value={i.priority} onChange={e => quickPatch(i.id, { priority: e.target.value })}>
-                  {['None', 'Low', 'Medium', 'High', 'Urgent'].map(p => <option key={p} value={p}>{{ None: 'Không', Low: 'Thấp', Medium: 'Trung bình', High: 'Cao', Urgent: 'Khẩn cấp' }[p]}</option>)}
-                </select>
+                <CellSelect width={170} value={i.priority} onChange={v => quickPatch(i.id, { priority: v })}
+                  options={['None', 'Low', 'Medium', 'High', 'Urgent'].map(p => ({ value: p, label: { None: 'Không', Low: 'Thấp', Medium: 'Trung bình', High: 'Cao', Urgent: 'Khẩn cấp' }[p] ?? p, icon: <PriorityIcon value={p} /> }))} />
               </td>
               <td className="border-b border-app px-3 py-1.5">
                 <div className="flex -space-x-1.5">

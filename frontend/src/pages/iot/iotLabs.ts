@@ -7,7 +7,7 @@ export interface LabCheck {
   expect?: 'toggle' | 'saw0' | 'saw1'  // pin: đã đảo mức / đã thấy 0 / đã thấy 1
   topic?: string                   // mqtt: topic cần thấy message
 }
-export interface IotLabPreset { id: string; name: string; desc: string; sketch: string; circuit: string; checks?: LabCheck[] }
+export interface IotLabPreset { id: string; name: string; desc: string; sketch: string; circuit: string; checks?: LabCheck[]; libs?: string }
 
 export const IOT_LABS: IotLabPreset[] = [
   {
@@ -607,6 +607,334 @@ void loop() {
       { type: 'serial', pattern: 'quay NGHICH', desc: 'Serial báo chiều quay nghịch (đã đảo)' },
       { type: 'pin', gpio: 16, expect: 'toggle', desc: 'IN1 (GPIO16) đảo mức' },
       { type: 'pin', gpio: 17, expect: 'saw1', desc: 'IN2 (GPIO17) từng lên 1 (pha nghịch)' },
+    ],
+  },
+  {
+    id: 'dht-oled',
+    name: 'Lab 10 · DHT22 + OLED SSD1306',
+    desc: 'Đọc DHT22 thật (1-wire timing) → serial + OLED I2C (U8g2). Kéo slider trên cảm biến đổi nhiệt/ẩm.',
+    libs: 'U8g2',
+    sketch: `// Lab 10 — DHT22 (DAT=GPIO27) + OLED SSD1306 I2C (SDA=21, SCL=22)
+#include <Wire.h>
+#include <U8g2lib.h>
+U8G2_SSD1306_128X64_NONAME_F_HW_I2C oled(U8G2_R0, U8X8_PIN_NONE);
+
+const int DHT = 27;
+
+// 2-phase pulse measure — đúng kiểu driver DHT thật
+unsigned long expectPulse(int pin, int lvl, unsigned long toUs) {
+  unsigned long t0 = micros();
+  while (digitalRead(pin) != lvl) { if (micros() - t0 > toUs) return 0; }
+  unsigned long t1 = micros();
+  while (digitalRead(pin) == lvl) { if (micros() - t1 > toUs) return micros() - t1; }
+  return micros() - t1;
+}
+
+bool dhtRead(float& temp, float& hum) {
+  pinMode(DHT, OUTPUT);
+  digitalWrite(DHT, LOW);  delay(2);
+  digitalWrite(DHT, HIGH); delayMicroseconds(40);
+  pinMode(DHT, INPUT);
+  noInterrupts();
+  if (expectPulse(DHT, LOW, 2000) == 0) { interrupts(); return false; }
+  if (expectPulse(DHT, HIGH, 2000) == 0) { interrupts(); return false; }
+  uint8_t data[5] = {0};
+  for (int i = 0; i < 40; i++) {
+    if (expectPulse(DHT, LOW, 2000) == 0) { interrupts(); return false; }
+    unsigned long h = expectPulse(DHT, HIGH, 2000);
+    if (h == 0) { interrupts(); return false; }
+    data[i / 8] <<= 1;
+    if (h > 45) data[i / 8] |= 1;
+  }
+  interrupts();
+  if ((uint8_t)(data[0] + data[1] + data[2] + data[3]) != data[4]) return false;
+  hum = ((data[0] << 8) | data[1]) / 10.0f;
+  temp = ((data[2] << 8) | data[3]) / 10.0f;
+  return true;
+}
+
+void setup() {
+  Serial.begin(115200);
+  Wire.begin(21, 22);
+  oled.begin();
+  oled.setFont(u8g2_font_6x12_tf);
+  Serial.println("[LAB10] DHT22 + OLED");
+}
+
+void loop() {
+  float t, h;
+  if (dhtRead(t, h)) {
+    Serial.printf("[LAB10] T=%.1fC H=%.1f%%\\n", t, h);
+    oled.clearBuffer();
+    oled.drawStr(4, 16, "DNTU IoT Lab");
+    char buf[24];
+    snprintf(buf, sizeof(buf), "Nhiet do: %.1f C", t);
+    oled.drawStr(4, 34, buf);
+    snprintf(buf, sizeof(buf), "Do am:    %.1f %%", h);
+    oled.drawStr(4, 50, buf);
+    oled.sendBuffer();
+  } else {
+    Serial.println("[LAB10] DHT doc loi");
+  }
+  delay(1200);
+}
+`,
+    circuit: `{"version":1,"parts":[
+{"id":"board1","type":"esp32-devkit","x":320,"y":40,"props":{}},
+{"id":"dht1","type":"dht22","x":620,"y":540,"props":{"temp":23.5,"hum":60}},
+{"id":"oled1","type":"ssd1306","x":60,"y":520,"props":{}}
+],"wires":[
+{"id":"w1","a":{"part":"dht1","pin":"DAT"},"b":{"part":"board1","pin":"GPIO27"},"color":"#f5a524"},
+{"id":"w2","a":{"part":"dht1","pin":"VCC"},"b":{"part":"board1","pin":"3V3"},"color":"#e5484d"},
+{"id":"w3","a":{"part":"dht1","pin":"GND"},"b":{"part":"board1","pin":"GND3"},"color":"#24262b"},
+{"id":"w4","a":{"part":"oled1","pin":"SDA"},"b":{"part":"board1","pin":"GPIO21"},"color":"#5d9cec"},
+{"id":"w5","a":{"part":"oled1","pin":"SCL"},"b":{"part":"board1","pin":"GPIO22"},"color":"#e8833a"},
+{"id":"w6","a":{"part":"oled1","pin":"VCC"},"b":{"part":"board1","pin":"3V3"},"color":"#e5484d"},
+{"id":"w7","a":{"part":"oled1","pin":"GND"},"b":{"part":"board1","pin":"GND3"},"color":"#24262b"}
+]}`,
+    checks: [
+      { type: 'serial', pattern: 'T=[0-9.]+C H=[0-9.]+%', desc: 'Serial in nhiệt độ + độ ẩm đọc được' },
+    ],
+  },
+  {
+    id: 'lcd-i2c',
+    name: 'Lab 11 · LCD 16×2 (PCF8574)',
+    desc: 'LCD khiển qua PCF8574 I2C — raw nibble protocol, không cần lib.',
+    sketch: `// Lab 11 — LCD1602 qua PCF8574 @ 0x27 (SDA=21, SCL=22)
+#include <Wire.h>
+const uint8_t LCD = 0x27, BL = 0x08, EN = 0x04, RS = 0x01;
+
+void lcdWrite(uint8_t b) {
+  Wire.beginTransmission(LCD);
+  Wire.write(b | BL | EN); Wire.endTransmission();
+  Wire.beginTransmission(LCD);
+  Wire.write(b | BL); Wire.endTransmission();
+  delayMicroseconds(60);
+}
+void lcdByte(uint8_t v, bool rs) {
+  lcdWrite((v & 0xf0) | (rs ? RS : 0));
+  lcdWrite(((v << 4) & 0xf0) | (rs ? RS : 0));
+}
+void lcdCmd(uint8_t c) { lcdByte(c, false); delay(2); }
+void lcdChar(char c) { lcdByte((uint8_t)c, true); }
+void lcdPrint(const char* s) { while (*s) lcdChar(*s++); }
+void lcdGo(uint8_t c, uint8_t r) { lcdCmd(0x80 | (r ? 0x40 : 0) | c); }
+
+void setup() {
+  Serial.begin(115200);
+  Wire.begin(21, 22);
+  delay(50);
+  lcdCmd(0x33); lcdCmd(0x32); lcdCmd(0x28);  // 4-bit, 2 dòng
+  lcdCmd(0x0c); lcdCmd(0x06); lcdCmd(0x01); delay(2);
+  lcdGo(0, 0); lcdPrint("DNTU IoT Lab");
+  lcdGo(0, 1); lcdPrint("LCD1602 -> I2C");
+  Serial.println("[LAB11] LCD hien thi 2 dong");
+}
+void loop() {
+  static int n = 0;
+  lcdGo(0, 1); lcdPrint("Dem: ");
+  char buf[10]; snprintf(buf, sizeof(buf), "%-6d", n++);
+  lcdPrint(buf);
+  Serial.printf("[LAB11] dem %d\\n", n);
+  delay(1000);
+}
+`,
+    circuit: `{"version":1,"parts":[
+{"id":"board1","type":"esp32-devkit","x":320,"y":40,"props":{}},
+{"id":"lcd1","type":"lcd1602","x":620,"y":540,"props":{}}
+],"wires":[
+{"id":"w1","a":{"part":"lcd1","pin":"SDA"},"b":{"part":"board1","pin":"GPIO21"},"color":"#5d9cec"},
+{"id":"w2","a":{"part":"lcd1","pin":"SCL"},"b":{"part":"board1","pin":"GPIO22"},"color":"#e8833a"},
+{"id":"w3","a":{"part":"lcd1","pin":"VCC"},"b":{"part":"board1","pin":"VIN"},"color":"#e5484d"},
+{"id":"w4","a":{"part":"lcd1","pin":"GND"},"b":{"part":"board1","pin":"GND3"},"color":"#24262b"}
+]}`,
+    checks: [
+      { type: 'serial', pattern: 'LAB11', desc: 'Serial báo LCD hiển thị' },
+    ],
+  },
+  {
+    id: 'max7219-spi',
+    name: 'Lab 12 · MAX7219 ma trận (SPI)',
+    desc: 'LED matrix 8×8 qua SPI thật — raw register writes, không cần lib.',
+    sketch: `// Lab 12 — MAX7219: DIN=23(MOSI), CS=5, CLK=18
+#include <SPI.h>
+const int CS = 5;
+
+void mtxWrite(uint8_t reg, uint8_t val) {
+  digitalWrite(CS, LOW);
+  SPI.transfer(reg); SPI.transfer(val);
+  digitalWrite(CS, HIGH);
+}
+
+void setup() {
+  Serial.begin(115200);
+  SPI.begin(18, 19, 23);   // SCK, MISO(không dùng), MOSI
+  pinMode(CS, OUTPUT); digitalWrite(CS, HIGH);
+  mtxWrite(0x09, 0x00);    // no decode (raw matrix)
+  mtxWrite(0x0a, 0x08);    // intensity 8/15
+  mtxWrite(0x0b, 0x07);    // scan all 8
+  mtxWrite(0x0c, 0x01);    // normal op
+  mtxWrite(0x0f, 0x00);    // display test off
+  Serial.println("[LAB12] MAX7219 ve hinh tim");
+}
+const uint8_t HEART[8] = {0x66, 0xff, 0xff, 0xff, 0x7e, 0x3c, 0x18, 0x00};
+void loop() {
+  for (int r = 0; r < 8; r++) mtxWrite(r + 1, HEART[r]);
+  Serial.println("[LAB12] heart");
+  delay(2000);
+  for (int r = 1; r <= 8; r++) mtxWrite(r, 0);
+  delay(800);
+}
+`,
+    circuit: `{"version":1,"parts":[
+{"id":"board1","type":"esp32-devkit","x":320,"y":40,"props":{}},
+{"id":"mtx1","type":"max7219","x":620,"y":540,"props":{}}
+],"wires":[
+{"id":"w1","a":{"part":"mtx1","pin":"DIN"},"b":{"part":"board1","pin":"GPIO23"},"color":"#5d9cec"},
+{"id":"w2","a":{"part":"mtx1","pin":"CS"},"b":{"part":"board1","pin":"GPIO5"},"color":"#e8833a"},
+{"id":"w3","a":{"part":"mtx1","pin":"CLK"},"b":{"part":"board1","pin":"GPIO18"},"color":"#f5a524"},
+{"id":"w4","a":{"part":"mtx1","pin":"VCC"},"b":{"part":"board1","pin":"VIN"},"color":"#e5484d"},
+{"id":"w5","a":{"part":"mtx1","pin":"GND"},"b":{"part":"board1","pin":"GND3"},"color":"#24262b"}
+]}`,
+    checks: [
+      { type: 'serial', pattern: 'LAB12', desc: 'Serial báo vẽ hình' },
+    ],
+  },
+  {
+    id: 'rc522-spi',
+    name: 'Lab 13 · RC522 đọc thẻ (SPI)',
+    desc: 'RC522 thật qua SPI + PICC protocol (REQA/ANTICOLL/SELECT). Kéo thẻ lại đầu đọc.',
+    libs: 'MFRC522',
+    sketch: `// Lab 13 — MFRC522 qua SPI: SCK=18, MISO=19, MOSI=23, SS=5, RST=22
+#include <SPI.h>
+#include <MFRC522.h>
+const int SS_PIN = 5, RST_PIN = 22;
+MFRC522 mfrc(SS_PIN, RST_PIN);
+
+void setup() {
+  Serial.begin(115200);
+  SPI.begin(18, 19, 23);
+  mfrc.PCD_Init();
+  byte v = mfrc.PCD_ReadRegister(mfrc.VersionReg);
+  Serial.printf("[LAB13] RC522 version=0x%02X — keo the lai dau doc\\n", v);
+}
+
+void loop() {
+  if (!mfrc.PICC_IsNewCardPresent() || !mfrc.PICC_ReadCardSerial()) { delay(100); return; }
+  Serial.printf("[LAB13] UID:");
+  for (byte i = 0; i < mfrc.uid.size; i++) Serial.printf(" %02X", mfrc.uid.uidByte[i]);
+  Serial.println();
+  delay(1000);
+}
+`,
+    circuit: `{"version":1,"parts":[
+{"id":"board1","type":"esp32-devkit","x":320,"y":40,"props":{}},
+{"id":"rf1","type":"rfid-reader","x":620,"y":540,"props":{}},
+{"id":"card1","type":"rfid-card","x":840,"y":560,"props":{"uid":"A1B2C3D4"}}
+],"wires":[
+{"id":"w1","a":{"part":"rf1","pin":"SDA"},"b":{"part":"board1","pin":"GPIO5"},"color":"#e8833a"},
+{"id":"w2","a":{"part":"rf1","pin":"SCK"},"b":{"part":"board1","pin":"GPIO18"},"color":"#f5a524"},
+{"id":"w3","a":{"part":"rf1","pin":"MOSI"},"b":{"part":"board1","pin":"GPIO23"},"color":"#5d9cec"},
+{"id":"w4","a":{"part":"rf1","pin":"MISO"},"b":{"part":"board1","pin":"GPIO19"},"color":"#00a57d"},
+{"id":"w5","a":{"part":"rf1","pin":"RST"},"b":{"part":"board1","pin":"GPIO22"},"color":"#8b5cf6"},
+{"id":"w6","a":{"part":"rf1","pin":"3V3"},"b":{"part":"board1","pin":"3V3"},"color":"#e5484d"},
+{"id":"w7","a":{"part":"rf1","pin":"GND"},"b":{"part":"board1","pin":"GND3"},"color":"#24262b"}
+]}`,
+    checks: [
+      { type: 'serial', pattern: 'version=0x[0-9A-F]{2}', desc: 'Đọc được VersionReg RC522 (SPI thật)' },
+      { type: 'serial', pattern: 'UID:', desc: 'Kéo thẻ lại đầu đọc → serial in UID' },
+    ],
+  },
+  {
+    id: 'analog-adc',
+    name: 'Lab 14 · ADC — biến trở + TMP36',
+    desc: 'analogRead trên ADC thật (SAR): biến trở GPIO34, TMP36 GPIO35. Kéo slider đổi giá trị.',
+    sketch: `// Lab 14 — ADC: POT=GPIO34 (ADC1_CH6), TMP36=GPIO35 (ADC1_CH7)
+const int POT = 34, TMP = 35;
+void setup() {
+  Serial.begin(115200);
+  analogSetAttenuation(ADC_11db);
+  Serial.println("[LAB14] Doc ADC pot + TMP36");
+}
+void loop() {
+  int pot = analogRead(POT);
+  int raw = analogRead(TMP);
+  // QEMU chưa mô phỏng eFuse VREF → analogReadMilliVolts trả 0; quy đổi tay
+  // raw(12bit) -> mV theo thang ~3.1V (attenuation 11dB).
+  int mv = raw * 3100 / 4095;
+  float temp = (mv - 500) / 10.0f;
+  Serial.printf("[LAB14] pot=%d (%d%%) tmp=%dmV T=%.1fC\\n",
+                pot, pot * 100 / 4095, mv, temp);
+  delay(600);
+}
+`,
+    circuit: `{"version":1,"parts":[
+{"id":"board1","type":"esp32-devkit","x":320,"y":40,"props":{}},
+{"id":"pot1","type":"pot","x":600,"y":540,"props":{"value":50}},
+{"id":"tmp1","type":"tmp36","x":720,"y":540,"props":{"temp":25}}
+],"wires":[
+{"id":"w1","a":{"part":"pot1","pin":"W"},"b":{"part":"board1","pin":"GPIO34"},"color":"#f5a524"},
+{"id":"w2","a":{"part":"pot1","pin":"1"},"b":{"part":"board1","pin":"3V3"},"color":"#e5484d"},
+{"id":"w3","a":{"part":"pot1","pin":"3"},"b":{"part":"board1","pin":"GND3"},"color":"#24262b"},
+{"id":"w4","a":{"part":"tmp1","pin":"OUT"},"b":{"part":"board1","pin":"GPIO35"},"color":"#5d9cec"},
+{"id":"w5","a":{"part":"tmp1","pin":"VCC"},"b":{"part":"board1","pin":"3V3"},"color":"#e5484d"},
+{"id":"w6","a":{"part":"tmp1","pin":"GND"},"b":{"part":"board1","pin":"GND3"},"color":"#24262b"}
+]}`,
+    checks: [
+      { type: 'serial', pattern: 'pot=[0-9]+', desc: 'Serial in giá trị ADC biến trở' },
+      { type: 'serial', pattern: 'T=[0-9.]+C', desc: 'Serial in nhiệt độ TMP36' },
+    ],
+  },
+  {
+    id: 'webserver',
+    name: 'Lab 15 · Web server (DNTUNet)',
+    desc: 'WiFi API chuẩn qua OpenEth — nút "Web" trên toolbar mở trang của firmware (hostfwd :80).',
+    sketch: `// Lab 15 — web server trong firmware: WiFi API chuẩn, chạy qua OpenEth.
+// DNTUNet shim đổi WiFi.* → card mạng ảo; trên board thật bỏ 1 dòng include.
+#include <DNTUNet.h>
+#include <WiFi.h>
+
+WiFiServer server(80);
+const int LED = 2;
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(LED, OUTPUT);
+  WiFi.begin("DNTU-Lab");       // → OpenEth + DHCP
+  while (WiFi.status() != WL_CONNECTED) { delay(200); Serial.print('.'); }
+  Serial.printf("\\n[LAB15] IP: %s\\n", WiFi.localIP().toString().c_str());
+  server.begin();
+  Serial.println("[LAB15] HTTP :80 — mo bang nut 'Web' tren toolbar");
+}
+
+void loop() {
+  WiFiClient c = server.available();
+  if (!c) { delay(10); return; }
+  String req = c.readStringUntil('\\r');
+  Serial.printf("[LAB15] GET %s\\n", req.c_str());
+  if (req.indexOf("/led/on") > 0) digitalWrite(LED, HIGH);
+  else if (req.indexOf("/led/off") > 0) digitalWrite(LED, LOW);
+  String body = "<h1>DNTU IoT Lab</h1><p>ESP32 trong QEMU — LED GPIO2 hien " +
+    String(digitalRead(LED) ? "BAT" : "TAT") +
+    "</p><p><a href='/led/on'>BAT LED</a> | <a href='/led/off'>TAT LED</a></p>";
+  c.printf("HTTP/1.1 200 OK\\r\\nContent-Type: text/html\\r\\nContent-Length: %d\\r\\n\\r\\n%s",
+           body.length(), body.c_str());
+  delay(5);
+  c.stop();
+}
+`,
+    circuit: `{"version":1,"parts":[
+{"id":"board1","type":"esp32-devkit","x":320,"y":40,"props":{}},
+{"id":"led1","type":"led","x":320,"y":560,"props":{"color":"green"}},
+{"id":"r1","type":"resistor","x":320,"y":500,"props":{"ohms":330}}
+],"wires":[
+{"id":"w1","a":{"part":"board1","pin":"GPIO2"},"b":{"part":"r1","pin":"1"},"color":"#00a57d"},
+{"id":"w3","a":{"part":"r1","pin":"2"},"b":{"part":"led1","pin":"A"},"color":"#00a57d"},
+{"id":"w2","a":{"part":"led1","pin":"K"},"b":{"part":"board1","pin":"GND3"},"color":"#24262b"}
+]}`,
+    checks: [
+      { type: 'serial', pattern: 'IP: [0-9.]+', desc: 'DHCP thành công, in IP' },
+      { type: 'serial', pattern: 'GET /', desc: 'Nhận HTTP request từ trình duyệt' },
     ],
   },
 ]

@@ -421,7 +421,7 @@ export default function MosaicLoginPage() {
     }
   }
 
-  const inputCls = 'w-full rounded-lg border border-slate-200 bg-white py-2.5 pl-9 text-sm font-medium text-slate-800 transition focus:border-[#AB1F24] focus:outline-none focus:ring-2 focus:ring-red-500/15'
+  const inputCls = 'w-full rounded-lg border border-slate-200 bg-white py-2.5 pl-9 text-sm font-medium text-slate-800 transition focus:border-[#AB1F24] focus:outline-none'
 
   return (
     <div className="flex min-h-dvh flex-col overflow-x-hidden bg-white font-sans text-slate-800 antialiased md:h-dvh md:flex-row md:justify-center md:overflow-hidden">

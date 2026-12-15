@@ -173,7 +173,7 @@ function TeamDetailModal({ slug, teamId, isAdmin, onClose }: { slug: string; tea
                   <ChevronDown size={14} className="ml-auto text-3" />
                 </button>}>
                 {close => nonMembers.map(m => (
-                  <button type="button" key={m.userId} onClick={() => { close(); setPickUser(m.userId) }} className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left hover:bg-app">
+                  <button type="button" key={m.userId} onClick={() => { close(); setPickUser(m.userId) }} className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left hover:bg-dntu-50 dark:hover:bg-dntu-950">
                     <Avatar name={m.displayName} src={m.avatarUrl} size={22} />
                     <span className="min-w-0"><span className="block truncate text-[13px] font-medium text-1">{m.displayName}</span><span className="block truncate text-[11.5px] text-3">{m.email}</span></span>
                   </button>

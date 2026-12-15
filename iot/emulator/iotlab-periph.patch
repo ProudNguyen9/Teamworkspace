@@ -1,0 +1,2586 @@
+diff --git a/hw/gpio/esp32_gpio.c b/hw/gpio/esp32_gpio.c
+index a36d1a2..dc5ee6d 100644
+--- a/hw/gpio/esp32_gpio.c
++++ b/hw/gpio/esp32_gpio.c
+@@ -20,8 +20,13 @@
+ #include "hw/qdev-properties.h"
+ #include "hw/qdev-properties-system.h"
+ #include "hw/gpio/esp32_gpio.h"
++#include "hw/misc/esp32_sar_adc.h"
++#include "hw/i2c/dntu_i2c_slaves.h"
++#include "hw/ssi/dntu_spi_slaves.h"
+ #include "qemu/timer.h"
+ 
++static int esp32_gpio_dht_level(Esp32GpioState *s);
++
+ /* Effective output level of a pin = (out & enable) for driven pins */
+ static uint64_t esp32_gpio_effective(Esp32GpioState *s)
+ {
+@@ -33,7 +38,165 @@ static uint64_t esp32_gpio_input(Esp32GpioState *s)
+ {
+     uint64_t undriven = (s->gpio_ext & s->gpio_ext_set) |
+                         (s->gpio_pullup & ~s->gpio_ext_set);
+-    return (s->gpio_out & s->gpio_enable) | (undriven & ~s->gpio_enable);
++    uint64_t in = (s->gpio_out & s->gpio_enable) | (undriven & ~s->gpio_enable);
++
++    /* DHT22: the one-wire line idles HIGH via the external pull-up resistor;
++     * the sensor only pulls it low while responding. An armed pin that the
++     * guest is not driving therefore reads 1 (real wiring, no pullup needed). */
++    if (s->dht_pin >= 0 &&
++        !((s->gpio_enable >> s->dht_pin) & 1)) {
++        uint64_t b = 1ULL << s->dht_pin;
++        int lvl = s->dht_step >= 0 ? esp32_gpio_dht_level(s) : 1;
++        in = (in & ~b) | ((uint64_t)lvl << s->dht_pin);
++    }
++    return in;
++}
++
++/* DHT22 one-wire response, evaluated lazily from the virtual clock on each
++ * GPIO_IN read so the guest sees protocol-accurate widths even when QEMU
++ * timers fire late (a busy TCG mainloop stretches us-scale timers by orders
++ * of magnitude). With -icount the virtual clock advances with guest
++ * instructions, so elapsed virtual ns == the guest's own CCOUNT pace:
++ * pulse measurements are exact regardless of host load or stalls. */
++static int esp32_gpio_dht_level(Esp32GpioState *s)
++{
++    int64_t el = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) - s->dht_t0;
++    el -= 150000;                       /* sensor "think" delay after release */
++    if (el < 0) {
++        return 1;
++    }
++    if (el < 80000) {
++        return 0;                       /* response preamble: 80us low */
++    }
++    el -= 80000;
++    if (el < 80000) {
++        return 1;                       /* 80us high */
++    }
++    el -= 80000;
++    for (int i = 39; i >= 0; --i) {     /* 40 bits, MSB first */
++        if (el < 50000) {
++            return 0;                   /* bit starts with 50us low */
++        }
++        el -= 50000;
++        int64_t hi = ((s->dht_bits >> i) & 1) ? 70000 : 26000;
++        if (el < hi) {
++            return 1;
++        }
++        el -= hi;
++    }
++    if (el < 50000) {
++        return 0;                       /* end-of-frame: final 50us low */
++    }
++    s->dht_step = -1;                   /* stream done: idle high, re-arm */
++    return 1;
++}
++
++/* Live interrupt status: latched edges OR active level-type sources (INT_ENA-gated) */
++static uint64_t esp32_gpio_int_effective(Esp32GpioState *s)
++{
++    uint64_t in = esp32_gpio_input(s);
++    uint64_t eff = s->int_status;
++
++    for (int p = 0; p < s->num_gpios; p++) {
++        uint32_t cfg = s->pin_cfg[p];
++        int t;
++        if (!((cfg >> 13) & 0x1f)) {
++            continue;
++        }
++        t = (cfg >> 7) & 7;
++        if (t == 4 && !((in >> p) & 1)) {
++            eff |= 1ULL << p;
++        } else if (t == 5 && ((in >> p) & 1)) {
++            eff |= 1ULL << p;
++        }
++    }
++    return eff;
++}
++
++/* Per-CPU interrupt status view: effective status filtered by one of the
++ * PINx_INT_ENA bits (field bits [17:13]: 0=APP,1=APP_NMI,2=PRO,3=PRO_NMI,4=SDIO) */
++static uint64_t esp32_gpio_int_view(Esp32GpioState *s, int ena_bit)
++{
++    uint64_t eff = esp32_gpio_int_effective(s);
++    uint64_t r = 0;
++
++    while (eff) {
++        int p = ctz64(eff);
++        eff &= eff - 1;
++        if ((s->pin_cfg[p] >> (13 + ena_bit)) & 1) {
++            r |= 1ULL << p;
++        }
++    }
++    return r;
++}
++
++static void esp32_gpio_update_irq(Esp32GpioState *s)
++{
++    uint64_t eff = esp32_gpio_int_effective(s);
++    qemu_set_irq(s->irq, eff != 0);
++}
++
++/* Track resolved input level -> edge interrupts + "ipin" socket events */
++static void esp32_gpio_refresh(Esp32GpioState *s)
++{
++    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++    uint64_t in = esp32_gpio_input(s);
++    uint64_t diff = in ^ s->last_in;
++
++    while (diff) {
++        int pin = ctz64(diff);
++        int dir = (in >> pin) & 1;
++        uint32_t cfg = s->pin_cfg[pin];
++        int ena = (cfg >> 13) & 0x1f, t = (cfg >> 7) & 7;
++
++        diff &= diff - 1;
++        s->last_in = (s->last_in & ~(1ULL << pin)) | ((uint64_t)dir << pin);
++
++        if (ena && (t == 3 || (t == 1 && dir) || (t == 2 && !dir))) {
++            s->int_status |= 1ULL << pin;
++        }
++        if (pin == s->dht_pin && s->dht_step < 0) {
++            if (!dir) {
++                s->dht_low_ns = now;
++            } else if (s->dht_low_ns < 0 ||
++                       now - s->dht_low_ns >= 200000) {
++                /* Rising edge: pin was already low when we started watching
++                 * (no falling edge seen), or low for >= 200us — valid start.
++                 * Sensor "thinks" ~150us before answering: long enough for the
++                 * guest's first pulse wait to be armed (the emulated CPU is
++                 * much slower than real silicon, keep generous slack). */
++                s->dht_step = 0;
++                s->dht_t0 = now;
++                s->dht_low_ns = -1;
++                s->gpio_ext_set |= 1ULL << s->dht_pin;
++                timer_mod(s->dht_tmr, now + 50000);
++            }
++        }
++        if (!((s->gpio_enable >> pin) & 1) &&
++            qemu_chr_fe_backend_connected(&s->pin_chr)) {
++            qemu_chr_fe_printf(&s->pin_chr, "ipin %d %d\n", pin, dir);
++        }
++    }
++    esp32_gpio_update_irq(s);
++}
++
++void esp32_gpio_touch(Esp32GpioState *s)
++{
++    esp32_gpio_refresh(s);
++}
++
++void esp32_gpio_event(Esp32GpioState *s, const char *fmt, ...)
++{
++    char buf[4096];
++    va_list ap;
++
++    if (!s || !qemu_chr_fe_backend_connected(&s->pin_chr)) {
++        return;
++    }
++    va_start(ap, fmt);
++    vsnprintf(buf, sizeof(buf), fmt, ap);
++    va_end(ap);
++    qemu_chr_fe_write_all(&s->pin_chr, (const uint8_t *)buf, strlen(buf));
+ }
+ 
+ static void esp32_gpio_usonic_cb(void *opaque)
+@@ -51,6 +214,7 @@ static void esp32_gpio_usonic_cb(void *opaque)
+         s->gpio_ext &= ~(1ULL << s->usonic_echo);
+         s->usonic_phase = 2;
+     }
++    esp32_gpio_refresh(s);
+ }
+ 
+ /* NEC IR frame: 9ms burst + 4.5ms space + 32 bit (560us burst + 560/1690us space).
+@@ -76,10 +240,47 @@ static void esp32_gpio_ir_cb(void *opaque)
+         }
+     } else {
+         s->gpio_ext |= bit;   /* trở về idle */
++        esp32_gpio_refresh(s);
+         return;
+     }
+     s->ir_step++;
+     timer_mod(s->ir_tmr, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + ns);
++    esp32_gpio_refresh(s);
++}
++
++/* DHT22: pin level is derived lazily in esp32_gpio_dht_level(); this timer
++ * only pokes refresh() periodically so "ipin" socket events track the
++ * waveform (best-effort — QEMU timers under TCG load fire late). */
++static void esp32_gpio_dht_cb(void *opaque)
++{
++    Esp32GpioState *s = ESP32_GPIO(opaque);
++
++    esp32_gpio_refresh(s);
++    if (s->dht_step >= 0) {
++        timer_mod(s->dht_tmr, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + 50000);
++    }
++}
++
++/* "devin" gpio-in: an external device (slave IRQ line) drives a pin */
++static void esp32_gpio_devin_cb(void *opaque, int n, int level)
++{
++    Esp32GpioState *s = ESP32_GPIO(opaque);
++    int pin;
++
++    if (n < 0 || n >= (int)ARRAY_SIZE(s->devin_map)) {
++        return;
++    }
++    pin = s->devin_map[n];
++    if (pin < 0 || pin >= s->num_gpios) {
++        return;
++    }
++    s->gpio_ext_set |= 1ULL << pin;
++    if (level) {
++        s->gpio_ext |= 1ULL << pin;
++    } else {
++        s->gpio_ext &= ~(1ULL << pin);
++    }
++    esp32_gpio_refresh(s);
+ }
+ 
+ static void esp32_gpio_emit_changes(Esp32GpioState *s, uint64_t before, uint64_t after)
+@@ -94,14 +295,24 @@ static void esp32_gpio_emit_changes(Esp32GpioState *s, uint64_t before, uint64_t
+                   qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + 250000);
+     }
+ 
+-    if (!diff || !qemu_chr_fe_backend_connected(&s->pin_chr)) {
+-        return;
++    /* Drive "pin" gpio-out lines with the effective level (slave CS wiring) */
++    {
++        uint64_t d = diff;
++        while (d) {
++            int pin = ctz64(d);
++            qemu_set_irq(s->pin_out[pin], (after >> pin) & 1);
++            d &= d - 1;
++        }
+     }
+-    while (diff) {
+-        int pin = ctz64(diff);
+-        qemu_chr_fe_printf(&s->pin_chr, "pin %d %d\n", pin, (int)((after >> pin) & 1));
+-        diff &= diff - 1;
++
++    if (diff && qemu_chr_fe_backend_connected(&s->pin_chr)) {
++        while (diff) {
++            int pin = ctz64(diff);
++            qemu_chr_fe_printf(&s->pin_chr, "pin %d %d\n", pin, (int)((after >> pin) & 1));
++            diff &= diff - 1;
++        }
+     }
++    esp32_gpio_refresh(s);
+ }
+ 
+ static void esp32_gpio_emit_state(Esp32GpioState *s)
+@@ -131,17 +342,38 @@ static void esp32_gpio_pin_command(Esp32GpioState *s, const char *line)
+             s->gpio_ext &= ~(1ULL << pin);
+         }
+         qemu_chr_fe_printf(&s->pin_chr, "in %d %d\n", pin, level);
++        esp32_gpio_refresh(s);
+     } else if (sscanf(line, "rel %d", &pin) == 1) {
+         if (pin < 0 || pin >= s->num_gpios) {
+             return;
+         }
+         s->gpio_ext_set &= ~(1ULL << pin);
++        esp32_gpio_refresh(s);
+     } else if (!strncmp(line, "dump", 4)) {
+         esp32_gpio_emit_state(s);
+     } else {
+-        int trig, echo, pulse_us;
++        int trig, echo, pulse_us, t10, h10;
+         unsigned int ircode;
+-        if (sscanf(line, "ir %d %x", &pin, &ircode) == 2) {
++        if (sscanf(line, "dht %d %d %d", &pin, &t10, &h10) == 3) {
++            /* dht <pin> <temp_x10> <hum_x10> — arm DHT22 emulation */
++            if (pin >= 0 && pin < s->num_gpios) {
++                uint8_t th = (t10 >> 8) & 0xff, tl = t10 & 0xff;
++                uint8_t hh = (h10 >> 8) & 0xff, hl = h10 & 0xff;
++                s->dht_pin = pin;
++                s->dht_bits = ((uint64_t)hh << 32) | ((uint64_t)hl << 24) |
++                              ((uint64_t)th << 16) | ((uint64_t)tl << 8) |
++                              (uint8_t)(hh + hl + th + tl);
++                s->dht_step = -1;
++                s->dht_low_ns = -1;
++                qemu_chr_fe_printf(&s->pin_chr, "dht %d %d %d\n", pin, t10, h10);
++            }
++        } else if (!strncmp(line, "adc ", 4) && s->adc_dev) {
++            esp32_sar_adc_command(s->adc_dev, line + 4);
++        } else if (!strncmp(line, "i2cset ", 7)) {
++            dntu_i2c_command(s, line);
++        } else if (!strncmp(line, "rfid ", 5)) {
++            dntu_spi_command(s, line);
++        } else if (sscanf(line, "ir %d %x", &pin, &ircode) == 2) {
+             /* ir <pin> <code_hex> — phát khung NEC trên chân đầu thu */
+             if (pin >= 0 && pin < s->num_gpios) {
+                 s->ir_pin = pin;
+@@ -215,6 +447,22 @@ static uint64_t esp32_gpio_read(void *opaque, hwaddr addr, unsigned int size)
+         r = (uint32_t)esp32_gpio_input(s);
+     } else if (s->in1_off && addr == s->in1_off) {
+         r = (uint32_t)(esp32_gpio_input(s) >> 32);
++    } else if (addr >= 0x88 && addr < 0x88 + 4 * s->num_gpios) {
++        r = s->pin_cfg[(addr - 0x88) / 4];                  /* GPIO_PINx_REG */
++    } else if (addr == 0x44) {
++        r = (uint32_t)esp32_gpio_int_effective(s);          /* GPIO_STATUS_REG */
++    } else if (addr == 0x50) {
++        r = (uint32_t)(esp32_gpio_int_effective(s) >> 32);  /* GPIO_STATUS1_REG */
++    } else if (addr >= 0x60 && addr <= 0x84 && (addr & 3) == 0) {
++        /* GPIO_ACPU_INT(0x60), ACPU_NMI_INT(0x64), PCPU_INT(0x68),
++         * PCPU_NMI_INT(0x6c), CPUSDIO_INT(0x70), and *_INT1 (0x74..0x84)
++         * for pins 32-39 — per-consumer views of the latched status. */
++        static const int8_t ena_of[] = {0, 1, 2, 3, 4, 0, 1, 2, 3, 4};
++        int idx = (addr - 0x60) / 4;
++        uint64_t v = esp32_gpio_int_view(s, ena_of[idx]);
++        r = (uint32_t)((idx < 5) ? v : (v >> 32));
++    } else if (addr >= 0x530 && addr < 0x530 + 4 * s->num_gpios) {
++        r = s->func_out_sel[(addr - 0x530) / 4];            /* FUNCx_OUT_SEL */
+     }
+ 
+     return r;
+@@ -250,8 +498,27 @@ static void esp32_gpio_write(void *opaque, hwaddr addr,
+         s->gpio_enable |= ((uint64_t)(uint32_t)value << 32);
+     } else if (s->enable1_w1tc_off && addr == s->enable1_w1tc_off) {
+         s->gpio_enable &= ~((uint64_t)(uint32_t)value << 32);
++    } else if (addr >= 0x88 && addr < 0x88 + 4 * s->num_gpios) {
++        s->pin_cfg[(addr - 0x88) / 4] = (uint32_t)value;    /* GPIO_PINx_REG */
++    } else if (addr == 0x48) {
++        s->int_status |= (uint32_t)value;                 /* STATUS_W1TS */
++    } else if (addr == 0x4c) {
++        s->int_status &= ~((uint64_t)(uint32_t)value);    /* STATUS_W1TC */
++    } else if (addr == 0x54) {
++        s->int_status |= ((uint64_t)(uint32_t)value << 32);  /* STATUS1_W1TS */
++    } else if (addr == 0x58) {
++        s->int_status &= ~((uint64_t)(uint32_t)value << 32); /* STATUS1_W1TC */
++    } else if (addr >= 0x530 && addr < 0x530 + 4 * s->num_gpios) {
++        int pin = (addr - 0x530) / 4;                     /* FUNCx_OUT_SEL */
++        uint32_t sig = value & 0x1ff;
++        if (sig != s->func_out_sel[pin] &&
++            qemu_chr_fe_backend_connected(&s->pin_chr)) {
++            qemu_chr_fe_printf(&s->pin_chr, "route %d %u\n", pin, sig);
++        }
++        s->func_out_sel[pin] = sig;
+     }
+ 
++    esp32_gpio_refresh(s);
+     esp32_gpio_emit_changes(s, before, esp32_gpio_effective(s));
+ }
+ 
+@@ -300,6 +567,7 @@ static void esp32_iomux_write(void *opaque, hwaddr addr,
+         } else {
+             s->gpio_pullup &= ~(1ULL << pin);
+         }
++        esp32_gpio_refresh(s);
+     }
+ }
+ 
+@@ -324,6 +592,17 @@ static void esp32_gpio_reset_hold(Object *obj, ResetType type)
+     s->ir_pin = -1;
+     timer_del(s->usonic_tmr);
+     timer_del(s->ir_tmr);
++    memset(s->pin_cfg, 0, sizeof(s->pin_cfg));
++    memset(s->func_out_sel, 0, sizeof(s->func_out_sel));
++    s->int_status = 0;
++    s->last_in = 0;
++    s->dht_pin = -1;
++    s->dht_step = -1;
++    s->dht_low_ns = -1;
++    timer_del(s->dht_tmr);
++    for (int i = 0; i < ESP_GPIO_MAX_PINS; i++) {
++        qemu_set_irq(s->pin_out[i], 0);
++    }
+     s->strap_mode = strap;
+ }
+ 
+@@ -341,6 +620,9 @@ static void esp32_gpio_realize(DeviceState *dev, Error **errp)
+     s->usonic_tmr = timer_new_ns(QEMU_CLOCK_VIRTUAL, esp32_gpio_usonic_cb, s);
+     s->ir_pin = -1;
+     s->ir_tmr = timer_new_ns(QEMU_CLOCK_VIRTUAL, esp32_gpio_ir_cb, s);
++    s->dht_pin = -1;
++    s->dht_step = -1;
++    s->dht_tmr = timer_new_ns(QEMU_CLOCK_VIRTUAL, esp32_gpio_dht_cb, s);
+ }
+ 
+ static void esp32_gpio_init(Object *obj)
+@@ -361,6 +643,15 @@ static void esp32_gpio_init(Object *obj)
+     sysbus_init_mmio(sbd, &s->iomux);
+ 
+     sysbus_init_irq(sbd, &s->irq);
++
++    /* "pin": per-pin effective output level (slave CS wiring) */
++    qdev_init_gpio_out_named(DEVICE(s), s->pin_out, "pin", ESP_GPIO_MAX_PINS);
++    /* "devin": external devices (slave IRQ lines) driving pins */
++    qdev_init_gpio_in_named(DEVICE(s), esp32_gpio_devin_cb, "devin",
++                            ARRAY_SIZE(s->devin_map));
++    for (int i = 0; i < (int)ARRAY_SIZE(s->devin_map); i++) {
++        s->devin_map[i] = -1;
++    }
+ }
+ 
+ static Property esp32_gpio_properties[] = {
+diff --git a/hw/i2c/dntu_i2c_slaves.c b/hw/i2c/dntu_i2c_slaves.c
+new file mode 100644
+index 0000000..b2ecac6
+--- /dev/null
++++ b/hw/i2c/dntu_i2c_slaves.c
+@@ -0,0 +1,884 @@
++/*
++ * I2C slave device models for the DNTU iot-lab
++ *
++ * Three slaves are provided:
++ *  - "dntu.regfile": generic register file (sensors: MPU6050, DS3231, BH1750,
++ *    BMP280, AT24C02 EEPROM...).  Registers are injected at runtime through the
++ *    pin socket: "i2cset <addr> <reg> <value>".
++ *  - "dntu.ssd1306": SSD1306 128x64 OLED.  Decodes the control/command/data
++ *    stream into a framebuffer; emits "disp <id> <hex>" per dirty frame.
++ *  - "dntu.pcflcd": PCF8574 backpack + HD44780 LCD 1602.  Decodes the nibble
++ *    protocol; emits "lcd <id> <line0hex> <line1hex>".
++ *
++ * Slave types are attached to the SoC I2C buses via the "i2cdev0"/"i2cdev1"
++ * SoC properties ("<typename>:<addr>" entries).
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/log.h"
++#include "qapi/error.h"
++#include "hw/qdev-properties.h"
++#include "hw/i2c/i2c.h"
++#include "hw/i2c/dntu_i2c_slaves.h"
++
++/* Runtime registry address -> slave, for pin-socket commands */
++#define DNTU_I2C_REG_SLOTS 128
++typedef struct {
++    DeviceState *dev;
++    void (*set_reg)(DeviceState *dev, uint8_t reg, uint8_t val);
++} DntuI2cEntry;
++static DntuI2cEntry dntu_i2c_registry[DNTU_I2C_REG_SLOTS];
++
++static void dntu_i2c_register(DeviceState *dev, uint8_t addr,
++                            void (*set_reg)(DeviceState *, uint8_t, uint8_t))
++{
++    if (addr < DNTU_I2C_REG_SLOTS) {
++        dntu_i2c_registry[addr].dev = dev;
++        dntu_i2c_registry[addr].set_reg = set_reg;
++    }
++}
++
++void dntu_i2c_command(Esp32GpioState *evbus, const char *line)
++{
++    unsigned int addr, reg, val;
++
++    if (sscanf(line, "i2cset %x %x %x", &addr, &reg, &val) != 3) {
++        return;
++    }
++    if (addr < DNTU_I2C_REG_SLOTS && dntu_i2c_registry[addr].dev &&
++        dntu_i2c_registry[addr].set_reg && reg < 256 && val < 256) {
++        dntu_i2c_registry[addr].set_reg(dntu_i2c_registry[addr].dev,
++                                      (uint8_t)reg, (uint8_t)val);
++        esp32_gpio_event(evbus, "i2cset %02x %02x %02x\n", addr, reg, val);
++    }
++}
++
++/* ================= dntu.regfile ================= */
++
++struct DntuRegfileState {
++    I2CSlave parent_obj;
++    Esp32GpioState *evbus;      /* link "evbus" */
++    uint8_t regs[256];
++    uint16_t ptr;
++    int sublen;                 /* pending sub-address bytes */
++    bool addr16;
++};
++OBJECT_DECLARE_SIMPLE_TYPE(DntuRegfileState, DNTU_I2C_REGFILE)
++
++static int dntu_regfile_event(I2CSlave *i2c, enum i2c_event event)
++{
++    DntuRegfileState *s = DNTU_I2C_REGFILE(i2c);
++
++    if (event == I2C_START_SEND) {
++        s->sublen = s->addr16 ? 2 : 1;
++    }
++    return 0;
++}
++
++static uint8_t dntu_regfile_recv(I2CSlave *i2c)
++{
++    DntuRegfileState *s = DNTU_I2C_REGFILE(i2c);
++    uint8_t r = s->regs[s->ptr & 0xff];
++
++    s->ptr = (s->ptr + 1) & 0xffff;
++    return r;
++}
++
++static int dntu_regfile_send(I2CSlave *i2c, uint8_t data)
++{
++    DntuRegfileState *s = DNTU_I2C_REGFILE(i2c);
++
++    if (s->sublen > 0) {
++        s->ptr = (s->ptr << 8) | data;
++        s->sublen--;
++    } else {
++        s->regs[s->ptr & 0xff] = data;
++        s->ptr = (s->ptr + 1) & 0xffff;
++    }
++    return 0;
++}
++
++static void dntu_regfile_set_reg(DeviceState *dev, uint8_t reg, uint8_t val)
++{
++    DntuRegfileState *s = DNTU_I2C_REGFILE(dev);
++    s->regs[reg] = val;
++}
++
++static void dntu_regfile_init(Object *obj)
++{
++    DntuRegfileState *s = DNTU_I2C_REGFILE(obj);
++    memset(s->regs, 0, sizeof(s->regs));
++    s->ptr = 0;
++    s->sublen = 1;
++}
++
++static void dntu_regfile_realize(DeviceState *dev, Error **errp)
++{
++    I2CSlave *i2c = I2C_SLAVE(dev);
++
++    dntu_i2c_register(dev, i2c->address, dntu_regfile_set_reg);
++}
++
++static Property dntu_regfile_properties[] = {
++    DEFINE_PROP_LINK("evbus", DntuRegfileState, evbus,
++                     TYPE_ESP32_GPIO, Esp32GpioState *),
++    DEFINE_PROP_BOOL("addr16", DntuRegfileState, addr16, false),
++    DEFINE_PROP_END_OF_LIST(),
++};
++
++static void dntu_regfile_class_init(ObjectClass *klass, void *data)
++{
++    I2CSlaveClass *k = I2C_SLAVE_CLASS(klass);
++    DeviceClass *dc = DEVICE_CLASS(klass);
++
++    k->event = dntu_regfile_event;
++    k->recv = dntu_regfile_recv;
++    k->send = dntu_regfile_send;
++    dc->realize = dntu_regfile_realize;
++    device_class_set_props(dc, dntu_regfile_properties);
++}
++
++static const TypeInfo dntu_regfile_info = {
++    .name = TYPE_DNTU_I2C_REGFILE,
++    .parent = TYPE_I2C_SLAVE,
++    .instance_size = sizeof(DntuRegfileState),
++    .instance_init = dntu_regfile_init,
++    .class_init = dntu_regfile_class_init,
++};
++
++/* ================= dntu.ssd1306 ================= */
++
++#define SSD1306_COLS 128
++#define SSD1306_PAGES 8
++
++struct DntuSsd1306State {
++    I2CSlave parent_obj;
++    Esp32GpioState *evbus;
++    uint8_t fb[SSD1306_PAGES * SSD1306_COLS];
++    uint8_t dirty;
++    int id;
++    bool expect_ctrl;
++    bool dc_data;
++    /* addressing state */
++    int mode;                   /* 0 horiz, 1 vert, 2 page */
++    int col, col_start, col_end;
++    int page, page_start, page_end;
++    int args;                   /* pending command argument bytes */
++    uint8_t argbuf[4];
++    uint8_t cur_cmd;
++    int argn;
++};
++OBJECT_DECLARE_SIMPLE_TYPE(DntuSsd1306State, DNTU_SSD1306)
++
++static int ssd1306_arg_count(uint8_t cmd)
++{
++    switch (cmd) {
++    case 0x20: /* memory mode */
++    case 0x81: /* contrast */
++    case 0xa8: /* multiplex */
++    case 0xd3: /* display offset */
++    case 0xd5: /* clock div */
++    case 0xd9: /* precharge */
++    case 0xda: /* com pins */
++    case 0xdb: /* vcom level */
++    case 0x8d: /* charge pump */
++        return 1;
++    case 0x21: /* column addr range */
++    case 0x22: /* page addr range */
++        return 2;
++    default:
++        return 0;
++    }
++}
++
++static void ssd1306_cmd(DntuSsd1306State *s, uint8_t cmd)
++{
++    switch (cmd) {
++    case 0x20:
++        s->mode = s->argbuf[0] & 3;
++        break;
++    case 0x21:
++        s->col_start = s->argbuf[0];
++        s->col_end = s->argbuf[1] < SSD1306_COLS ? s->argbuf[1] : SSD1306_COLS - 1;
++        s->col = s->col_start;
++        break;
++    case 0x22:
++        s->page_start = s->argbuf[0] & 7;
++        s->page_end = s->argbuf[1] & 7;
++        s->page = s->page_start;
++        break;
++    default:
++        break;
++    }
++}
++
++static void ssd1306_put_cmd(DntuSsd1306State *s, uint8_t b)
++{
++    if (s->args > 0) {
++        if (s->argn < (int)sizeof(s->argbuf)) {
++            s->argbuf[s->argn] = b;
++        }
++        s->argn++;
++        if (--s->args == 0) {
++            ssd1306_cmd(s, s->cur_cmd);
++        }
++        return;
++    }
++    if (b >= 0xb0 && b <= 0xb7) {
++        s->page = b & 7;        /* page-address mode page select */
++        return;
++    }
++    if (b <= 0x0f) {
++        s->col = (s->col & 0xf0) | b;   /* lower column nibble */
++        return;
++    }
++    if (b >= 0x10 && b <= 0x1f) {
++        s->col = ((b & 0x0f) << 4) | (s->col & 0x0f);
++        return;
++    }
++    s->cur_cmd = b;
++    s->args = ssd1306_arg_count(b);
++    s->argn = 0;
++    if (s->args == 0) {
++        ssd1306_cmd(s, b);
++    }
++}
++
++static void ssd1306_put_data(DntuSsd1306State *s, uint8_t b)
++{
++    if (s->col < SSD1306_COLS && s->page < SSD1306_PAGES) {
++        s->fb[s->page * SSD1306_COLS + s->col] = b;
++        s->dirty |= 1 << s->page;
++    }
++    s->col++;
++    if (s->mode == 2) {         /* page addressing: wrap at column 127 */
++        if (s->col >= SSD1306_COLS) {
++            s->col = 0;
++        }
++    } else if (s->col > s->col_end) {
++        s->col = s->col_start;
++        if (++s->page > s->page_end) {
++            s->page = s->page_start;
++        }
++    }
++}
++
++static int ssd1306_event(I2CSlave *i2c, enum i2c_event event)
++{
++    DntuSsd1306State *s = DNTU_SSD1306(i2c);
++
++    switch (event) {
++    case I2C_START_SEND:
++        s->expect_ctrl = true;
++        s->args = 0;
++        break;
++    case I2C_FINISH:
++        if (s->dirty && s->evbus) {
++            static const char hx[] = "0123456789abcdef";
++            char out[8 + 2 * (SSD1306_PAGES * SSD1306_COLS) + 2];
++            int n = snprintf(out, sizeof(out), "disp %d ", s->id);
++            for (int i = 0; i < SSD1306_PAGES * SSD1306_COLS; i++) {
++                out[n++] = hx[s->fb[i] >> 4];
++                out[n++] = hx[s->fb[i] & 15];
++            }
++            out[n++] = '\n';
++            out[n] = 0;
++            esp32_gpio_event(s->evbus, "%s", out);
++            s->dirty = 0;
++        }
++        break;
++    default:
++        break;
++    }
++    return 0;
++}
++
++static uint8_t ssd1306_recv(I2CSlave *i2c)
++{
++    return 0xff;
++}
++
++static int ssd1306_send(I2CSlave *i2c, uint8_t data)
++{
++    DntuSsd1306State *s = DNTU_SSD1306(i2c);
++
++    if (s->expect_ctrl) {
++        /* control byte: bit7 Co, bit6 D/C# */
++        s->dc_data = (data & 0x40) != 0;
++        s->expect_ctrl = (data & 0x80) != 0;
++        s->args = 0;
++        return 0;
++    }
++    if (s->dc_data) {
++        ssd1306_put_data(s, data);
++    } else {
++        ssd1306_put_cmd(s, data);
++    }
++    return 0;
++}
++
++static void ssd1306_init(Object *obj)
++{
++    DntuSsd1306State *s = DNTU_SSD1306(obj);
++
++    memset(s->fb, 0, sizeof(s->fb));
++    s->mode = 2;
++    s->col_start = 0;
++    s->col_end = SSD1306_COLS - 1;
++    s->page_start = 0;
++    s->page_end = SSD1306_PAGES - 1;
++}
++
++static void ssd1306_realize(DeviceState *dev, Error **errp)
++{
++    DntuSsd1306State *s = DNTU_SSD1306(dev);
++    dntu_i2c_register(dev, I2C_SLAVE(dev)->address, NULL);
++    (void)s;
++}
++
++static Property ssd1306_properties[] = {
++    DEFINE_PROP_LINK("evbus", DntuSsd1306State, evbus,
++                     TYPE_ESP32_GPIO, Esp32GpioState *),
++    DEFINE_PROP_INT32("id", DntuSsd1306State, id, 0),
++    DEFINE_PROP_END_OF_LIST(),
++};
++
++static void ssd1306_class_init(ObjectClass *klass, void *data)
++{
++    I2CSlaveClass *k = I2C_SLAVE_CLASS(klass);
++    DeviceClass *dc = DEVICE_CLASS(klass);
++
++    k->event = ssd1306_event;
++    k->recv = ssd1306_recv;
++    k->send = ssd1306_send;
++    dc->realize = ssd1306_realize;
++    device_class_set_props(dc, ssd1306_properties);
++}
++
++static const TypeInfo dntu_ssd1306_info = {
++    .name = TYPE_DNTU_SSD1306,
++    .parent = TYPE_I2C_SLAVE,
++    .instance_size = sizeof(DntuSsd1306State),
++    .instance_init = ssd1306_init,
++    .class_init = ssd1306_class_init,
++};
++
++/* ================= dntu.pcflcd ================= */
++/* PCF8574 backpack wiring (standard): P7..P4 = D7..D4, P3 = BL, P2 = EN,
++ * P1 = RW, P0 = RS.  HD44780 is fed 4-bit nibbles on EN falling edges. */
++
++#define PCFLCD_DDRAM 80
++#define PCFLCD_LINE  16
++
++struct DntuPcfLcdState {
++    I2CSlave parent_obj;
++    Esp32GpioState *evbus;
++    int id;
++    bool prev_en;
++    bool rs;
++    int nibble_cnt;
++    uint8_t nibble_hi;
++    uint8_t ddram[PCFLCD_DDRAM];
++    int addr;
++};
++OBJECT_DECLARE_SIMPLE_TYPE(DntuPcfLcdState, DNTU_PCFLCD)
++
++static void pcflcd_emit(DntuPcfLcdState *s)
++{
++    static const char hx[] = "0123456789abcdef";
++    char out[8 + 2 * PCFLCD_LINE + 1 + 2 * PCFLCD_LINE + 2];
++    int n;
++
++    if (!s->evbus) {
++        return;
++    }
++    n = snprintf(out, sizeof(out), "lcd %d ", s->id);
++    for (int i = 0; i < PCFLCD_LINE; i++) {
++        out[n++] = hx[s->ddram[i] >> 4];
++        out[n++] = hx[s->ddram[i] & 15];
++    }
++    out[n++] = ' ';
++    for (int i = 0; i < PCFLCD_LINE; i++) {
++        out[n++] = hx[s->ddram[0x40 + i] >> 4];
++        out[n++] = hx[s->ddram[0x40 + i] & 15];
++    }
++    out[n++] = '\n';
++    out[n] = 0;
++    esp32_gpio_event(s->evbus, "%s", out);
++}
++
++static void pcflcd_byte(DntuPcfLcdState *s, uint8_t v)
++{
++    if (!s->rs) {
++        /* command */
++        if (v == 0x01) {
++            memset(s->ddram, ' ', sizeof(s->ddram));
++            s->addr = 0;
++        } else if (v == 0x02) {
++            s->addr = 0;
++        } else if (v & 0x80) {
++            s->addr = v & 0x7f;
++        }
++        pcflcd_emit(s);
++    } else {
++        if (s->addr < PCFLCD_DDRAM) {
++            s->ddram[s->addr++] = v;
++        }
++        pcflcd_emit(s);
++    }
++}
++
++static int pcflcd_event(I2CSlave *i2c, enum i2c_event event)
++{
++    DntuPcfLcdState *s = DNTU_PCFLCD(i2c);
++
++    if (event == I2C_START_SEND) {
++        s->nibble_cnt = 0;
++    }
++    return 0;
++}
++
++static uint8_t pcflcd_recv(I2CSlave *i2c)
++{
++    DntuPcfLcdState *s = DNTU_PCFLCD(i2c);
++    /* PCF8574 read: report pin inputs (busy flag reads as not-busy: BF=0) */
++    return s->prev_en ? 0x80 : 0x00;
++}
++
++static int pcflcd_send(I2CSlave *i2c, uint8_t data)
++{
++    DntuPcfLcdState *s = DNTU_PCFLCD(i2c);
++    bool en = (data & 0x04) != 0;
++
++    s->rs = (data & 0x01) != 0;
++    if (s->prev_en && !en) {
++        /* EN falling edge: latch the nibble on D7..D4 */
++        uint8_t nib = data >> 4;
++        if (s->nibble_cnt == 0) {
++            s->nibble_hi = nib;
++            s->nibble_cnt = 1;
++        } else {
++            pcflcd_byte(s, (s->nibble_hi << 4) | nib);
++            s->nibble_cnt = 0;
++        }
++    }
++    s->prev_en = en;
++    return 0;
++}
++
++static void pcflcd_init(Object *obj)
++{
++    DntuPcfLcdState *s = DNTU_PCFLCD(obj);
++    memset(s->ddram, ' ', sizeof(s->ddram));
++}
++
++static void pcflcd_realize(DeviceState *dev, Error **errp)
++{
++    dntu_i2c_register(dev, I2C_SLAVE(dev)->address, NULL);
++}
++
++static Property pcflcd_properties[] = {
++    DEFINE_PROP_LINK("evbus", DntuPcfLcdState, evbus,
++                     TYPE_ESP32_GPIO, Esp32GpioState *),
++    DEFINE_PROP_INT32("id", DntuPcfLcdState, id, 0),
++    DEFINE_PROP_END_OF_LIST(),
++};
++
++static void pcflcd_class_init(ObjectClass *klass, void *data)
++{
++    I2CSlaveClass *k = I2C_SLAVE_CLASS(klass);
++    DeviceClass *dc = DEVICE_CLASS(klass);
++
++    k->event = pcflcd_event;
++    k->recv = pcflcd_recv;
++    k->send = pcflcd_send;
++    dc->realize = pcflcd_realize;
++    device_class_set_props(dc, pcflcd_properties);
++}
++
++static const TypeInfo dntu_pcflcd_info = {
++    .name = TYPE_DNTU_PCFLCD,
++    .parent = TYPE_I2C_SLAVE,
++    .instance_size = sizeof(DntuPcfLcdState),
++    .instance_init = pcflcd_init,
++    .class_init = pcflcd_class_init,
++};
++
++/* ================= dntu.ds1307 ================= */
++/* DS1307 RTC: regs 0-7 = clock (BCD), 8-63 = NVRAM.  Time tracks the host
++ * wall clock plus an optional guest-written offset; the CH bit (0x80 on reg0)
++ * freezes updates when set. */
++
++struct DntuDs1307State {
++    I2CSlave parent_obj;
++    Esp32GpioState *evbus;
++    uint8_t nvram[56];          /* regs 0x08-0x3f */
++    uint8_t wr_stage[8];        /* staging for clock writes (regs 0-7) */
++    uint8_t ctl;                /* reg 0x07 */
++    uint8_t ptr;
++    int sublen;
++    int64_t off_s;              /* written_time - host_now, seconds */
++};
++OBJECT_DECLARE_SIMPLE_TYPE(DntuDs1307State, DNTU_DS1307)
++
++static uint8_t to_bcd(int v)
++{
++    return (uint8_t)(((v / 10) << 4) | (v % 10));
++}
++
++/* host unix time + offset -> struct tm */
++static void ds1307_now(DntuDs1307State *s, struct tm *out)
++{
++    time_t t = time(NULL) + s->off_s;
++    struct tm tmv;
++    gmtime_r(&t, &tmv);
++    *out = tmv;
++}
++
++static int ds1307_epoch(int y2k, int mon, int day, int h, int m, int s)
++{
++    struct tm tmv = { 0 };
++    tmv.tm_year = 100 + y2k;    /* 2000 + y2k */
++    tmv.tm_mon = mon - 1;
++    tmv.tm_mday = day;
++    tmv.tm_hour = h;
++    tmv.tm_min = m;
++    tmv.tm_sec = s;
++    return (int)timegm(&tmv);
++}
++
++static uint8_t ds1307_reg(DntuDs1307State *s, uint8_t reg)
++{
++    struct tm t;
++
++    if (reg == 0x07) {
++        return s->ctl;
++    }
++    if (reg >= 0x08) {
++        return s->nvram[(reg - 8) & 0x3f];
++    }
++    ds1307_now(s, &t);
++    switch (reg) {
++    case 0x00: return to_bcd(t.tm_sec);
++    case 0x01: return to_bcd(t.tm_min);
++    case 0x02: return to_bcd(t.tm_hour);       /* 24h mode */
++    case 0x03: return to_bcd(t.tm_wday + 1);   /* 1=Sunday */
++    case 0x04: return to_bcd(t.tm_mday);
++    case 0x05: return to_bcd(t.tm_mon + 1);
++    case 0x06: return to_bcd(t.tm_year % 100);
++    }
++    return 0;
++}
++
++static int ds1307_event(I2CSlave *i2c, enum i2c_event event)
++{
++    DntuDs1307State *s = DNTU_DS1307(i2c);
++
++    if (event == I2C_START_SEND) {
++        s->sublen = 1;
++    }
++    return 0;
++}
++
++static uint8_t ds1307_recv(I2CSlave *i2c)
++{
++    DntuDs1307State *s = DNTU_DS1307(i2c);
++    uint8_t r = ds1307_reg(s, s->ptr);
++
++    s->ptr = (s->ptr + 1) & 0x3f;
++    return r;
++}
++
++static int bcd_to_int(uint8_t v)
++{
++    return (v >> 4) * 10 + (v & 0x0f);
++}
++
++static int ds1307_send(I2CSlave *i2c, uint8_t data)
++{
++    DntuDs1307State *s = DNTU_DS1307(i2c);
++
++    if (s->sublen > 0) {
++        s->ptr = data & 0x3f;
++        s->sublen--;
++        return 0;
++    }
++    if (s->ptr < 0x07) {
++        /* latch into the write staging buffer; apply when year written */
++        s->wr_stage[s->ptr] = data;
++        if (s->ptr == 0x06) {
++            int sec = bcd_to_int(s->wr_stage[0] & 0x7f);
++            int min = bcd_to_int(s->wr_stage[1]);
++            int hr  = bcd_to_int(s->wr_stage[2] & 0x3f);
++            int day = bcd_to_int(s->wr_stage[4]);
++            int mon = bcd_to_int(s->wr_stage[5] & 0x1f);
++            int yr  = bcd_to_int(s->wr_stage[6]);
++            s->off_s = ds1307_epoch(yr, mon, day, hr, min, sec) - time(NULL);
++        }
++    } else if (s->ptr == 0x07) {
++        s->ctl = data;
++    } else {
++        s->nvram[(s->ptr - 8) & 0x3f] = data;
++    }
++    s->ptr = (s->ptr + 1) & 0x3f;
++    return 0;
++}
++
++static void ds1307_set_reg(DeviceState *dev, uint8_t reg, uint8_t val)
++{
++    DntuDs1307State *s = DNTU_DS1307(dev);
++    s->sublen = 1;
++    ds1307_send(I2C_SLAVE(dev), reg);     /* first byte = pointer */
++    ds1307_send(I2C_SLAVE(dev), val);
++}
++
++static void ds1307_init(Object *obj)
++{
++    DntuDs1307State *s = DNTU_DS1307(obj);
++    memset(s->nvram, 0, sizeof(s->nvram));
++    s->off_s = 0;
++    s->ptr = 0;
++    s->sublen = 1;
++}
++
++static void ds1307_realize(DeviceState *dev, Error **errp)
++{
++    dntu_i2c_register(dev, I2C_SLAVE(dev)->address, ds1307_set_reg);
++}
++
++static Property ds1307_properties[] = {
++    DEFINE_PROP_LINK("evbus", DntuDs1307State, evbus,
++                     TYPE_ESP32_GPIO, Esp32GpioState *),
++    DEFINE_PROP_END_OF_LIST(),
++};
++
++static void ds1307_class_init(ObjectClass *klass, void *data)
++{
++    I2CSlaveClass *k = I2C_SLAVE_CLASS(klass);
++    DeviceClass *dc = DEVICE_CLASS(klass);
++
++    k->event = ds1307_event;
++    k->recv = ds1307_recv;
++    k->send = ds1307_send;
++    dc->realize = ds1307_realize;
++    device_class_set_props(dc, ds1307_properties);
++}
++
++static const TypeInfo dntu_ds1307_info = {
++    .name = TYPE_DNTU_DS1307,
++    .parent = TYPE_I2C_SLAVE,
++    .instance_size = sizeof(DntuDs1307State),
++    .instance_init = ds1307_init,
++    .class_init = ds1307_class_init,
++};
++
++/* ================= dntu.mpu6050 ================= */
++/* MPU6050 IMU: register file + sane power-on defaults (WHO_AM_I=0x68,
++ * level accel on Z, 25 degC).  Sensor regs injected via "i2cset". */
++
++struct DntuMpu6050State {
++    I2CSlave parent_obj;
++    Esp32GpioState *evbus;
++    uint8_t regs[128];
++    uint8_t ptr;
++    int sublen;
++};
++OBJECT_DECLARE_SIMPLE_TYPE(DntuMpu6050State, DNTU_MPU6050)
++
++static void mpu6050_set16(DntuMpu6050State *s, int reg, int16_t v)
++{
++    s->regs[reg] = (uint8_t)(v >> 8);
++    s->regs[reg + 1] = (uint8_t)v;
++}
++
++static int mpu6050_event(I2CSlave *i2c, enum i2c_event event)
++{
++    DntuMpu6050State *s = DNTU_MPU6050(i2c);
++
++    if (event == I2C_START_SEND) {
++        s->sublen = 1;
++    }
++    return 0;
++}
++
++static uint8_t mpu6050_recv(I2CSlave *i2c)
++{
++    DntuMpu6050State *s = DNTU_MPU6050(i2c);
++    uint8_t r = s->regs[s->ptr & 0x7f];
++
++    s->ptr = (s->ptr + 1) & 0x7f;
++    return r;
++}
++
++static int mpu6050_send(I2CSlave *i2c, uint8_t data)
++{
++    DntuMpu6050State *s = DNTU_MPU6050(i2c);
++
++    if (s->sublen > 0) {
++        s->ptr = data & 0x7f;
++        s->sublen--;
++    } else {
++        s->regs[s->ptr & 0x7f] = data;
++        s->ptr = (s->ptr + 1) & 0x7f;
++    }
++    return 0;
++}
++
++static void mpu6050_set_reg(DeviceState *dev, uint8_t reg, uint8_t val)
++{
++    DntuMpu6050State *s = DNTU_MPU6050(dev);
++    s->regs[reg & 0x7f] = val;
++}
++
++static void mpu6050_init(Object *obj)
++{
++    DntuMpu6050State *s = DNTU_MPU6050(obj);
++    memset(s->regs, 0, sizeof(s->regs));
++    s->regs[0x6b] = 0x40;                    /* PWR_MGMT_1: sleep */
++    s->regs[0x75] = 0x68;                    /* WHO_AM_I */
++    mpu6050_set16(s, 0x3b, 0);               /* ACCEL_X */
++    mpu6050_set16(s, 0x3d, 0);               /* ACCEL_Y */
++    mpu6050_set16(s, 0x3f, 16384);           /* ACCEL_Z = +1g */
++    mpu6050_set16(s, 0x41, (int16_t)((25 - 36.53) * 340)); /* TEMP = 25C */
++    s->ptr = 0;
++    s->sublen = 1;
++}
++
++static void mpu6050_realize(DeviceState *dev, Error **errp)
++{
++    dntu_i2c_register(dev, I2C_SLAVE(dev)->address, mpu6050_set_reg);
++}
++
++static Property mpu6050_properties[] = {
++    DEFINE_PROP_LINK("evbus", DntuMpu6050State, evbus,
++                     TYPE_ESP32_GPIO, Esp32GpioState *),
++    DEFINE_PROP_END_OF_LIST(),
++};
++
++static void mpu6050_class_init(ObjectClass *klass, void *data)
++{
++    I2CSlaveClass *k = I2C_SLAVE_CLASS(klass);
++    DeviceClass *dc = DEVICE_CLASS(klass);
++
++    k->event = mpu6050_event;
++    k->recv = mpu6050_recv;
++    k->send = mpu6050_send;
++    dc->realize = mpu6050_realize;
++    device_class_set_props(dc, mpu6050_properties);
++}
++
++static const TypeInfo dntu_mpu6050_info = {
++    .name = TYPE_DNTU_MPU6050,
++    .parent = TYPE_I2C_SLAVE,
++    .instance_size = sizeof(DntuMpu6050State),
++    .instance_init = mpu6050_init,
++    .class_init = mpu6050_class_init,
++};
++
++/* ================= dntu.eeprom ================= */
++/* AT24C256-style EEPROM: 32KB, 16-bit address, 64-byte page writes.
++ * Reads stream sequentially; writes wrap inside the current page. */
++
++#define DNTU_EEPROM_SIZE 32768
++#define DNTU_EEPROM_PAGE 64
++
++struct DntuEepromState {
++    I2CSlave parent_obj;
++    Esp32GpioState *evbus;
++    uint8_t mem[DNTU_EEPROM_SIZE];
++    uint16_t ptr;
++    int sublen;
++};
++OBJECT_DECLARE_SIMPLE_TYPE(DntuEepromState, DNTU_EEPROM)
++
++static int eeprom_event(I2CSlave *i2c, enum i2c_event event)
++{
++    DntuEepromState *s = DNTU_EEPROM(i2c);
++
++    if (event == I2C_START_SEND) {
++        s->sublen = 2;
++    }
++    return 0;
++}
++
++static uint8_t eeprom_recv(I2CSlave *i2c)
++{
++    DntuEepromState *s = DNTU_EEPROM(i2c);
++    uint8_t r = s->mem[s->ptr & (DNTU_EEPROM_SIZE - 1)];
++
++    s->ptr++;
++    return r;
++}
++
++static int eeprom_send(I2CSlave *i2c, uint8_t data)
++{
++    DntuEepromState *s = DNTU_EEPROM(i2c);
++
++    if (s->sublen > 0) {
++        s->ptr = (s->ptr << 8) | data;
++        s->sublen--;
++    } else {
++        s->mem[s->ptr & (DNTU_EEPROM_SIZE - 1)] = data;
++        /* page write: address wraps inside the current 64-byte page */
++        s->ptr = (s->ptr & ~(DNTU_EEPROM_PAGE - 1)) |
++                 ((s->ptr + 1) & (DNTU_EEPROM_PAGE - 1));
++    }
++    return 0;
++}
++
++static void eeprom_set_reg(DeviceState *dev, uint8_t reg, uint8_t val)
++{
++    DntuEepromState *s = DNTU_EEPROM(dev);
++    s->mem[reg] = val;
++}
++
++static void eeprom_init(Object *obj)
++{
++    DntuEepromState *s = DNTU_EEPROM(obj);
++    memset(s->mem, 0xff, sizeof(s->mem));   /* erased state */
++    s->ptr = 0;
++    s->sublen = 2;
++}
++
++static void eeprom_realize(DeviceState *dev, Error **errp)
++{
++    dntu_i2c_register(dev, I2C_SLAVE(dev)->address, eeprom_set_reg);
++}
++
++static Property eeprom_properties[] = {
++    DEFINE_PROP_LINK("evbus", DntuEepromState, evbus,
++                     TYPE_ESP32_GPIO, Esp32GpioState *),
++    DEFINE_PROP_END_OF_LIST(),
++};
++
++static void eeprom_class_init(ObjectClass *klass, void *data)
++{
++    I2CSlaveClass *k = I2C_SLAVE_CLASS(klass);
++    DeviceClass *dc = DEVICE_CLASS(klass);
++
++    k->event = eeprom_event;
++    k->recv = eeprom_recv;
++    k->send = eeprom_send;
++    dc->realize = eeprom_realize;
++    device_class_set_props(dc, eeprom_properties);
++}
++
++static const TypeInfo dntu_eeprom_info = {
++    .name = TYPE_DNTU_EEPROM,
++    .parent = TYPE_I2C_SLAVE,
++    .instance_size = sizeof(DntuEepromState),
++    .instance_init = eeprom_init,
++    .class_init = eeprom_class_init,
++};
++
++static void dntu_i2c_register_types(void)
++{
++    type_register_static(&dntu_regfile_info);
++    type_register_static(&dntu_ssd1306_info);
++    type_register_static(&dntu_pcflcd_info);
++    type_register_static(&dntu_ds1307_info);
++    type_register_static(&dntu_mpu6050_info);
++    type_register_static(&dntu_eeprom_info);
++}
++
++type_init(dntu_i2c_register_types)
+diff --git a/hw/i2c/meson.build b/hw/i2c/meson.build
+index e72dca0..e328bde 100644
+--- a/hw/i2c/meson.build
++++ b/hw/i2c/meson.build
+@@ -15,7 +15,7 @@ i2c_ss.add(when: 'CONFIG_SMBUS_EEPROM', if_true: files('smbus_eeprom.c'))
+ i2c_ss.add(when: 'CONFIG_ARM_SBCON_I2C', if_true: files('arm_sbcon_i2c.c'))
+ i2c_ss.add(when: 'CONFIG_OMAP', if_true: files('omap_i2c.c'))
+ i2c_ss.add(when: 'CONFIG_PPC4XX', if_true: files('ppc4xx_i2c.c'))
+-i2c_ss.add(when: 'CONFIG_XTENSA_ESP32', if_true: files('esp32_i2c.c'))
++i2c_ss.add(when: 'CONFIG_XTENSA_ESP32', if_true: files('esp32_i2c.c', 'dntu_i2c_slaves.c'))
+ i2c_ss.add(when: 'CONFIG_XTENSA_ESP32S3', if_true: files('esp32_i2c.c'))
+ i2c_ss.add(when: 'CONFIG_PCA954X', if_true: files('i2c_mux_pca954x.c'))
+ i2c_ss.add(when: 'CONFIG_PMBUS', if_true: files('pmbus_device.c'))
+diff --git a/hw/misc/esp32_ledc.c b/hw/misc/esp32_ledc.c
+index 9cebea9..5174030 100644
+--- a/hw/misc/esp32_ledc.c
++++ b/hw/misc/esp32_ledc.c
+@@ -2,6 +2,7 @@
+ #include "hw/sysbus.h"
+ #include "qemu/log.h"
+ #include "qapi/error.h"
++#include "hw/qdev-properties.h"
+ #include "hw/misc/esp32_ledc.h"
+ 
+ #define ESP32_LEDC_REGS_SIZE (A_LEDC_CONF_REG + 4)
+@@ -51,6 +52,37 @@ static uint32_t esp32_ledc_get_percent(Esp32LEDCState *s, uint32_t value, hwaddr
+     return duty_res ? (100 * duty_val / ((2 << (duty_res - 1)) - 1)) : 0;
+ }
+ 
++/* ---- DNTU iot-lab: emit "pwm <ch> <freq_hz> <permille>" on changes ---- */
++
++static void esp32_ledc_emit(Esp32LEDCState *s, int ch)
++{
++    uint32_t conf = s->timer_conf_reg[(ch < 8 ? 0 : 4) +
++                                      (s->channel_conf0_reg[ch] & 3)];
++    uint32_t div = (conf >> 5) & 0x3ffff;         /* DIV_NUM bits[22:5] */
++    uint32_t res = conf & 0x1f;                   /* DUTY_RES bits[4:0] */
++    uint32_t src = (conf & (1 << 25)) ? 80000000 : 1000000; /* TICK_SEL: 1=APB, 0=REF_TICK */
++    uint32_t freq = 0, pm = 0;
++
++    if (div && res) {
++        freq = (uint32_t)(((uint64_t)src * 256) / ((uint64_t)div << res));
++    }
++    if (res) {
++        pm = (s->duty_val[ch] * 1000 + ((1u << res) - 1) / 2) / ((1u << res) - 1);
++        if (pm > 1000) {
++            pm = 1000;
++        }
++    }
++    if (!(s->channel_conf0_reg[ch] & (1 << 2))) {   /* SIG_OUT_EN */
++        freq = 0;
++        pm = 0;
++    }
++    if (freq != s->last_freq_hz[ch] || pm != s->last_permille[ch]) {
++        s->last_freq_hz[ch] = freq;
++        s->last_permille[ch] = pm;
++        esp32_gpio_event(s->gpiobus, "pwm %d %u %u\n", ch, freq, pm);
++    }
++}
++
+ static void esp32_ledc_write(void *opaque, hwaddr addr,
+                             uint64_t value, unsigned int size)
+ {
+@@ -58,10 +90,13 @@ static void esp32_ledc_write(void *opaque, hwaddr addr,
+     switch (addr) {
+     case A_LEDC_HSTIMER0_CONF_REG ... A_LEDC_LSTIMER3_CONF_REG:
+         /* get duty resolution from timer config */
+-        if (((uint32_t)value & ((1 << 4) - 1)) != 0) {
+-            s->duty_res[(addr - A_LEDC_HSTIMER0_CONF_REG) / 0x8] = (uint32_t)value & ((1 << 4) - 1);
++        if (((uint32_t)value & ((1 << 5) - 1)) != 0) {
++            s->duty_res[(addr - A_LEDC_HSTIMER0_CONF_REG) / 0x8] = (uint32_t)value & ((1 << 5) - 1);
+         }
+         s->timer_conf_reg[(addr - A_LEDC_HSTIMER0_CONF_REG) / 0x8] = value;
++        for (int c = 0; c < ESP32_LEDC_CHANNEL_CNT; c++) {
++            esp32_ledc_emit(s, c);
++        }
+         break;
+ 
+     case A_LEDC_HSCH0_CONF0_REG:
+@@ -81,6 +116,7 @@ static void esp32_ledc_write(void *opaque, hwaddr addr,
+     case A_LEDC_LSCH6_CONF0_REG:
+     case A_LEDC_LSCH7_CONF0_REG:
+         s->channel_conf0_reg[(addr - A_LEDC_HSCH0_CONF0_REG) / 0x14] = value;
++        esp32_ledc_emit(s, (addr - A_LEDC_HSCH0_CONF0_REG) / 0x14);
+         break;
+ 
+     case A_LEDC_HSCH0_DUTY_REG:
+@@ -100,6 +136,8 @@ static void esp32_ledc_write(void *opaque, hwaddr addr,
+     case A_LEDC_LSCH6_DUTY_REG:
+     case A_LEDC_LSCH7_DUTY_REG:
+         led_set_intensity(&s->led[(addr - A_LEDC_HSCH0_DUTY_REG) / 0x14], esp32_ledc_get_percent(s, value, addr));
++        s->duty_val[(addr - A_LEDC_HSCH0_DUTY_REG) / 0x14] = (value >> 4) & 0xfffff;
++        esp32_ledc_emit(s, (addr - A_LEDC_HSCH0_DUTY_REG) / 0x14);
+         break;
+     }
+ 
+@@ -132,10 +170,17 @@ static void esp32_ledc_init(Object *obj)
+     }
+ }
+ 
++static Property esp32_ledc_properties[] = {
++    DEFINE_PROP_LINK("gpiobus", Esp32LEDCState, gpiobus,
++                     TYPE_ESP32_GPIO, Esp32GpioState *),
++    DEFINE_PROP_END_OF_LIST(),
++};
++
+ static void esp32_ledc_class_init(ObjectClass *klass, void *data)
+ {
+     DeviceClass *dc = DEVICE_CLASS(klass);
+     dc->realize = esp32_ledc_realize;
++    device_class_set_props(dc, esp32_ledc_properties);
+ }
+ 
+ static const TypeInfo esp32_ledc_info = {
+diff --git a/hw/misc/esp32_sar_adc.c b/hw/misc/esp32_sar_adc.c
+new file mode 100644
+index 0000000..af88152
+--- /dev/null
++++ b/hw/misc/esp32_sar_adc.c
+@@ -0,0 +1,283 @@
++/*
++ * ESP32 SAR ADC (SENS block) + RTCIO — DNTU iot-lab models
++ *
++ * SENS is modelled as a permissive register file plus the MEAS_STARTn
++ * measurement path: the firmware writes EN_PAD|START, a conversion completes
++ * ~30us later with DONE|DATA.  Channel voltages come from the pin socket:
++ *   "adc <unit 1|2> <ch> <millivolts>"
++ * Conversion assumes ~11dB attenuation (Arduino default, ~3.1V full scale).
++ *
++ * RTCIO is a permissive register file plus RTC pad RUE -> gpio_pullup so that
++ * gpio_pullup_enable() on RTC-domain pins behaves like on hardware.
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/log.h"
++#include "qemu/host-utils.h"
++#include "qemu/timer.h"
++#include "qapi/error.h"
++#include "hw/hw.h"
++#include "hw/sysbus.h"
++#include "hw/irq.h"
++#include "hw/qdev-properties.h"
++#include "hw/gpio/esp32_gpio.h"
++#include "hw/misc/esp32_sar_adc.h"
++
++#define SENS_REGS              ESP32_SENS_REGS
++#define SENS_SAR_MEAS_START1   0x54
++#define SENS_SAR_MEAS_START2   0x94
++#define MEAS_EN_PAD_SHIFT      19
++#define MEAS_START             (1 << 17)
++#define MEAS_DONE              (1 << 16)
++#define ADC_FS_MV              3100
++#define ADC_MAX_CH             ESP32_ADC_MAX_CH
++
++static void esp32_sar_adc_done(void *opaque)
++{
++    Esp32SarUnit *u = opaque;
++    Esp32SarAdcState *s = u->parent;
++    hwaddr reg = u->unit ? SENS_SAR_MEAS_START2 : SENS_SAR_MEAS_START1;
++    uint32_t raw = (s->mv[u->unit][u->ch] * 4095 + ADC_FS_MV / 2) / ADC_FS_MV;
++    uint32_t v;
++
++    if (raw > 4095) {
++        raw = 4095;
++    }
++    v = s->regs[reg / 4];
++    v &= ~(0xffff | MEAS_DONE | MEAS_START);
++    v |= MEAS_DONE | raw;
++    s->regs[reg / 4] = v;
++}
++
++static uint64_t esp32_sar_adc_read(void *opaque, hwaddr addr, unsigned int size)
++{
++    Esp32SarAdcState *s = ESP32_SAR_ADC(opaque);
++
++    if (addr < SENS_REGS * 4) {
++        return s->regs[addr / 4];
++    }
++    return 0;
++}
++
++static void esp32_sar_adc_write(void *opaque, hwaddr addr,
++                                uint64_t value, unsigned int size)
++{
++    Esp32SarAdcState *s = ESP32_SAR_ADC(opaque);
++    int unit;
++
++    if (addr >= SENS_REGS * 4) {
++        return;
++    }
++    s->regs[addr / 4] = (uint32_t)value;
++
++    if (addr != SENS_SAR_MEAS_START1 && addr != SENS_SAR_MEAS_START2) {
++        return;
++    }
++    if (value & MEAS_START) {
++        uint32_t en = (value >> MEAS_EN_PAD_SHIFT) & 0xfff;
++        int ch = en ? ctz32(en) : 0;
++        unit = (addr == SENS_SAR_MEAS_START2);
++        if (ch > ADC_MAX_CH - 1) {
++            ch = ADC_MAX_CH - 1;
++        }
++        s->unit[unit].ch = ch;
++        timer_mod(s->unit[unit].tmr,
++                  qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + 30000);
++    }
++}
++
++void esp32_sar_adc_command(DeviceState *dev, const char *args)
++{
++    Esp32SarAdcState *s = ESP32_SAR_ADC(dev);
++    int unit, ch, mv;
++
++    if (sscanf(args, "%d %d %d", &unit, &ch, &mv) != 3) {
++        return;
++    }
++    unit -= 1;
++    if (unit < 0 || unit > 1 || ch < 0 || ch >= ADC_MAX_CH) {
++        return;
++    }
++    if (mv < 0) {
++        mv = 0;
++    }
++    if (mv > 65535) {
++        mv = 65535;
++    }
++    s->mv[unit][ch] = (uint16_t)mv;
++}
++
++static const MemoryRegionOps esp32_sar_adc_ops = {
++    .read = esp32_sar_adc_read,
++    .write = esp32_sar_adc_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++};
++
++static void esp32_sar_adc_reset_hold(Object *obj, ResetType type)
++{
++    Esp32SarAdcState *s = ESP32_SAR_ADC(obj);
++
++    memset(s->regs, 0, sizeof(s->regs));
++    for (int u = 0; u < 2; u++) {
++        for (int c = 0; c < ADC_MAX_CH; c++) {
++            s->mv[u][c] = 1650;
++        }
++        timer_del(s->unit[u].tmr);
++    }
++}
++
++static void esp32_sar_adc_realize(DeviceState *dev, Error **errp)
++{
++    Esp32SarAdcState *s = ESP32_SAR_ADC(dev);
++
++    for (int u = 0; u < 2; u++) {
++        s->unit[u].parent = s;
++        s->unit[u].unit = u;
++        s->unit[u].tmr = timer_new_ns(QEMU_CLOCK_VIRTUAL,
++                                      esp32_sar_adc_done, &s->unit[u]);
++    }
++    esp32_sar_adc_reset_hold(OBJECT(dev), RESET_TYPE_COLD);
++}
++
++static void esp32_sar_adc_init(Object *obj)
++{
++    Esp32SarAdcState *s = ESP32_SAR_ADC(obj);
++    SysBusDevice *sbd = SYS_BUS_DEVICE(obj);
++
++    memory_region_init_io(&s->iomem, obj, &esp32_sar_adc_ops, s,
++                          TYPE_ESP32_SAR_ADC, SENS_REGS * 4);
++    sysbus_init_mmio(sbd, &s->iomem);
++}
++
++static void esp32_sar_adc_class_init(ObjectClass *klass, void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++    ResettableClass *rc = RESETTABLE_CLASS(klass);
++
++    dc->realize = esp32_sar_adc_realize;
++    rc->phases.hold = esp32_sar_adc_reset_hold;
++}
++
++static const TypeInfo esp32_sar_adc_info = {
++    .name = TYPE_ESP32_SAR_ADC,
++    .parent = TYPE_SYS_BUS_DEVICE,
++    .instance_size = sizeof(Esp32SarAdcState),
++    .instance_init = esp32_sar_adc_init,
++    .class_init = esp32_sar_adc_class_init,
++};
++
++/* ---------------- RTCIO ---------------- */
++
++/* RTC pad config reg offset -> {gpio, RUE bit position} */
++static const struct {
++    uint16_t off;
++    uint8_t gpio;
++    uint8_t rue_bit;
++} esp32_rtc_pull_map[] = {
++    { 0x84, 25, 27 },   /* PAD_DAC1  -> GPIO25 */
++    { 0x88, 26, 27 },   /* PAD_DAC2  -> GPIO26 */
++    { 0x8c, 33, 27 },   /* X32N_RUE  -> GPIO33 */
++    { 0x8c, 32, 22 },   /* X32P_RUE  -> GPIO32 */
++    { 0x94, 4,  27 },   /* TOUCH_PAD0..7 -> GPIO4,0,2,15,13,12,14,27 */
++    { 0x98, 0,  27 },
++    { 0x9c, 2,  27 },
++    { 0xa0, 15, 27 },
++    { 0xa4, 13, 27 },
++    { 0xa8, 12, 27 },
++    { 0xac, 14, 27 },
++    { 0xb0, 27, 27 },
++};
++
++static void esp32_rtcio_pull(Esp32RtcIoState *s, hwaddr addr, uint32_t value)
++{
++    if (!s->gpio) {
++        return;
++    }
++    for (int i = 0; i < (int)ARRAY_SIZE(esp32_rtc_pull_map); i++) {
++        if (esp32_rtc_pull_map[i].off != addr) {
++            continue;
++        }
++        int pin = esp32_rtc_pull_map[i].gpio;
++        if (value & (1 << esp32_rtc_pull_map[i].rue_bit)) {
++            s->gpio->gpio_pullup |= 1ULL << pin;
++        } else {
++            s->gpio->gpio_pullup &= ~(1ULL << pin);
++        }
++    }
++    esp32_gpio_touch(s->gpio);
++}
++
++static uint64_t esp32_rtcio_read(void *opaque, hwaddr addr, unsigned int size)
++{
++    Esp32RtcIoState *s = ESP32_RTCIO(opaque);
++
++    if (addr < sizeof(s->regs)) {
++        return s->regs[addr / 4];
++    }
++    return 0;
++}
++
++static void esp32_rtcio_write(void *opaque, hwaddr addr,
++                              uint64_t value, unsigned int size)
++{
++    Esp32RtcIoState *s = ESP32_RTCIO(opaque);
++
++    if (addr >= sizeof(s->regs)) {
++        return;
++    }
++    s->regs[addr / 4] = (uint32_t)value;
++    esp32_rtcio_pull(s, addr, (uint32_t)value);
++}
++
++static const MemoryRegionOps esp32_rtcio_ops = {
++    .read = esp32_rtcio_read,
++    .write = esp32_rtcio_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++};
++
++static void esp32_rtcio_reset_hold(Object *obj, ResetType type)
++{
++    Esp32RtcIoState *s = ESP32_RTCIO(obj);
++    memset(s->regs, 0, sizeof(s->regs));
++}
++
++static void esp32_rtcio_init(Object *obj)
++{
++    Esp32RtcIoState *s = ESP32_RTCIO(obj);
++    SysBusDevice *sbd = SYS_BUS_DEVICE(obj);
++
++    memory_region_init_io(&s->iomem, obj, &esp32_rtcio_ops, s,
++                          TYPE_ESP32_RTCIO, sizeof(s->regs));
++    sysbus_init_mmio(sbd, &s->iomem);
++}
++
++static Property esp32_rtcio_properties[] = {
++    DEFINE_PROP_LINK("gpiobus", Esp32RtcIoState, gpio,
++                     TYPE_ESP32_GPIO, Esp32GpioState *),
++    DEFINE_PROP_END_OF_LIST(),
++};
++
++static void esp32_rtcio_class_init(ObjectClass *klass, void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++    ResettableClass *rc = RESETTABLE_CLASS(klass);
++
++    rc->phases.hold = esp32_rtcio_reset_hold;
++    device_class_set_props(dc, esp32_rtcio_properties);
++}
++
++static const TypeInfo esp32_rtcio_info = {
++    .name = TYPE_ESP32_RTCIO,
++    .parent = TYPE_SYS_BUS_DEVICE,
++    .instance_size = sizeof(Esp32RtcIoState),
++    .instance_init = esp32_rtcio_init,
++    .class_init = esp32_rtcio_class_init,
++};
++
++static void esp32_sar_adc_register_types(void)
++{
++    type_register_static(&esp32_sar_adc_info);
++    type_register_static(&esp32_rtcio_info);
++}
++
++type_init(esp32_sar_adc_register_types)
+diff --git a/hw/misc/meson.build b/hw/misc/meson.build
+index dc9ff35..e948b2b 100644
+--- a/hw/misc/meson.build
++++ b/hw/misc/meson.build
+@@ -144,6 +144,7 @@ system_ss.add(when: 'CONFIG_XTENSA_ESP32', if_true: files(
+   'esp32_sha.c',
+   'esp32_aes.c',
+   'esp32_ledc.c',
++  'esp32_sar_adc.c',
+   'esp32_flash_enc.c',
+   'ssi_psram.c'
+ ))
+diff --git a/hw/ssi/dntu_spi_slaves.c b/hw/ssi/dntu_spi_slaves.c
+new file mode 100644
+index 0000000..b39ed68
+--- /dev/null
++++ b/hw/ssi/dntu_spi_slaves.c
+@@ -0,0 +1,401 @@
++/*
++ * SPI slave device models for the DNTU iot-lab
++ *
++ *  - "dntu.max7219": 8-digit/8x8-matrix driver.  Frames are latched 16-bit
++ *    (reg,data) pairs; emits "mtx <id> <row> <byte>" per digit write and
++ *    "mtxc <id> <reg> <data>" for control registers.
++ *  - "dntu.rc522": MFRC522 RFID reader.  Register file + FIFO + PICC command
++ *    engine (REQA/ANTICOLL/SELECT/MIFARE-READ).  Tag UID is injected via the
++ *    pin socket: "rfid uid <10-hex-digit>".  IRQ line is a gpio-out ("irq")
++ *    wired to the GPIO block "devin" inputs.
++ *
++ * Slaves attach to SoC SPI2/SPI3 via the "spidev" SoC property
++ * ("<typename>:<bus 2|3>:<gpio-cs>"); RC522 can additionally get an IRQ line
++ * via "<typename>:<bus>:<cs>:<irq-devin-idx>".
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/log.h"
++#include "qapi/error.h"
++#include "hw/qdev-properties.h"
++#include "hw/irq.h"
++#include "hw/ssi/ssi.h"
++#include "hw/ssi/dntu_spi_slaves.h"
++
++/* ================= dntu.max7219 ================= */
++
++#define MAX7219_MAX_FRAME 64
++
++struct DntuMax7219State {
++    SSIPeripheral parent_obj;
++    Esp32GpioState *evbus;      /* link "evbus" */
++    int id;
++    bool cs;
++    uint8_t buf[MAX7219_MAX_FRAME];
++    int len;
++};
++OBJECT_DECLARE_SIMPLE_TYPE(DntuMax7219State, DNTU_MAX7219)
++
++static void max7219_cs(void *opaque, int n, int level)
++{
++    DntuMax7219State *s = DNTU_MAX7219(opaque);
++
++    s->cs = !level;             /* active-low chip select */
++    if (!s->cs) {
++        /* frame start */
++        s->len = 0;
++        return;
++    }
++    /* CS released -> decode the latched (reg,data) pairs */
++    for (int i = 0; i + 1 < s->len; i += 2) {
++        uint8_t reg = s->buf[i] & 0x0f;
++        uint8_t val = s->buf[i + 1];
++        if (reg >= 1 && reg <= 8) {
++            esp32_gpio_event(s->evbus, "mtx %d %d %02x\n", s->id, reg, val);
++        } else if (reg != 0) {
++            esp32_gpio_event(s->evbus, "mtxc %d %d %02x\n", s->id, reg, val);
++        }
++    }
++    s->len = 0;
++}
++
++static uint32_t max7219_transfer(SSIPeripheral *dev, uint32_t val)
++{
++    DntuMax7219State *s = DNTU_MAX7219(dev);
++
++    if (s->cs && s->len < MAX7219_MAX_FRAME) {
++        s->buf[s->len++] = val & 0xff;
++    }
++    return 0;
++}
++
++static void max7219_realize(SSIPeripheral *dev, Error **errp)
++{
++}
++
++static void max7219_init(Object *obj)
++{
++    DntuMax7219State *s = DNTU_MAX7219(obj);
++
++    qdev_init_gpio_in_named(DEVICE(obj), max7219_cs, SSI_GPIO_CS, 1);
++    s->id = 0;
++}
++
++static Property max7219_properties[] = {
++    DEFINE_PROP_LINK("evbus", DntuMax7219State, evbus,
++                     TYPE_ESP32_GPIO, Esp32GpioState *),
++    DEFINE_PROP_INT32("id", DntuMax7219State, id, 0),
++    DEFINE_PROP_END_OF_LIST(),
++};
++
++static void max7219_class_init(ObjectClass *klass, void *data)
++{
++    SSIPeripheralClass *k = SSI_PERIPHERAL_CLASS(klass);
++    DeviceClass *dc = DEVICE_CLASS(klass);
++
++    k->transfer_raw = max7219_transfer;
++    k->realize = max7219_realize;
++    device_class_set_props(dc, max7219_properties);
++}
++
++static const TypeInfo dntu_max7219_info = {
++    .name = TYPE_DNTU_MAX7219,
++    .parent = TYPE_SSI_PERIPHERAL,
++    .instance_size = sizeof(DntuMax7219State),
++    .instance_init = max7219_init,
++    .class_init = max7219_class_init,
++};
++
++/* ================= dntu.rc522 ================= */
++
++#define RC522_REGS   64
++#define RC522_FIFO   64
++
++struct DntuRc522State {
++    SSIPeripheral parent_obj;
++    Esp32GpioState *evbus;
++    int id;
++    bool cs;
++    uint8_t regs[RC522_REGS];
++    uint8_t fifo[RC522_FIFO];
++    int fifo_len;
++    uint8_t uid[4];
++    int step;                   /* protocol stage */
++    qemu_irq irq;               /* "irq" out */
++    bool addr_seen;
++    uint8_t cur_reg;
++    bool cur_read;
++};
++OBJECT_DECLARE_SIMPLE_TYPE(DntuRc522State, DNTU_RC522)
++
++/* regs of interest (MFRC522) */
++#define RC522_CMD        0x01
++#define RC522_COMIEN     0x02
++#define RC522_DIVIEN     0x03
++#define RC522_COMIRQ     0x04
++#define RC522_DIVIRQ     0x05
++#define RC522_ERROR      0x06
++#define RC522_STATUS2    0x08
++#define RC522_FIFODATA   0x09
++#define RC522_FIFOLEVEL  0x0A
++#define RC522_BITFRAMING 0x0D
++#define RC522_MODE       0x11
++#define RC522_TXASK      0x15
++#define RC522_CRCRES_L   0x22
++#define RC522_CRCRES_H   0x21
++#define RC522_MODWIDTH   0x24
++#define RC522_VERSION    0x37
++
++static DntuRc522State *dntu_rc522_registry;
++
++static void rc522_set_irq(DntuRc522State *s)
++{
++    /* RxIRq | IdleIRq when enabled by ComIEnReg bits 5/4 */
++    uint8_t irq = s->regs[RC522_COMIRQ] & s->regs[RC522_COMIEN];
++    qemu_set_irq(s->irq, (irq & 0x30) != 0);
++}
++
++static void rc522_fifo_push(DntuRc522State *s, uint8_t b)
++{
++    if (s->fifo_len < RC522_FIFO) {
++        s->fifo[s->fifo_len++] = b;
++    }
++}
++
++static uint16_t rc522_crc_a(const uint8_t *data, int len)
++{
++    uint16_t crc = 0x6363;
++    for (int i = 0; i < len; i++) {
++        uint8_t ch = data[i] ^ (crc & 0xff);
++        ch ^= ch << 4;
++        crc = (crc >> 8) ^ ((uint16_t)ch << 8) ^ ((uint16_t)ch << 3) ^
++              ((uint16_t)ch >> 4);
++    }
++    return crc;
++}
++
++/* push data followed by its CRC-A (little-endian) */
++static void rc522_fifo_push_crc(DntuRc522State *s, const uint8_t *data, int len)
++{
++    uint16_t crc = rc522_crc_a(data, len);
++    for (int i = 0; i < len; i++) {
++        rc522_fifo_push(s, data[i]);
++    }
++    rc522_fifo_push(s, crc & 0xff);
++    rc522_fifo_push(s, crc >> 8);
++}
++
++/* Card answers the PCD command currently staged in the FIFO */
++static void rc522_pcd_command(DntuRc522State *s)
++{
++    uint8_t cmd = s->regs[RC522_CMD] & 0x0f;
++
++    if (cmd == 0x0f) {          /* SoftReset */
++        memset(s->regs, 0, sizeof(s->regs));
++        s->regs[RC522_VERSION] = 0x92;
++        s->fifo_len = 0;
++        return;
++    }
++    if (cmd == 0x03) {                  /* CalcCRC: ISO14443-3 CRC-A, preset 0x6363 */
++        uint16_t crc = rc522_crc_a(s->fifo, s->fifo_len);
++        s->fifo_len = 0;
++        s->regs[RC522_CRCRES_L] = crc & 0xff;
++        s->regs[RC522_CRCRES_H] = crc >> 8;
++        s->regs[RC522_CMD] &= ~0x0f;
++        s->regs[RC522_DIVIRQ] |= 0x04;  /* CRCIRq */
++        s->regs[RC522_COMIRQ] |= 0x10;
++        rc522_set_irq(s);
++        return;
++    }
++    if (cmd == 0x0e) {                  /* MFAuthent: accept any key A/B */
++        if (s->fifo_len >= 1 && (s->fifo[0] == 0x60 || s->fifo[0] == 0x61)) {
++            s->regs[RC522_STATUS2] |= 0x08;   /* MFCrypto1On */
++        }
++        s->fifo_len = 0;
++        s->regs[RC522_CMD] &= ~0x0f;
++        s->regs[RC522_COMIRQ] |= 0x10;
++        rc522_set_irq(s);
++        return;
++    }
++    if (cmd != 0x0c) {                  /* only Transceive drives the PICC exchange */
++        s->regs[RC522_CMD] &= ~0x0f;    /* back to Idle */
++        s->regs[RC522_COMIRQ] |= 0x10;  /* IdleIRq */
++        rc522_set_irq(s);
++        return;
++    }
++
++    /* REQA/WUPA at any point resets the card to READY and returns ATQA */
++    if (s->fifo_len >= 1 && (s->fifo[0] == 0x26 || s->fifo[0] == 0x52)) {
++        s->fifo_len = 0;
++        rc522_fifo_push(s, 0x04);       /* ATQA */
++        rc522_fifo_push(s, 0x00);
++        s->step = 1;
++        goto done;
++    }
++    switch (s->step) {
++    case 1:  /* ANTICOLL CL1: 0x93 0x20 */
++        if (s->fifo_len >= 2 && s->fifo[0] == 0x93 && s->fifo[1] == 0x20) {
++            uint8_t bcc = s->uid[0] ^ s->uid[1] ^ s->uid[2] ^ s->uid[3];
++            s->fifo_len = 0;
++            for (int i = 0; i < 4; i++) {
++                rc522_fifo_push(s, s->uid[i]);
++            }
++            rc522_fifo_push(s, bcc);
++            s->step = 2;
++        }
++        break;
++    case 2:  /* SELECT CL1: 0x93 0x70 uid0..3 bcc crc2 */
++        if (s->fifo_len >= 7 && s->fifo[0] == 0x93 && s->fifo[1] == 0x70) {
++            uint8_t sak = 0x08;         /* MIFARE 1K */
++            s->fifo_len = 0;
++            rc522_fifo_push_crc(s, &sak, 1);
++            s->step = 3;
++        }
++        break;
++    case 3:  /* MIFARE READ: 0x30 block crc2 */
++        if (s->fifo_len >= 2 && s->fifo[0] == 0x30) {
++            uint8_t blk = s->fifo[1];
++            uint8_t data[16];
++            s->fifo_len = 0;
++            memset(data, 0, sizeof(data));
++            if (blk == 0) {
++                memcpy(data, s->uid, 4);
++            }
++            rc522_fifo_push_crc(s, data, 16);
++        }
++        break;
++    default:
++        s->fifo_len = 0;
++        break;
++    }
++done:
++    s->regs[RC522_FIFOLEVEL] = s->fifo_len;
++    s->regs[RC522_CMD] &= ~0x0f;        /* back to Idle */
++    s->regs[RC522_COMIRQ] |= 0x30;      /* RxIRq | IdleIRq */
++    rc522_set_irq(s);
++}
++
++static void rc522_cs(void *opaque, int n, int level)
++{
++    DntuRc522State *s = DNTU_RC522(opaque);
++
++    s->cs = !level;
++    s->addr_seen = false;
++    s->cur_read = false;
++    /* bytes clocked while CS high are ignored; fresh frame each CS */
++}
++
++static uint32_t rc522_transfer(SSIPeripheral *dev, uint32_t val)
++{
++    DntuRc522State *s = DNTU_RC522(dev);
++    uint8_t b = val & 0xff;
++    uint8_t r = 0;
++
++    if (!s->cs) {
++        return 0;
++    }
++    if (!s->addr_seen) {
++        s->addr_seen = true;
++        s->cur_read = (b & 0x80) != 0;
++        s->cur_reg = (b >> 1) & 0x3f;
++        return 0;
++    }
++    if (s->cur_read) {
++        if (s->cur_reg == RC522_FIFODATA) {
++            r = s->fifo_len ? s->fifo[0] : 0;
++            if (s->fifo_len) {
++                memmove(s->fifo, s->fifo + 1, --s->fifo_len);
++                s->regs[RC522_FIFOLEVEL] = s->fifo_len;
++            }
++        } else {
++            r = s->regs[s->cur_reg & (RC522_REGS - 1)];
++        }
++    } else if (s->cur_reg == RC522_FIFODATA) {
++        rc522_fifo_push(s, b);
++        s->regs[RC522_FIFOLEVEL] = s->fifo_len;
++    } else {
++        s->regs[s->cur_reg & (RC522_REGS - 1)] = b;
++        if (s->cur_reg == RC522_FIFOLEVEL && (b & 0x80)) {
++            s->regs[RC522_FIFOLEVEL] = 0;   /* FlushBuffer */
++            s->fifo_len = 0;
++        }
++        if (s->cur_reg == RC522_CMD) {
++            rc522_pcd_command(s);
++        }
++        if (s->cur_reg == RC522_COMIRQ) {
++            s->regs[RC522_COMIRQ] &= ~b;    /* W1C */
++            rc522_set_irq(s);
++        }
++        if (s->cur_reg == RC522_COMIEN || s->cur_reg == RC522_DIVIEN) {
++            rc522_set_irq(s);
++        }
++    }
++    return r;
++}
++
++static void rc522_init(Object *obj)
++{
++    DntuRc522State *s = DNTU_RC522(obj);
++
++    qdev_init_gpio_in_named(DEVICE(obj), rc522_cs, SSI_GPIO_CS, 1);
++    qdev_init_gpio_out_named(DEVICE(obj), &s->irq, "irq", 1);
++    memset(s->regs, 0, sizeof(s->regs));
++    s->regs[RC522_VERSION] = 0x92;
++    s->uid[0] = 0xde; s->uid[1] = 0xad; s->uid[2] = 0xbe; s->uid[3] = 0xef;
++    dntu_rc522_registry = s;
++}
++
++void dntu_spi_command(Esp32GpioState *evbus, const char *line)
++{
++    unsigned int uid[4];
++
++    if (!dntu_rc522_registry) {
++        return;
++    }
++    if (sscanf(line, "rfid uid %2x%2x%2x%2x",
++               &uid[0], &uid[1], &uid[2], &uid[3]) == 4) {
++        for (int i = 0; i < 4; i++) {
++            dntu_rc522_registry->uid[i] = uid[i] & 0xff;
++        }
++        dntu_rc522_registry->step = 0;
++        esp32_gpio_event(evbus, "rfid uid %02x%02x%02x%02x\n",
++                         uid[0], uid[1], uid[2], uid[3]);
++    }
++}
++
++static void rc522_realize(SSIPeripheral *dev, Error **errp)
++{
++}
++
++static Property rc522_properties[] = {
++    DEFINE_PROP_LINK("evbus", DntuRc522State, evbus,
++                     TYPE_ESP32_GPIO, Esp32GpioState *),
++    DEFINE_PROP_INT32("id", DntuRc522State, id, 0),
++    DEFINE_PROP_END_OF_LIST(),
++};
++
++static void rc522_class_init(ObjectClass *klass, void *data)
++{
++    SSIPeripheralClass *k = SSI_PERIPHERAL_CLASS(klass);
++    DeviceClass *dc = DEVICE_CLASS(klass);
++
++    k->transfer_raw = rc522_transfer;
++    k->realize = rc522_realize;
++    device_class_set_props(dc, rc522_properties);
++}
++
++static const TypeInfo dntu_rc522_info = {
++    .name = TYPE_DNTU_RC522,
++    .parent = TYPE_SSI_PERIPHERAL,
++    .instance_size = sizeof(DntuRc522State),
++    .instance_init = rc522_init,
++    .class_init = rc522_class_init,
++};
++
++static void dntu_spi_register_types(void)
++{
++    type_register_static(&dntu_max7219_info);
++    type_register_static(&dntu_rc522_info);
++}
++
++type_init(dntu_spi_register_types)
+diff --git a/hw/ssi/esp32_spi.c b/hw/ssi/esp32_spi.c
+index 65ca666..ca40e0e 100644
+--- a/hw/ssi/esp32_spi.c
++++ b/hw/ssi/esp32_spi.c
+@@ -43,6 +43,14 @@ enum {
+ 
+ static void esp32_spi_do_command(Esp32SpiState* state, uint32_t cmd_reg);
+ 
++/* IRQ follows TRANS_DONE & TRANS_INTEN in SPI_SLAVE */
++static void esp32_spi_update_irq(Esp32SpiState *s)
++{
++    qemu_set_irq(s->irq,
++        (s->slave_reg & R_SPI_SLAVE_TRANS_DONE_MASK) &&
++        (s->slave_reg & R_SPI_SLAVE_TRANS_INTEN_MASK));
++}
++
+ static uint64_t esp32_spi_read(void *opaque, hwaddr addr, unsigned int size)
+ {
+     Esp32SpiState *s = ESP32_SPI(opaque);
+@@ -88,7 +96,10 @@ static uint64_t esp32_spi_read(void *opaque, hwaddr addr, unsigned int size)
+         r = 0;
+         break;
+     case A_SPI_SLAVE:
+-        r = BIT(R_SPI_SLAVE_TRANS_DONE_SHIFT) | BIT(R_SPI_SLAVE_TRANS_INTEN_SHIFT);
++        r = s->slave_reg;
++        break;
++    case A_SPI_CMD:
++        r = s->cmd_reg;
+         break;
+     }
+     return r;
+@@ -135,8 +146,16 @@ static void esp32_spi_write(void *opaque, hwaddr addr,
+     case A_SPI_PIN:
+         s->pin_reg = value;
+         break;
++    case A_SPI_SLAVE:
++        s->slave_reg = value & R_SPI_SLAVE_TRANS_INTEN_MASK;
++        esp32_spi_update_irq(s);
++        break;
+     case A_SPI_CMD:
++        s->cmd_reg = value;
+         esp32_spi_do_command(s, value);
++        /* All commands run to completion synchronously; the register
++         * always reads back idle (0) afterwards. */
++        s->cmd_reg = 0;
+         break;
+     }
+ }
+@@ -158,11 +177,11 @@ static void esp32_spi_txrx_buffer(Esp32SpiState *s, void *buf, int tx_bytes, int
+     uint8_t *c_buf = (uint8_t*) buf;
+     for (int i = 0; i < bytes; ++i) {
+         uint8_t byte = 0;
+-        if (byte < tx_bytes) {
++        if (i < tx_bytes) {
+             memcpy(&byte, c_buf + i, 1);
+         }
+         uint32_t res = ssi_transfer(s->spi, byte);
+-        if (byte < rx_bytes) {
++        if (i < rx_bytes) {
+             memcpy(c_buf + i, &res, 1);
+         }
+     }
+@@ -298,7 +317,7 @@ static void esp32_spi_do_command(Esp32SpiState* s, uint32_t cmd_reg)
+ 
+     case R_SPI_CMD_USR_MASK:
+         maybe_encrypt_data(s);
+-        if (FIELD_EX32(s->user_reg, SPI_USER, COMMAND) || FIELD_EX32(s->user2_reg, SPI_USER2, COMMAND_BITLEN)) {
++        if (FIELD_EX32(s->user_reg, SPI_USER, COMMAND)) {
+             t.cmd = FIELD_EX32(s->user2_reg, SPI_USER2, COMMAND_VALUE);
+             t.cmd_bytes = bitlen_to_bytes(FIELD_EX32(s->user2_reg, SPI_USER2, COMMAND_BITLEN));
+         } else {
+@@ -326,6 +345,11 @@ static void esp32_spi_do_command(Esp32SpiState* s, uint32_t cmd_reg)
+         return;
+     }
+     esp32_spi_transaction(s, &t);
++    /* Transaction runs synchronously: CMD reads back 0 (idle) afterwards,
++     * TRANS_DONE latches in SPI_SLAVE for the driver to poll/clear. */
++    s->cmd_reg = 0;
++    s->slave_reg |= R_SPI_SLAVE_TRANS_DONE_MASK;
++    esp32_spi_update_irq(s);
+ }
+ 
+ 
+@@ -344,6 +368,8 @@ static void esp32_spi_reset_hold(Object *obj, ResetType type)
+     s->user2_reg = FIELD_DP32(0, SPI_USER2, COMMAND_BITLEN, 4);
+     s->user2_reg = FIELD_DP32(s->user2_reg, SPI_USER2, COMMAND_VALUE, 0);
+     s->status_reg = 0;
++    s->cmd_reg = 0;
++    s->slave_reg = 0;
+ }
+ 
+ static void esp32_spi_realize(DeviceState *dev, Error **errp)
+diff --git a/hw/ssi/meson.build b/hw/ssi/meson.build
+index 4c12114..84eca98 100644
+--- a/hw/ssi/meson.build
++++ b/hw/ssi/meson.build
+@@ -10,7 +10,7 @@ system_ss.add(when: 'CONFIG_XILINX_SPI', if_true: files('xilinx_spi.c'))
+ system_ss.add(when: 'CONFIG_XILINX_SPIPS', if_true: files('xilinx_spips.c'))
+ system_ss.add(when: 'CONFIG_XLNX_VERSAL', if_true: files('xlnx-versal-ospi.c'))
+ system_ss.add(when: 'CONFIG_IMX', if_true: files('imx_spi.c'))
+-system_ss.add(when: 'CONFIG_XTENSA_ESP32', if_true: files('esp32_spi.c'))
++system_ss.add(when: 'CONFIG_XTENSA_ESP32', if_true: files('esp32_spi.c', 'dntu_spi_slaves.c'))
+ system_ss.add(when: 'CONFIG_RISCV_ESP32C3', if_true: files('esp32c3_spi.c'))
+ system_ss.add(when: 'CONFIG_RISCV_ESP32C5', if_true: files('esp32c3_spi.c', 'esp32c5_spi.c'))
+ system_ss.add(when: 'CONFIG_RISCV_ESP32C61', if_true: files('esp32c3_spi.c', 'esp32c61_spi.c'))
+diff --git a/hw/xtensa/esp32.c b/hw/xtensa/esp32.c
+index adcb3fa..589b078 100644
+--- a/hw/xtensa/esp32.c
++++ b/hw/xtensa/esp32.c
+@@ -404,6 +404,8 @@ static void esp32_soc_realize(DeviceState *dev, Error **errp)
+     qdev_realize(DEVICE(&s->aes), &s->periph_bus, &error_fatal);
+     esp32_soc_add_periph_device(sys_mem, &s->aes, DR_REG_AES_BASE);
+ 
++    object_property_set_link(OBJECT(&s->ledc), "gpiobus",
++                             OBJECT(&s->gpio), &error_fatal);
+     qdev_realize(DEVICE(&s->ledc), &s->periph_bus, &error_fatal);
+     esp32_soc_add_periph_device(sys_mem, &s->ledc, DR_REG_LEDC_BASE);
+ 
+@@ -423,6 +425,8 @@ static void esp32_soc_realize(DeviceState *dev, Error **errp)
+ 
+     qdev_realize(DEVICE(&s->gpio), &s->periph_bus, &error_fatal);
+     esp32_soc_add_periph_device(sys_mem, &s->gpio, DR_REG_GPIO_BASE);
++    sysbus_connect_irq(SYS_BUS_DEVICE(&s->gpio), 0,
++                       qdev_get_gpio_in(intmatrix_dev, ETS_GPIO_INTR_SOURCE));
+     /* Map the emulated IO_MUX range (region index 1) over the unimp stub */
+     {
+         MemoryRegion *mr_mux = sysbus_mmio_get_region(SYS_BUS_DEVICE(&s->gpio), 1);
+@@ -435,6 +439,15 @@ static void esp32_soc_realize(DeviceState *dev, Error **errp)
+             mr_mux_apb, 1);
+     }
+ 
++    /* SAR ADC + RTCIO (replace the unimp stubs covering the same ranges) */
++    object_property_set_link(OBJECT(&s->rtcio), "gpiobus",
++                           OBJECT(&s->gpio), &error_fatal);
++    qdev_realize(DEVICE(&s->sens), &s->periph_bus, &error_fatal);
++    esp32_soc_add_periph_device(sys_mem, &s->sens, DR_REG_SENS_BASE);
++    qdev_realize(DEVICE(&s->rtcio), &s->periph_bus, &error_fatal);
++    esp32_soc_add_periph_device(sys_mem, &s->rtcio, DR_REG_RTCIO_BASE);
++    s->gpio.adc_dev = DEVICE(&s->sens);
++
+     for (int i = 0; i < ESP32_UART_COUNT; ++i) {
+         const hwaddr uart_base[] = {DR_REG_UART_BASE, DR_REG_UART1_BASE, DR_REG_UART2_BASE};
+         qdev_realize(DEVICE(&s->uart[i]), &s->periph_bus, &error_fatal);
+@@ -498,6 +511,66 @@ static void esp32_soc_realize(DeviceState *dev, Error **errp)
+                            qdev_get_gpio_in(intmatrix_dev, ETS_I2C_EXT0_INTR_SOURCE + i));
+     }
+ 
++    /* ---- DNTU iot-lab: attach configured peripheral slaves ---- */
++    for (int b = 0; b < ESP32_I2C_COUNT; b++) {
++        const char *list = b == 0 ? s->i2cdev0 : s->i2cdev1;
++        if (!list) {
++            continue;
++        }
++        char **tok = g_strsplit(list, ";", 0);
++        for (int k = 0; tok[k]; k++) {
++            char type[64];
++            int addr;
++            if (sscanf(tok[k], "%63[^:]:%i", type, &addr) == 2) {
++                DeviceState *d = qdev_new(type);
++                qdev_prop_set_uint8(d, "address", (uint8_t)addr);
++                object_property_set_int(OBJECT(d), "id", k, NULL);
++                object_property_set_link(OBJECT(d), "evbus",
++                                         OBJECT(&s->gpio), NULL);
++                qdev_realize_and_unref(d, BUS(s->i2c[b].bus), &error_fatal);
++            }
++        }
++        g_strfreev(tok);
++    }
++    if (s->spidev) {
++        int bus_idx[ESP32_SPI_COUNT] = { 0 };
++        char **tok = g_strsplit(s->spidev, ";", 0);
++        for (int k = 0; tok[k]; k++) {
++            char type[64];
++            int bus, cs, irqn = -1;
++            int n = sscanf(tok[k], "%63[^:]:%d:%d:%d", type, &bus, &cs, &irqn);
++            if (n < 3 || bus < 0 || bus >= ESP32_SPI_COUNT) {
++                continue;
++            }
++            DeviceState *d = qdev_new(type);
++            /* unique CS slot per bus (ssi bus check_address requires it) */
++            qdev_prop_set_uint8(d, "cs", (uint8_t)bus_idx[bus]++);
++            object_property_set_int(OBJECT(d), "id", k, NULL);
++            object_property_set_link(OBJECT(d), "evbus",
++                                     OBJECT(&s->gpio), NULL);
++            qdev_realize_and_unref(d, BUS(s->spi[bus].spi), &error_fatal);
++            /* GPIO pin drives the slave's chip select */
++            qdev_connect_gpio_out_named(DEVICE(&s->gpio), "pin", cs,
++                qdev_get_gpio_in_named(d, SSI_GPIO_CS, 0));
++            if (n == 4 && irqn >= 0) {
++                qdev_connect_gpio_out_named(d, "irq", 0,
++                    qdev_get_gpio_in_named(DEVICE(&s->gpio), "devin", irqn));
++            }
++        }
++        g_strfreev(tok);
++    }
++    if (s->devin) {
++        char **tok = g_strsplit(s->devin, ";", 0);
++        for (int k = 0; tok[k]; k++) {
++            int idx, g;
++            if (sscanf(tok[k], "%d:%d", &idx, &g) == 2 &&
++                idx >= 0 && idx < (int)ARRAY_SIZE(s->gpio.devin_map)) {
++                s->gpio.devin_map[idx] = g;
++            }
++        }
++        g_strfreev(tok);
++    }
++
+     /* TWAI model passes intmatrix IRQs to the SJA1000 controller model
+      * in realize function. That means that irq linking MUST be
+      * performed before realization of TWAI peripheral.
+@@ -537,8 +610,6 @@ static void esp32_soc_realize(DeviceState *dev, Error **errp)
+     memory_region_add_subregion_overlap(sys_mem, esp32_memmap[ESP32_MEMREGION_FRAMEBUF].base, &s->rgb.vram, 0);
+ 
+     esp32_soc_add_unimp_device(sys_mem, "esp32.analog", DR_REG_ANA_BASE, 0x1000);
+-    esp32_soc_add_unimp_device(sys_mem, "esp32.rtcio", DR_REG_RTCIO_BASE, 0x400);
+-    esp32_soc_add_unimp_device(sys_mem, "esp32.rtcio", DR_REG_SENS_BASE, 0x400);
+     esp32_soc_add_unimp_device(sys_mem, "esp32.iomux", DR_REG_IO_MUX_BASE, 0x2000);
+     esp32_soc_add_unimp_device(sys_mem, "esp32.hinf", DR_REG_HINF_BASE, 0x1000);
+     esp32_soc_add_unimp_device(sys_mem, "esp32.slc", DR_REG_SLC_BASE, 0x1000);
+@@ -688,6 +759,10 @@ static void esp32_soc_init(Object *obj)
+ 
+     object_initialize_child(obj, "rgb", &s->rgb, TYPE_ESP_RGB);
+ 
++    object_initialize_child(obj, "sens", &s->sens, TYPE_ESP32_SAR_ADC);
++
++    object_initialize_child(obj, "rtcio", &s->rtcio, TYPE_ESP32_RTCIO);
++
+     qdev_init_gpio_in_named(DEVICE(s), esp32_dig_reset, ESP32_RTC_DIG_RESET_GPIO, 1);
+     qdev_init_gpio_in_named(DEVICE(s), esp32_cpu_reset, ESP32_RTC_CPU_RESET_GPIO, ESP32_CPU_COUNT);
+     qdev_init_gpio_in_named(DEVICE(s), esp32_cpu_stall, ESP32_RTC_CPU_STALL_GPIO, ESP32_CPU_COUNT);
+@@ -697,6 +772,12 @@ static void esp32_soc_init(Object *obj)
+ }
+ 
+ static Property esp32_soc_properties[] = {
++    /* DNTU iot-lab: semicolon-separated peripheral configuration
++     * (commas cannot be passed through -global) */
++    DEFINE_PROP_STRING("i2cdev0", Esp32SocState, i2cdev0),
++    DEFINE_PROP_STRING("i2cdev1", Esp32SocState, i2cdev1),
++    DEFINE_PROP_STRING("spidev", Esp32SocState, spidev),
++    DEFINE_PROP_STRING("devin", Esp32SocState, devin),
+     DEFINE_PROP_END_OF_LIST(),
+ };
+ 
+diff --git a/include/hw/gpio/esp32_gpio.h b/include/hw/gpio/esp32_gpio.h
+index c0b6fc5..ce57a4b 100644
+--- a/include/hw/gpio/esp32_gpio.h
++++ b/include/hw/gpio/esp32_gpio.h
+@@ -69,6 +69,34 @@ typedef struct Esp32GpioState {
+     uint32_t ir_code;
+     int ir_step;
+ 
++    /* ---- DNTU iot-lab peripherals ---- */
++    /* GPIO output matrix: FUNCx_OUT_SEL_CFG -> peripheral signal index */
++    uint32_t func_out_sel[ESP_GPIO_MAX_PINS];
++
++    /* GPIO interrupts: raw GPIO_PINx_REG values + latched STATUS bits */
++    uint32_t pin_cfg[ESP_GPIO_MAX_PINS];
++    uint64_t int_status;
++
++    /* Resolved input snapshot — drives "ipin" events + edge interrupts */
++    uint64_t last_in;
++
++    /* "pin" gpio-out lines: effective output level per pin (slave CS wiring) */
++    qemu_irq pin_out[ESP_GPIO_MAX_PINS];
++
++    /* "devin" gpio-in lines: external device drives a pin; idx -> gpio nr */
++    int devin_map[8];
++
++    /* DHT22 emulation: start-pulse on armed pin -> 40-bit response */
++    QEMUTimer *dht_tmr;
++    int dht_pin;            /* -1 = disabled */
++    uint64_t dht_bits;
++    int dht_step;           /* -1 = idle */
++    int64_t dht_low_ns;
++    int64_t dht_t0;         /* response start timestamp (virtual clock) */
++
++    /* Peer devices for pin-socket command routing (set by the SoC) */
++    DeviceState *adc_dev;   /* esp32.sar-adc */
++
+     /* IO_MUX state */
+     uint32_t iomux_regs[ESP_GPIO_MAX_PINS];
+     uint32_t num_gpios;
+@@ -77,3 +105,8 @@ typedef struct Esp32GpioState {
+ typedef struct Esp32GpioClass {
+     SysBusDeviceClass parent_class;
+ } Esp32GpioClass;
++
++/* Emit an event line to the pin socket (used by peripheral/slave models) */
++void esp32_gpio_event(Esp32GpioState *s, const char *fmt, ...);
++/* Re-scan the resolved input level after a peer changes ext/pullup state */
++void esp32_gpio_touch(Esp32GpioState *s);
+diff --git a/include/hw/i2c/dntu_i2c_slaves.h b/include/hw/i2c/dntu_i2c_slaves.h
+new file mode 100644
+index 0000000..37758c2
+--- /dev/null
++++ b/include/hw/i2c/dntu_i2c_slaves.h
+@@ -0,0 +1,21 @@
++/*
++ * I2C slave device models for the DNTU iot-lab
++ *
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2 or
++ * (at your option) any later version.
++ */
++#pragma once
++
++#include "hw/sysbus.h"
++#include "hw/gpio/esp32_gpio.h"
++
++#define TYPE_DNTU_I2C_REGFILE "dntu.regfile"
++#define TYPE_DNTU_SSD1306     "dntu.ssd1306"
++#define TYPE_DNTU_PCFLCD      "dntu.pcflcd"
++#define TYPE_DNTU_DS1307      "dntu.ds1307"
++#define TYPE_DNTU_MPU6050     "dntu.mpu6050"
++#define TYPE_DNTU_EEPROM      "dntu.eeprom"
++
++/* Handle a pin-socket command routed to I2C slaves ("i2cset <addr> <reg> <val>") */
++void dntu_i2c_command(Esp32GpioState *evbus, const char *line);
+diff --git a/include/hw/misc/esp32_ledc.h b/include/hw/misc/esp32_ledc.h
+index 818b984..ec1d251 100644
+--- a/include/hw/misc/esp32_ledc.h
++++ b/include/hw/misc/esp32_ledc.h
+@@ -4,6 +4,7 @@
+ #include "hw/sysbus.h"
+ #include "hw/registerfields.h"
+ #include "hw/misc/led.h"
++#include "hw/gpio/esp32_gpio.h"
+ 
+ #define TYPE_ESP32_LEDC "misc.esp32.ledc"
+ #define ESP32_LEDC(obj) OBJECT_CHECK(Esp32LEDCState, (obj), TYPE_ESP32_LEDC)
+@@ -17,6 +18,12 @@ typedef struct Esp32LEDCState {
+     uint32_t timer_conf_reg[ESP32_LEDC_TIMER_CNT];
+     uint32_t channel_conf0_reg[ESP32_LEDC_CHANNEL_CNT];
+     LEDState led[ESP32_LEDC_CHANNEL_CNT];
++
++    /* ---- DNTU iot-lab: pwm event emission ---- */
++    struct Esp32GpioState *gpiobus;     /* link "gpiobus" */
++    uint32_t duty_val[ESP32_LEDC_CHANNEL_CNT];
++    uint32_t last_freq_hz[ESP32_LEDC_CHANNEL_CNT];
++    uint32_t last_permille[ESP32_LEDC_CHANNEL_CNT];
+ } Esp32LEDCState;
+ 
+ REG32(LEDC_CONF_REG, 0x190)
+diff --git a/include/hw/misc/esp32_sar_adc.h b/include/hw/misc/esp32_sar_adc.h
+new file mode 100644
+index 0000000..cf3354d
+--- /dev/null
++++ b/include/hw/misc/esp32_sar_adc.h
+@@ -0,0 +1,46 @@
++/*
++ * ESP32 SAR ADC (SENS) + RTCIO device models — DNTU iot-lab
++ *
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2 or
++ * (at your option) any later version.
++ */
++#pragma once
++
++#include "hw/sysbus.h"
++#include "qemu/timer.h"
++#include "hw/gpio/esp32_gpio.h"
++
++#define TYPE_ESP32_SAR_ADC "esp32.sar-adc"
++OBJECT_DECLARE_SIMPLE_TYPE(Esp32SarAdcState, ESP32_SAR_ADC)
++
++#define ESP32_ADC_MAX_CH   10
++#define ESP32_SENS_REGS    0x100        /* 0x400 bytes */
++
++typedef struct Esp32SarUnit {
++    struct Esp32SarAdcState *parent;
++    int unit;
++    int ch;
++    QEMUTimer *tmr;
++} Esp32SarUnit;
++
++struct Esp32SarAdcState {
++    SysBusDevice parent_obj;
++    MemoryRegion iomem;
++    uint32_t regs[ESP32_SENS_REGS];
++    uint16_t mv[2][ESP32_ADC_MAX_CH];
++    Esp32SarUnit unit[2];
++};
++
++#define TYPE_ESP32_RTCIO "esp32.rtcio"
++OBJECT_DECLARE_SIMPLE_TYPE(Esp32RtcIoState, ESP32_RTCIO)
++
++struct Esp32RtcIoState {
++    SysBusDevice parent_obj;
++    MemoryRegion iomem;
++    uint32_t regs[0x100];           /* 0x400 bytes (matches the unimp range) */
++    Esp32GpioState *gpio;           /* link "gpiobus" */
++};
++
++/* Parse "unit ch mv" from the pin socket and inject a channel voltage */
++void esp32_sar_adc_command(DeviceState *dev, const char *args);
+diff --git a/include/hw/ssi/dntu_spi_slaves.h b/include/hw/ssi/dntu_spi_slaves.h
+new file mode 100644
+index 0000000..5eb964a
+--- /dev/null
++++ b/include/hw/ssi/dntu_spi_slaves.h
+@@ -0,0 +1,17 @@
++/*
++ * SPI slave device models for the DNTU iot-lab
++ *
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2 or
++ * (at your option) any later version.
++ */
++#pragma once
++
++#include "hw/sysbus.h"
++#include "hw/gpio/esp32_gpio.h"
++
++#define TYPE_DNTU_MAX7219 "dntu.max7219"
++#define TYPE_DNTU_RC522   "dntu.rc522"
++
++/* Handle a pin-socket command routed to SPI slaves ("rfid ...") */
++void dntu_spi_command(Esp32GpioState *evbus, const char *line);
+diff --git a/include/hw/ssi/esp32_spi.h b/include/hw/ssi/esp32_spi.h
+index ead97f8..9dd5845 100644
+--- a/include/hw/ssi/esp32_spi.h
++++ b/include/hw/ssi/esp32_spi.h
+@@ -30,6 +30,8 @@ typedef struct Esp32SpiState {
+     uint32_t mosi_dlen_reg;
+     uint32_t miso_dlen_reg;
+     uint32_t pin_reg;
++    uint32_t cmd_reg;
++    uint32_t slave_reg;
+     uint32_t data_reg[ESP32_SPI_BUF_WORDS];
+ } Esp32SpiState;
+ 
+diff --git a/include/hw/xtensa/esp32.h b/include/hw/xtensa/esp32.h
+index 2493bd6..7065796 100644
+--- a/include/hw/xtensa/esp32.h
++++ b/include/hw/xtensa/esp32.h
+@@ -24,6 +24,7 @@
+ #include "hw/net/can/esp32_twai.h"
+ #include "hw/sd/dwc_sdmmc.h"
+ #include "hw/display/esp_rgb.h"
++#include "hw/misc/esp32_sar_adc.h"
+ 
+ typedef struct Esp32SocState {
+     /*< private >*/
+@@ -56,6 +57,14 @@ typedef struct Esp32SocState {
+     DWCSDMMCState sdmmc;
+     DeviceState *eth;
+ 
++    /* ---- DNTU iot-lab peripherals ---- */
++    Esp32SarAdcState sens;      /* SAR ADC */
++    Esp32RtcIoState rtcio;      /* RTC pad pull-ups etc */
++    char *i2cdev0;              /* "type:addr" entries, comma separated */
++    char *i2cdev1;
++    char *spidev;               /* "type:bus:cs_gpio[:irq_devin]" entries */
++    char *devin;                /* "idx:gpio" pairs mapping devin lines to pins */
++
+     BusState rtc_bus;
+     BusState periph_bus;
+ 

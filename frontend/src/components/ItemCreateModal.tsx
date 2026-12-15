@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom'
 import { CalendarDays, Check, ChevronDown, FileText, FolderPlus, Shapes, Tag } from 'lucide-react'
 import { tw } from '../api'
 import { useWorkspace } from '../stores/workspace'
-import { DateChip, Dropdown, MenuItem, Modal, ModalFooter, PriorityIcon, PropChip, StateIcon, Toggle, toast } from './ui'
+import { DateChip, Dropdown, KindIcon, MenuItem, Modal, ModalFooter, PriorityIcon, PropChip, StateIcon, Toggle, toast } from './ui'
 import { cx, priorityMeta, PRIORITIES } from '../lib/utils'
 
 /**
@@ -131,10 +131,10 @@ export function ItemCreateModal({ open, onClose, slug, projectId, defaultProject
               {close => PRIORITIES.map(p => <MenuItem key={p.value} label={p.label} icon={<PriorityIcon value={p.value} />} onClick={() => { close(); setPriority(p.value) }} />)}
             </Dropdown>
             {!!kinds?.length && (
-              <Dropdown width={200} trigger={<PropChip active={!!kind}><Shapes size={13} className="text-3" />{kind?.name ?? 'Loại'}</PropChip>}>
+              <Dropdown width={200} trigger={<PropChip active={!!kind}>{kind ? <KindIcon icon={kind.icon} color={kind.color} size={13} /> : <Shapes size={13} className="text-3" />}{kind?.name ?? 'Loại'}</PropChip>}>
                 {close => [
-                  <MenuItem key="none" label="Mặc định" onClick={() => { close(); setKindId('') }} />,
-                  ...kinds.map(k => <MenuItem key={k.id} label={k.name} onClick={() => { close(); setKindId(k.id) }} />),
+                  <MenuItem key="none" label="Mặc định" icon={<Shapes size={14} className="text-3" />} onClick={() => { close(); setKindId('') }} />,
+                  ...kinds.map(k => <MenuItem key={k.id} label={k.name} icon={<KindIcon icon={k.icon} color={k.color} />} onClick={() => { close(); setKindId(k.id) }} />),
                 ]}
               </Dropdown>
             )}

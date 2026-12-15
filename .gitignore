@@ -11,3 +11,9 @@ appsettings.*.local.json
 backend/src/TeamWorkspace.Api/storage/
 smoke-shots/
 .env
+
+# build artifacts
+iot/out/
+iot/test/*out/
+iot/bridge/wwwroot/nul
+iot/qemu-src/tree/repo/

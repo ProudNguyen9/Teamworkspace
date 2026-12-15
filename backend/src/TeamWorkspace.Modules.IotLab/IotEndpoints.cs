@@ -7,14 +7,23 @@ using TeamWorkspace.SharedKernel;
 
 namespace TeamWorkspace.Modules.IotLab;
 
-public sealed record IotDocDto(Guid ProjectId, string SketchSource, string CircuitJson, DateTimeOffset UpdatedAt);
-public sealed record IotDocSaveRequest(string? SketchSource = null, string? CircuitJson = null);
-public sealed record SimStartResponse(Guid SessionId, string Status);
-public sealed record SimStatusResponse(Guid SessionId, string Status, string? Error, DateTimeOffset CreatedAt);
+public sealed record IotDocDto(Guid ProjectId, string SketchSource, string? SketchFilesJson,
+    string CircuitJson, string? ShareToken, DateTimeOffset UpdatedAt);
+public sealed record IotDocSaveRequest(string? SketchSource = null, string? CircuitJson = null,
+    string? SketchFilesJson = null);
+public sealed record SimStartRequest(string? SketchSource = null, string? CircuitJson = null,
+    string? SketchFilesJson = null, string? Fqbn = null, string? Libs = null,
+    string? I2cDev0 = null, string? I2cDev1 = null, string? SpiDev = null, string? DevIn = null);
+public sealed record SimStartResponse(Guid SessionId, string Status, string Engine);
+public sealed record SimStatusResponse(Guid SessionId, string Status, string? Error,
+    DateTimeOffset CreatedAt, string Engine, int HttpPort);
 public sealed record PinInjectRequest(int Pin, int? Level = null);
 public sealed record SerialWriteRequest(string Data);
 public sealed record PinCommandRequest(string Command);
 public sealed record MqttPublishRequest(string Topic, string Payload, bool Retain = false);
+public sealed record ShareToggleRequest(bool Enable);
+public sealed record ShareDto(string? Token);
+public sealed record SharedDocDto(string ProjectName, string SketchSource, string? SketchFilesJson, string CircuitJson);
 
 public sealed partial class IotLabModule
 {
@@ -22,6 +31,7 @@ public sealed partial class IotLabModule
     {
         var g = root.MapGroup("/api/v1/workspaces/{slug}/projects/{pid:guid}/iot").WithTags("IoT Lab").RequireAuthorization();
         var sg = root.MapGroup("/api/v1/iot/sim").WithTags("IoT Sim").RequireAuthorization();
+        var pub = root.MapGroup("/api/v1/iot/shared").WithTags("IoT Share").AllowAnonymous();
 
         // ---------- tài liệu IoT (sketch + circuit) ----------
         g.MapGet("/", async (string slug, Guid pid, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
@@ -29,7 +39,7 @@ public sealed partial class IotLabModule
             var (ws, p, _, _) = await ProjectAccess.RequireReadAsync(db, slug, pid, me.RequiredUserId, ct);
             if (p.Kind != ProjectKind.Iot) throw ApiException.BadRequest("Project này không phải loại IoT.");
             var doc = await GetOrCreateDoc(db, p, ct);
-            return TypedResults.Ok(new IotDocDto(doc.ProjectId, doc.SketchSource, doc.CircuitJson, doc.UpdatedAt));
+            return TypedResults.Ok(Dto(doc));
         });
 
         g.MapPut("/", async (string slug, Guid pid, IotDocSaveRequest r, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
@@ -37,41 +47,74 @@ public sealed partial class IotLabModule
             var (_, p, _, _) = await ProjectAccess.RequireWriteAsync(db, slug, pid, me.RequiredUserId, ct);
             if (p.Kind != ProjectKind.Iot) throw ApiException.BadRequest("Project này không phải loại IoT.");
             if (r.SketchSource is { Length: > 200_000 }) throw ApiException.BadRequest("Sketch quá lớn (tối đa 200KB).");
+            if (r.SketchFilesJson is { Length: > 500_000 }) throw ApiException.BadRequest("Bộ file sketch quá lớn.");
             if (r.CircuitJson is { Length: > 2_000_000 }) throw ApiException.BadRequest("Sơ đồ mạch quá lớn (tối đa 2MB).");
             var doc = await GetOrCreateDoc(db, p, ct);
             if (r.SketchSource is not null) doc.SketchSource = r.SketchSource;
+            if (r.SketchFilesJson is not null) doc.SketchFilesJson = r.SketchFilesJson;
             if (r.CircuitJson is not null) doc.CircuitJson = r.CircuitJson;
             await db.SaveChangesAsync(ct);
-            return TypedResults.Ok(new IotDocDto(doc.ProjectId, doc.SketchSource, doc.CircuitJson, doc.UpdatedAt));
+            return TypedResults.Ok(Dto(doc));
+        });
+
+        // ---------- chia sẻ read-only ----------
+        g.MapPost("/share", async (string slug, Guid pid, ShareToggleRequest r, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
+        {
+            var (_, p, _, _) = await ProjectAccess.RequireWriteAsync(db, slug, pid, me.RequiredUserId, ct);
+            if (p.Kind != ProjectKind.Iot) throw ApiException.BadRequest("Project này không phải loại IoT.");
+            var doc = await GetOrCreateDoc(db, p, ct);
+            doc.ShareToken = r.Enable ? (doc.ShareToken ?? Guid.CreateVersion7()) : null;
+            await db.SaveChangesAsync(ct);
+            return TypedResults.Ok(new ShareDto(doc.ShareToken?.ToString("N")));
+        });
+
+        pub.MapGet("/{token}", async (string token, TwDbContext db, CancellationToken ct) =>
+        {
+            if (!Guid.TryParseExact(token, "N", out var tk)) throw ApiException.NotFound("Link không hợp lệ.");
+            var doc = await db.Set<IotProject>().FirstOrDefaultAsync(x => x.ShareToken == tk, ct)
+                ?? throw ApiException.NotFound("Link share không tồn tại hoặc đã bị tắt.");
+            var proj = await db.Set<Project>().FirstAsync(x => x.Id == doc.ProjectId, ct);
+            return TypedResults.Ok(new SharedDocDto(proj.Name, doc.SketchSource, doc.SketchFilesJson, doc.CircuitJson));
         });
 
         // ---------- phiên mô phỏng ----------
-        g.MapPost("/sim", async (string slug, Guid pid, IotDocSaveRequest? r, ICurrentUser me, TwDbContext db, SimManager sim, CancellationToken ct) =>
+        g.MapPost("/sim", async (string slug, Guid pid, SimStartRequest? r, ICurrentUser me, TwDbContext db, SimManager sim, CancellationToken ct) =>
         {
             var (_, p, _, _) = await ProjectAccess.RequireWriteAsync(db, slug, pid, me.RequiredUserId, ct);
             if (p.Kind != ProjectKind.Iot) throw ApiException.BadRequest("Project này không phải loại IoT.");
             var doc = await GetOrCreateDoc(db, p, ct);
             // nếu client gửi kèm sketch/circuit khi bấm Run → lưu luôn (tránh mất thay đổi chưa lưu)
             if (r?.SketchSource is not null) doc.SketchSource = r.SketchSource;
+            if (r?.SketchFilesJson is not null) doc.SketchFilesJson = r.SketchFilesJson;
             if (r?.CircuitJson is not null) doc.CircuitJson = r.CircuitJson;
             if (r is not null) await db.SaveChangesAsync(ct);
-            if (string.IsNullOrWhiteSpace(doc.SketchSource)) throw ApiException.BadRequest("Chưa có mã nguồn firmware để biên dịch.");
-            var s = await sim.StartAsync(me.RequiredUserId, slug, pid, doc.SketchSource, ct);
-            return TypedResults.Ok(new SimStartResponse(s.Id, s.Status));
+
+            Dictionary<string, string>? files = null;
+            if (doc.SketchFilesJson is { Length: > 2 })
+            {
+                try { files = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(doc.SketchFilesJson); }
+                catch { throw ApiException.BadRequest("SketchFilesJson không hợp lệ."); }
+            }
+            if (files is null && string.IsNullOrWhiteSpace(doc.SketchSource))
+                throw ApiException.BadRequest("Chưa có mã nguồn firmware để biên dịch.");
+            var s = await sim.StartAsync(me.RequiredUserId, slug, pid,
+                doc.SketchSource, files, r?.Fqbn, r?.Libs,
+                new SimSpec(r?.I2cDev0, r?.I2cDev1, r?.SpiDev, r?.DevIn), ct);
+            return TypedResults.Ok(new SimStartResponse(s.Id, s.Status, s.Engine));
         });
 
         g.MapGet("/sim", async (string slug, Guid pid, ICurrentUser me, TwDbContext db, SimManager sim, CancellationToken ct) =>
         {
             var (_, _, _, _) = await ProjectAccess.RequireReadAsync(db, slug, pid, me.RequiredUserId, ct);
             var s = sim.All.FirstOrDefault(x => x.ProjectId == pid && x.OwnerId == me.RequiredUserId);
-            return TypedResults.Ok(s is null ? null : new SimStatusResponse(s.Id, s.Status, s.Error, s.CreatedAt));
+            return TypedResults.Ok(s is null ? null : new SimStatusResponse(s.Id, s.Status, s.Error, s.CreatedAt, s.Engine, s.HttpPort));
         });
 
         sg.MapGet("/{sid:guid}", (Guid sid, ICurrentUser me, SimManager sim) =>
         {
             var s = sim.Get(sid);
             if (s is null || s.OwnerId != me.RequiredUserId) throw ApiException.NotFound("Phiên mô phỏng không tồn tại.");
-            return TypedResults.Ok(new SimStatusResponse(s.Id, s.Status, s.Error, s.CreatedAt));
+            return TypedResults.Ok(new SimStatusResponse(s.Id, s.Status, s.Error, s.CreatedAt, s.Engine, s.HttpPort));
         });
 
         sg.MapDelete("/{sid:guid}", async (Guid sid, ICurrentUser me, SimManager sim, CancellationToken ct) =>
@@ -82,14 +125,15 @@ public sealed partial class IotLabModule
             return TypedResults.NoContent();
         });
 
-        // Tải flash_image.bin đã biên dịch — dùng để nạp board thật (esptool-js trên trình duyệt).
+        // Tải firmware đã biên dịch — flash_image.bin (ESP32) hoặc firmware.hex (AVR, cho avr8js/nạp board).
         sg.MapGet("/{sid:guid}/firmware", (Guid sid, ICurrentUser me, SimManager sim) =>
         {
             var s = sim.Get(sid);
             if (s is null || s.OwnerId != me.RequiredUserId) throw ApiException.NotFound("Phiên mô phỏng không tồn tại.");
-            var path = Path.Combine(s.Dir, "out", "flash_image.bin");
-            if (!File.Exists(path)) throw ApiException.BadRequest("Firmware chưa biên dịch xong.");
-            return TypedResults.File(File.OpenRead(path), "application/octet-stream", "flash_image.bin");
+            var path = sim.FirmwarePath(s)
+                ?? throw ApiException.BadRequest("Firmware chưa biên dịch xong.");
+            var name = Path.GetFileName(path);
+            return TypedResults.File(File.OpenRead(path), "application/octet-stream", name);
         });
 
         sg.MapPost("/{sid:guid}/pin", async (Guid sid, PinInjectRequest r, ICurrentUser me, SimManager sim, CancellationToken ct) =>
@@ -126,6 +170,10 @@ public sealed partial class IotLabModule
             return TypedResults.NoContent();
         });
     }
+
+    private static IotDocDto Dto(IotProject d) =>
+        new(d.ProjectId, d.SketchSource, d.SketchFilesJson, d.CircuitJson,
+            d.ShareToken?.ToString("N"), d.UpdatedAt);
 
     private static async Task<IotProject> GetOrCreateDoc(TwDbContext db, Project p, CancellationToken ct)
     {

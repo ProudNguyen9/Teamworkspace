@@ -1,7 +1,7 @@
 import { Component, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { create } from 'zustand'
-import { Check, ChevronDown, X } from 'lucide-react'
+import { Bug, Check, ChevronDown, Layers, Shapes, Sparkles, SquareCheckBig, TrendingUp, X, type LucideIcon } from 'lucide-react'
 import { DayPicker } from 'react-day-picker'
 import { vi } from 'react-day-picker/locale'
 import { format } from 'date-fns'
@@ -124,6 +124,16 @@ export function StateIcon({ group, color, size = 15 }: { group: string; color: s
       {group === 'Cancelled' && <><circle cx="8" cy="8" r="7" fill={color} /><path d="M5.8 5.8l4.4 4.4M10.2 5.8l-4.4 4.4" stroke="#fff" strokeWidth="1.6" strokeLinecap="round" /></>}
     </svg>
   )
+}
+
+/* icon loại công việc — Kind.icon là key string từ backend (task/bug/sparkle/trend/layers…), Kind.color tô màu */
+const KIND_ICONS: Record<string, LucideIcon> = {
+  task: SquareCheckBig, bug: Bug, sparkle: Sparkles, trend: TrendingUp, layers: Layers,
+  feature: Sparkles, improvement: TrendingUp, epic: Layers,
+}
+export function KindIcon({ icon, color, size = 14 }: { icon?: string; color?: string; size?: number }) {
+  const I = KIND_ICONS[(icon ?? '').toLowerCase()] ?? Shapes
+  return <I size={size} style={{ color }} aria-hidden />
 }
 
 const CALENDAR_WIDTH = 236
@@ -278,10 +288,14 @@ export function Dropdown({ trigger, children, align = 'left', width = 220, maxHe
 
 // ---------- SelectChip: thay <select> gốc — chip lọc có icon, đổi màu khi đang lọc, menu có dấu tích ----------
 export type ChipOption<T extends string> = { value: T; label: string; icon?: ReactNode }
-export function SelectChip<T extends string>({ icon, label, value, options, onChange, allLabel, width = 220, title }: {
+export function SelectChip<T extends string>({ icon, label, value, options, onChange, allLabel, width = 220, title, compact, outline }: {
   icon: ReactNode; label: string; value: T; options: ChipOption<T>[]; onChange: (v: T) => void
   /** có giá trị = chip lọc: thêm lựa chọn "tất cả" (value '') và tô đỏ nhạt khi đang lọc */
   allLabel?: string; width?: number; title?: string
+  /** khi đang lọc chỉ hiện giá trị (bỏ nhãn "label:") cho thanh lọc hẹp */
+  compact?: boolean
+  /** viền mảnh quanh chip (dùng trong form/modal) */
+  outline?: boolean
 }) {
   const current = options.find(o => o.value === value)
   const active = !!allLabel && value !== ''
@@ -289,12 +303,12 @@ export function SelectChip<T extends string>({ icon, label, value, options, onCh
   return (
     <Dropdown width={width} trigger={
       <button type="button" title={title ?? label}
-        className={cx('inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-[13px] transition-colors',
+        className={cx('inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-[13px] transition-colors', outline && 'border border-app !h-7 !text-[12.5px]',
           active ? 'bg-dntu-50 font-medium text-dntu-700 dark:bg-dntu-950 dark:text-dntu-200'
             : 'text-2 hover:bg-app hover:text-1')}>
         <span className={cx('flex', active ? '' : 'text-3')}>{icon}</span>
         {active || !allLabel
-          ? <><span className={cx(active ? 'opacity-70' : 'text-3')}>{label}:</span><span className="font-semibold">{current?.label ?? value}</span></>
+          ? <>{!(compact && (active || !allLabel)) && <span className={cx(active ? 'opacity-70' : 'text-3')}>{label}:</span>}<span className="font-semibold">{current?.label ?? value}</span></>
           : <span>{label}</span>}
         <ChevronDown size={13} className="-mr-0.5 opacity-60" />
       </button>}>
@@ -305,7 +319,7 @@ export function SelectChip<T extends string>({ icon, label, value, options, onCh
             return (
               <button key={o.value || '__all'} type="button" role="option" aria-selected={sel} onClick={() => { close(); if (!sel) onChange(o.value) }}
                 className={cx('flex w-full items-center gap-2.5 rounded-[5px] px-2 py-1.5 text-left text-[13px] transition-colors',
-                  sel ? 'bg-dntu-50 font-medium text-1 dark:bg-dntu-950' : 'text-2 hover:bg-app hover:text-1')}>
+                  sel ? 'bg-dntu-50 font-medium text-1 dark:bg-dntu-950' : 'text-2 hover:bg-dntu-50 hover:text-1 dark:hover:bg-dntu-950')}>
                 <span className="flex w-4 shrink-0 justify-center">{o.icon}</span>
                 <span className="min-w-0 flex-1 truncate">{o.label}</span>
                 {sel && <Check size={14} className="shrink-0 text-dntu-600" />}
@@ -354,7 +368,7 @@ export function MenuItem({ icon, label, onClick, danger, disabled, title }: { ic
   return (
     <button disabled={disabled} onClick={onClick} title={title ?? label}
       className={cx('flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium transition-colors disabled:opacity-40',
-        danger ? 'text-dntu-600 hover:bg-dntu-50 dark:hover:bg-dntu-950' : 'text-2 hover:bg-ink-100 hover:text-1 dark:hover:bg-ink-800')}>
+        danger ? 'text-dntu-600 hover:bg-dntu-50 dark:hover:bg-dntu-950' : 'text-2 hover:bg-dntu-50 hover:text-1 dark:hover:bg-dntu-950')}>
       {icon}<span className="flex-1">{label}</span>
     </button>
   )

@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { tw } from '../api'
 import { Link, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeft, ArrowUpDown, ArrowUpRight, CalendarDays, Check, ChevronDown, ChevronUp, CircleCheck, CircleDashed, CircleX, Flag, FolderKanban, Inbox, ListFilter, Mail, Plus, Send, TriangleAlert, UserRound, X } from 'lucide-react'
+import { ArrowLeft, ArrowUpDown, ArrowUpRight, CalendarDays, Check, ChevronDown, ChevronUp, CircleCheck, CircleDashed, CircleX, Flag, FolderKanban, Inbox, ListFilter, Mail, Plus, Search, Send, TriangleAlert, UserRound, X } from 'lucide-react'
 import { Avatar, Dropdown, EmptyState, Field, MenuItem, Modal, ModalFooter, PriorityIcon, toast, cx } from '../components/ui'
 import { priorityMeta, timeAgo } from '../lib/utils'
 import type { IntakeInboxItemResponse, IntakeItemResponse } from '../api/generated'
@@ -158,11 +158,17 @@ function StatusBadge({ status }: { status: string }) {
   return <span className="inline-flex h-5 shrink-0 items-center gap-1 rounded px-1.5 text-[11.5px] font-medium" style={{ color: s.color, background: s.bg }}><s.Icon size={12} />{s.label}</span>
 }
 
+const matchQ = (i: IntakeInboxItemResponse, q: string) => {
+  const t = q.trim().toLowerCase()
+  return !t || i.title.toLowerCase().includes(t) || `${i.projectKey}-in${i.sequence}`.toLowerCase().includes(t) || (i.createdByEmail ?? '').toLowerCase().includes(t)
+}
+
 export function WorkspaceIntakePage() {
   const { slug = '' } = useParams()
   const [tab, setTab] = useState<'open' | 'closed'>('open')
   const [projectId, setProjectId] = useState('')
   const [sort, setSort] = useState<'new' | 'old'>('new')
+  const [q, setQ] = useState('')
   const [openId, setOpenId] = useState<string | null>(null)
   const { data: items, refetch, isLoading, isError } = useQuery({
     queryKey: ['workspace-intake', slug],
@@ -173,7 +179,7 @@ export function WorkspaceIntakePage() {
   const counts = { open: all.filter(i => i.status === 'Pending').length, closed: all.filter(i => i.status !== 'Pending').length }
   const projects = [...new Map(all.map(i => [i.projectId, i])).values()]
   const list = all
-    .filter(i => (tab === 'open') === (i.status === 'Pending') && (!projectId || i.projectId === projectId))
+    .filter(i => (tab === 'open') === (i.status === 'Pending') && (!projectId || i.projectId === projectId) && matchQ(i, q))
     .sort((a, b) => (sort === 'new' ? -1 : 1) * a.createdAt.localeCompare(b.createdAt))
   const opened = list.find(i => i.id === openId)
   const sel = opened ?? list[0]
@@ -196,39 +202,47 @@ export function WorkspaceIntakePage() {
 
   const sq = 'flex h-8 w-8 items-center justify-center rounded-md border border-app bg-surface text-2 transition-colors hover:bg-app hover:text-1 disabled:opacity-40 disabled:hover:bg-surface'
   const outBtn = 'inline-flex h-8 items-center gap-2 rounded-md border border-app bg-surface px-3 text-[13px] font-medium text-1 transition-colors hover:bg-app'
-  const filterBtn = 'inline-flex h-7 items-center gap-1.5 rounded-md border border-app bg-surface px-2 text-[12.5px] text-2 transition-colors hover:bg-app hover:text-1'
-  const tabCls = (on: boolean) => cx('relative flex h-9 items-center gap-1.5 px-0.5 text-[14px] transition-colors after:absolute after:inset-x-0 after:-bottom-px after:h-0.5',
+  const iconBtn = 'relative inline-flex h-7 w-7 items-center justify-center rounded-md text-3 transition-colors hover:bg-app hover:text-1'
+  const tabCls = (on: boolean) => cx('relative flex h-8 shrink-0 items-center gap-1 whitespace-nowrap px-0.5 text-[12.5px] transition-colors after:absolute after:inset-x-0 after:-bottom-px after:h-0.5',
     on ? 'font-semibold text-1 after:bg-ink-800 dark:after:bg-ink-100' : 'text-2 after:bg-transparent hover:text-1')
-  const countCls = 'rounded bg-app px-1.5 text-[12px] font-medium tabular-nums text-2'
+  const countCls = 'rounded bg-app px-1.5 text-[11px] font-medium tabular-nums text-2'
 
   return (
     <div className="flex h-full min-h-0 bg-surface">
       {/* danh sách */}
-      <section className={cx('flex min-h-0 w-full flex-col border-app lg:w-[340px] lg:shrink-0 lg:border-r', opened && 'max-lg:hidden')}>
-        <div className="flex shrink-0 items-center gap-5 px-5 pt-3" role="tablist">
+      <section className={cx('flex min-h-0 w-full flex-col border-app lg:w-[310px] lg:shrink-0 lg:border-r', opened && 'max-lg:hidden')}>
+        <div className="flex shrink-0 items-center gap-3.5 pl-4 pr-2.5 pt-2" role="tablist">
           <button type="button" role="tab" aria-selected={tab === 'open'} className={tabCls(tab === 'open')} onClick={() => { setTab('open'); setOpenId(null) }}>Đang mở <span className={countCls}>{counts.open}</span></button>
           <button type="button" role="tab" aria-selected={tab === 'closed'} className={tabCls(tab === 'closed')} onClick={() => { setTab('closed'); setOpenId(null) }}>Đã đóng <span className={countCls}>{counts.closed}</span></button>
+          <span className="ml-auto flex items-center gap-0.5">
+            <Dropdown width={240} trigger={
+              <button type="button" title={curProject ? `Dự án: ${curProject.projectName}` : 'Lọc theo dự án'} className={cx(iconBtn, projectId && 'bg-dntu-50 text-dntu-700 dark:bg-dntu-950 dark:text-dntu-200')}>
+                <ListFilter size={14} />{projectId && <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-dntu-600" />}
+              </button>}>
+              {close => [
+                <MenuItem key="all" label="Mọi dự án" onClick={() => { close(); setProjectId(''); setOpenId(null) }} />,
+                ...projects.map(p => <MenuItem key={p.projectId} label={p.projectName} icon={<span className="h-2 w-2 rounded-[2px]" style={{ background: p.projectColor }} />} onClick={() => { close(); setProjectId(p.projectId); setOpenId(null) }} />),
+              ]}
+            </Dropdown>
+            <Dropdown width={180} trigger={<button type="button" title={sort === 'new' ? 'Mới nhất trước' : 'Cũ nhất trước'} className={iconBtn}><ArrowUpDown size={14} /></button>}>
+              {close => [
+                <MenuItem key="n" label="Mới nhất trước" onClick={() => { close(); setSort('new') }} />,
+                <MenuItem key="o" label="Cũ nhất trước" onClick={() => { close(); setSort('old') }} />,
+              ]}
+            </Dropdown>
+          </span>
         </div>
-        <div className="flex shrink-0 items-center gap-2 border-y border-app px-5 py-2.5">
-          <Dropdown width={240} trigger={
-            <button type="button" className={cx(filterBtn, projectId && 'border-dntu-200 bg-dntu-50 text-dntu-700 dark:border-dntu-900 dark:bg-dntu-950 dark:text-dntu-200')}>
-              <ListFilter size={13} />{curProject ? curProject.projectName : 'Lọc dự án'}<ChevronDown size={12} className="opacity-60" />
-            </button>}>
-            {close => [
-              <MenuItem key="all" label="Mọi dự án" onClick={() => { close(); setProjectId(''); setOpenId(null) }} />,
-              ...projects.map(p => <MenuItem key={p.projectId} label={p.projectName} icon={<span className="h-2 w-2 rounded-[2px]" style={{ background: p.projectColor }} />} onClick={() => { close(); setProjectId(p.projectId); setOpenId(null) }} />),
-            ]}
-          </Dropdown>
-          <Dropdown width={180} trigger={<button type="button" className={filterBtn}><ArrowUpDown size={13} />{sort === 'new' ? 'Mới nhất' : 'Cũ nhất'}<ChevronDown size={12} className="opacity-60" /></button>}>
-            {close => [
-              <MenuItem key="n" label="Mới nhất trước" onClick={() => { close(); setSort('new') }} />,
-              <MenuItem key="o" label="Cũ nhất trước" onClick={() => { close(); setSort('old') }} />,
-            ]}
-          </Dropdown>
+        <div className="shrink-0 border-b border-app px-3 py-2">
+          <label className="relative block">
+            <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-3" />
+            <input className="input w-full py-1 pl-8 pr-7 text-[12.5px]" placeholder="Tìm yêu cầu, mã, người gửi…" value={q} onChange={e => setQ(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Escape') setQ('') }} />
+            {q && <button type="button" className="absolute right-2 top-1/2 -translate-y-1/2 text-3 hover:text-1" title="Xóa tìm kiếm" onClick={() => setQ('')}><X size={13} /></button>}
+          </label>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="min-h-0 flex-1 overflow-y-auto p-2.5">
           {isLoading && Array.from({ length: 5 }).map((_, k) => (
-            <div key={k} className="space-y-2.5 border-b border-app px-5 py-4">
+            <div key={k} className="mb-2 space-y-2.5 rounded-lg border border-app bg-surface px-3.5 py-3">
               <span className="block h-2.5 w-16 animate-pulse rounded bg-ink-100 dark:bg-ink-800" />
               <span className="block h-3 animate-pulse rounded bg-ink-100 dark:bg-ink-800" style={{ width: `${55 + k * 6}%` }} />
               <span className="block h-2.5 w-28 animate-pulse rounded bg-ink-100 dark:bg-ink-800" />
@@ -236,25 +250,26 @@ export function WorkspaceIntakePage() {
           ))}
           {isError && <EmptyState artwork="error" title="Không tải được hộp thư" hint="Kiểm tra kết nối rồi thử lại." action={<button type="button" className="btn btn-outline btn-sm" onClick={() => refetch()}>Thử lại</button>} />}
           {!isLoading && !isError && !list.length && (
-            <EmptyState artwork="notifications" title={tab === 'open' ? 'Đã xử lý hết yêu cầu' : 'Chưa có yêu cầu nào đã đóng'}
-              hint={tab === 'open' ? 'Không còn yêu cầu nào chờ duyệt.' : 'Yêu cầu đã duyệt hoặc từ chối sẽ nằm ở đây.'} />
+            <EmptyState artwork="notifications" title={q ? 'Không tìm thấy' : tab === 'open' ? 'Đã xử lý hết yêu cầu' : 'Chưa có yêu cầu nào đã đóng'}
+              hint={q ? `Không có yêu cầu nào khớp “${q}”.` : tab === 'open' ? 'Không còn yêu cầu nào chờ duyệt.' : 'Yêu cầu đã duyệt hoặc từ chối sẽ nằm ở đây.'} />
           )}
           {list.map(i => {
             const on = sel?.id === i.id
             const pr = priorityMeta(i.priority)
             return (
               <button key={i.id} type="button" onClick={() => setOpenId(i.id)}
-                className={cx('block w-full border-b border-app px-4 py-3.5 text-left transition-colors', on ? (opened ? 'bg-ink-100/70 dark:bg-ink-800/60' : 'lg:bg-ink-100/70 dark:lg:bg-ink-800/60') : 'hover:bg-ink-50 dark:hover:bg-ink-800/30')}>
-                <span className="flex items-center gap-1.5 text-[11.5px] text-3">
-                  <span className="font-medium">{i.projectKey}-IN{i.sequence}</span>
-                  <span aria-hidden>·</span>
-                  <span title={new Date(i.createdAt).toLocaleString('vi-VN')}>{fmtLong(i.createdAt)}</span>
-                  {i.priority !== 'None' && <span className="inline-flex items-center" title={`Ưu tiên: ${pr.label}`}><PriorityIcon value={i.priority} /></span>}
-                  <span className="ml-auto"><StatusBadge status={i.status} /></span>
+                className={cx('mb-2 block w-full rounded-lg border px-3.5 py-2.5 text-left transition-colors',
+                  on ? (opened ? 'border-dntu-300 bg-dntu-50/60 dark:border-dntu-800 dark:bg-dntu-950/40' : 'lg:border-dntu-300 lg:bg-dntu-50/60 dark:lg:border-dntu-800 dark:lg:bg-dntu-950/40')
+                    : 'border-app bg-surface hover:border-dntu-200 hover:bg-dntu-50/60 dark:hover:border-dntu-800 dark:hover:bg-dntu-950/40')}>
+                <span className="flex items-baseline justify-between gap-2 text-[10.5px] text-3">
+                  <span className="font-mono font-medium tracking-wide">{i.projectKey}-IN{i.sequence}</span>
+                  <span className="shrink-0 tabular-nums">{new Date(i.createdAt).toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' })}</span>
                 </span>
-                <span className="mt-2 flex items-center gap-2">
-                  <span className="min-w-0 flex-1 truncate text-[13.5px] text-1">{i.title}</span>
-                  <span className="shrink-0" title={senderName(i.createdByEmail)}><Avatar name={senderName(i.createdByEmail)} size={18} /></span>
+                <span className="mt-0.5 line-clamp-2 text-[12.5px] font-medium leading-snug text-1">{i.title}</span>
+                <span className="mt-1.5 flex items-center gap-2">
+                  <StatusBadge status={i.status} />
+                  {i.priority !== 'None' && <span className="inline-flex shrink-0 items-center" title={`Ưu tiên: ${pr.label}`}><PriorityIcon value={i.priority} /></span>}
+                  <span className="ml-auto shrink-0" title={senderName(i.createdByEmail)}><Avatar name={senderName(i.createdByEmail)} size={18} /></span>
                 </span>
               </button>
             )

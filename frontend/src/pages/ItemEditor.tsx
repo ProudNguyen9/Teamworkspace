@@ -705,7 +705,7 @@ function Comments({ slug, pid, itemId, meId, meName, meAvatar, members }: { slug
 
       <form onSubmit={submit} className="mt-5 flex gap-3">
         <Avatar name={meName || 'Bạn'} src={meAvatar} size={28} />
-        <div className="relative min-w-0 flex-1 rounded-lg border border-app bg-surface transition-colors focus-within:border-dntu-600 focus-within:shadow-[0_0_0_3px_color-mix(in_srgb,#ab1f24_12%,transparent)]">
+        <div className="relative min-w-0 flex-1 rounded-lg border border-app bg-surface transition-colors focus-within:border-dntu-600">
           {replyTo && (
             <div className="flex items-center gap-2 border-b border-app px-3 py-1.5 text-[12px] text-2">
               Đang trả lời <b className="font-semibold text-1">{replyTo.authorName}</b>
@@ -722,7 +722,7 @@ function Comments({ slug, pid, itemId, meId, meName, meAvatar, members }: { slug
             <div className="card absolute left-0 top-full z-30 mt-1 w-64 p-1 shadow-xl">
               {mentionCandidates.map((m, i) => (
                 <button type="button" key={m.userId} onMouseDown={e => { e.preventDefault(); pickMember(m) }}
-                  className={cx('flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px]', i === mentionIdx ? 'bg-dntu-50 dark:bg-dntu-950' : 'hover:bg-app')}>
+                  className={cx('flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px]', i === mentionIdx ? 'bg-dntu-50 dark:bg-dntu-950' : 'hover:bg-dntu-50 dark:hover:bg-dntu-950')}>
                   <Avatar name={m.displayName} src={m.avatarUrl} size={20} />
                   <span className="min-w-0 flex-1 truncate font-medium text-1">{m.displayName}</span>
                   <span className="truncate text-[11px] text-3">{m.email}</span>
@@ -790,7 +790,7 @@ function ItemReactions({ onToggle, reactions, onChanged }: { onToggle: (emoji: s
         </button>
       ))}
       <Dropdown width={190} trigger={<button type="button" title="Thả cảm xúc" className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-app text-3 transition-colors hover:bg-app hover:text-1"><SmilePlus size={14} /></button>}>
-        {close => <div className="flex justify-between px-1">{EMOJIS.map(e => <button key={e} className="rounded-md p-1.5 text-[16px] hover:bg-app" onClick={() => { close(); toggle(e) }}>{e}</button>)}</div>}
+        {close => <div className="flex justify-between px-1">{EMOJIS.map(e => <button key={e} className="rounded-md p-1.5 text-[16px] hover:bg-dntu-50 dark:hover:bg-dntu-950" onClick={() => { close(); toggle(e) }}>{e}</button>)}</div>}
       </Dropdown>
     </div>
   )
@@ -833,7 +833,7 @@ function Relations({ slug, pid, itemId, relations, onChanged, open, onClose }: {
             {!!found?.items?.length && (
               <div className="mt-1.5">
                 {found.items.filter((i: any) => i.id !== itemId).slice(0, 5).map((i: any) => (
-                  <button key={i.id} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] text-1 hover:bg-app"
+                  <button key={i.id} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] text-1 hover:bg-dntu-50 dark:hover:bg-dntu-950"
                     onClick={async () => {
                       try { await tw.postApiV1WorkspacesSlugProjectsPidItemsIidRelations(slug, pid, itemId, { otherItemId: i.id, type }) } catch { /* trùng */ }
                       setQ(''); onClose(); onChanged()

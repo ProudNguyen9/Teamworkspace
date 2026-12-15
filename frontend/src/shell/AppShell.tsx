@@ -263,7 +263,7 @@ function WorkspaceMenu({ email, workspaces, current, badge, onGo, onCreate }: {
         {list.length === 0 && <div className="px-2.5 py-3 text-[13px] text-3">Không có workspace nào khớp “{q}”.</div>}
         {list.map(w => (
           <button key={w.id} onClick={() => onGo(`/${w.slug}`)}
-            className={cx('flex w-full items-center gap-2.5 rounded-[4px] px-2.5 py-1.5 text-left text-[13px] transition-colors hover:bg-ink-100 dark:hover:bg-ink-800',
+            className={cx('flex w-full items-center gap-2.5 rounded-[4px] px-2.5 py-1.5 text-left text-[13px] transition-colors hover:bg-dntu-50 dark:hover:bg-dntu-950',
               w.id === current?.id ? 'font-semibold text-1' : 'font-medium text-2')}>
             {badge(w.name, 20)}
             <span className="min-w-0 flex-1 truncate">{w.name}</span>
@@ -297,6 +297,7 @@ function buildCrumbs(pathname: string, wsName: string, projects: { id: string; n
     'my-work': 'Việc của tôi', intake: 'Hộp thư đến', analytics: 'Phân tích',
     activity: 'Hoạt động', members: 'Thành viên', notifications: 'Thông báo', settings: 'Cài đặt workspace',
     projects: 'Projects', drafts: 'Nháp', stickies: 'Ghi chú', archives: 'Lưu trữ',
+    items: 'Công việc', initiatives: 'Mục tiêu', teamspaces: 'Không gian nhóm', dashboards: 'Dashboards',
   }
   if (parts[1] && names[parts[1]]) crumbs.push({ label: names[parts[1]] })
   else if (!parts[1]) crumbs.push({ label: 'Trang chủ' })
@@ -338,7 +339,7 @@ function NotificationPanel({ close, slug }: { close: () => void; slug?: string }
           </div>
         )}
         {data?.items?.map(n => (
-          <button key={n.id} onClick={() => open(n)} className="flex w-full flex-col gap-0.5 rounded-lg px-2.5 py-2.5 text-left hover:bg-ink-100 dark:hover:bg-ink-800">
+          <button key={n.id} onClick={() => open(n)} className="flex w-full flex-col gap-0.5 rounded-lg px-2.5 py-2.5 text-left hover:bg-dntu-50 dark:hover:bg-dntu-950">
             <span className="text-[13px] font-medium text-1">{n.title}</span>
             <span className="line-clamp-2 text-xs text-3">{n.body}</span>
           </button>

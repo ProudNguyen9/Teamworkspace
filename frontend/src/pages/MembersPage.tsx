@@ -126,7 +126,7 @@ function InviteModal({ open, onClose, slug, onDone }: { open: boolean; onClose: 
                   </button>}>
                   {close => ROLES.map(x => (
                     <button type="button" key={x.value} onClick={() => { close(); setRow(i, { role: x.value }) }}
-                      className="flex w-full items-start gap-2.5 rounded-md px-2.5 py-2 text-left transition-colors hover:bg-app">
+                      className="flex w-full items-start gap-2.5 rounded-md px-2.5 py-2 text-left transition-colors hover:bg-dntu-50 dark:hover:bg-dntu-950">
                       <span className="mt-0.5 flex w-[14px] justify-center">{x.value === r.role && <Check size={14} className="text-dntu-600" />}</span>
                       <span><span className="block text-[13px] font-medium text-1">{x.label}</span><span className="block text-[12px] text-3">{x.hint}</span></span>
                     </button>

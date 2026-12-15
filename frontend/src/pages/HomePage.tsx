@@ -7,7 +7,7 @@ import { useWorkspace } from '../stores/workspace'
 import { useAuth } from '../stores/auth'
 import { Avatar, Dropdown, Field, MenuItem, Modal, ModalFooter, PriorityIcon, toast } from '../components/ui'
 import { FeedbackArt } from '../components/FeedbackArt'
-import { StickyEditor } from './StickiesPage'
+import { StickyCard, StickyEditor } from './StickiesPage'
 import { fmtDate, timeAgo, cx } from '../lib/utils'
 
 const QUICKSTART_KEY = (slug: string) => `home.quickstart.${slug}`
@@ -230,17 +230,9 @@ function StickiesSection({ slug, data, loading, error, onRetry, onAdd, onChanged
         <OutlineBtn onClick={onAdd}><Plus size={14} /> Thêm ghi chú</OutlineBtn>
       </div>}>
       {!loading && !error && rows.length > 0 ? (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-x-4 gap-y-6 pb-2 sm:grid-cols-3">
           {rows.map(s => (
-            <div key={s.id} className="group relative flex min-h-[120px] flex-col rounded-lg p-4" style={{ background: s.color }}>
-              <button className="absolute right-2 top-2 rounded p-1 text-ink-500 opacity-0 transition-opacity hover:text-dntu-600 focus:opacity-100 group-hover:opacity-100" title="Xóa ghi chú"
-                onClick={async () => { try { await tw.deleteApiV1WorkspacesSlugStickiesSid(slug, s.id); onChanged() } catch { toast.err('Không xóa được ghi chú.') } }}>
-                <Trash2 size={13} />
-              </button>
-              <div className="pr-6 text-[14px] font-semibold text-ink-800">{s.title}</div>
-              {s.contentHtml && <div className="rich-text mt-1 line-clamp-4 !text-[13px] !leading-snug text-ink-600" dangerouslySetInnerHTML={{ __html: s.contentHtml }} />}
-              <div className="mt-auto pt-3 text-[11.5px] text-ink-500">{timeAgo(s.updatedAt)}</div>
-            </div>
+            <StickyCard key={s.id} s={s} onDelete={async () => { try { await tw.deleteApiV1WorkspacesSlugStickiesSid(slug, s.id); onChanged() } catch { toast.err('Không xóa được ghi chú.') } }} />
           ))}
         </div>
       ) : (

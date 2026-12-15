@@ -16,6 +16,7 @@ public sealed class DesignTimeDbFactory : IDesignTimeDbContextFactory<TwDbContex
             new Modules.Work.WorkModule(),
             new Modules.Collab.CollabModule(),
             new Modules.Platform.PlatformModule(),
+            new Modules.IotLab.IotLabModule(),
         };
         var options = new DbContextOptionsBuilder<TwDbContext>()
             .UseSqlServer("Server=(localdb)\\MSSQLLocalDB;Database=DNTUTeamWorkspace;Trusted_Connection=True;Encrypt=False;TrustServerCertificate=True", b => b.MigrationsAssembly("TeamWorkspace.Api"))

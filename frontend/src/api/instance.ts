@@ -2,7 +2,7 @@ import Axios, { AxiosError, type AxiosRequestConfig, type AxiosResponse } from '
 import { ApiError, loadTokens, saveTokens } from '../lib/api'
 import type { AuthTokens } from '../lib/types'
 
-export const axios = Axios.create({ baseURL: '/' })
+export const axios = Axios.create({ baseURL: '/', timeout: 30_000 })
 
 axios.interceptors.request.use(config => {
   const token = loadTokens()?.accessToken
@@ -32,8 +32,10 @@ async function tryRefresh(): Promise<boolean> {
 }
 
 function normalizeError(err: AxiosError): ApiError {
-  const status = err.response?.status ?? 0
-  const body = err.response?.data as any
+  if (err.code === 'ECONNABORTED') return new ApiError(0, 'timeout', 'Máy chủ phản hồi quá chậm — kiểm tra backend đã chạy chưa rồi thử lại.')
+  if (!err.response) return new ApiError(0, 'network', 'Không kết nối được máy chủ — kiểm tra backend đã chạy chưa rồi thử lại.')
+  const status = err.response.status
+  const body = err.response.data as any
   return new ApiError(status, body?.code ?? 'error', body?.message ?? err.message ?? 'Lỗi kết nối', body?.errors)
 }
 

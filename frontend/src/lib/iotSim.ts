@@ -2,7 +2,7 @@
 import * as signalR from '@microsoft/signalr'
 import { loadTokens } from './api'
 
-export type SimEventKind = 'status' | 'build' | 'serial' | 'pin' | 'state' | 'mqtt'
+export type SimEventKind = 'status' | 'build' | 'serial' | 'pin' | 'state' | 'mqtt' | 'dev'
 export type SimEventHandler = (kind: SimEventKind, payload: any) => void
 
 export class IotSimClient {

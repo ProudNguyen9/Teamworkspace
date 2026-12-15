@@ -49,7 +49,7 @@ export function MyWorkPage() {
   }, [queries.data])
 
   return (
-    <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6">
+    <div className="mx-auto w-full max-w-[760px] px-5 pb-20 pt-8 sm:px-8 sm:pt-12 xl:max-w-[880px] 2xl:max-w-[1040px]">
       <div className="mb-6 flex flex-wrap items-center gap-3">
         <Avatar name={me?.displayName ?? ''} src={me?.avatarUrl} size={40} />
         <div className="min-w-[240px] flex-1">

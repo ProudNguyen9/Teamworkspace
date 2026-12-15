@@ -37,6 +37,7 @@ const InitiativesPage = lazy(() => import('./pages/InitiativesPage').then(m => (
 const TeamspacesPage = lazy(() => import('./pages/TeamspacesPage').then(m => ({ default: m.TeamspacesPage })))
 const DashboardsPage = lazy(() => import('./pages/DashboardsPage').then(m => ({ default: m.DashboardsPage })))
 const IotLabPage = lazy(() => import('./pages/iot/IotLabPage').then(m => ({ default: m.IotLabPage })))
+const IotSharedPage = lazy(() => import('./pages/iot/IotSharedPage').then(m => ({ default: m.IotSharedPage })))
 
 const qc = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 10_000, refetchOnWindowFocus: false } } })
 
@@ -86,6 +87,7 @@ export default function App() {
           <Route path="/magic" element={<MagicPage />} />
           <Route path="/share/pages/:shareId" element={<PublicSharePage />} />
           <Route path="/intake/:token" element={<PublicIntakePage />} />
+          <Route path="/iot/shared/:token" element={<IotSharedPage />} />
 
           <Route element={<Guard />}>
             <Route path="/welcome" element={<WelcomePage />} />

@@ -203,7 +203,7 @@ function QuickAdd({ slug, pid, stateId, onDone }: { slug: string; pid: string; s
   )
   return (
     <form onSubmit={submit} className="mt-2" onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node) && !title.trim()) setOpen(false) }}>
-      <textarea autoFocus rows={2} className="no-focus-ring block w-full resize-none rounded-md border border-dntu-600 bg-surface px-2.5 py-2 text-[13px] text-1 outline-none shadow-[0_0_0_3px_color-mix(in_srgb,#ab1f24_12%,transparent)] placeholder:text-3"
+      <textarea autoFocus rows={2} className="no-focus-ring block w-full resize-none rounded-md border border-dntu-600 bg-surface px-2.5 py-2 text-[13px] text-1 outline-none placeholder:text-3"
         placeholder="Tên công việc… (Enter để thêm)" value={title} onChange={e => setTitle(e.target.value)}
         onKeyDown={e => {
           if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit() }

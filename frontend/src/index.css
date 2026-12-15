@@ -84,6 +84,7 @@ body {
 .text-2 { color: var(--tw-text-2); }
 .text-3 { color: var(--tw-text-3); }
 
+.font-hand { font-family: "Patrick Hand", "Be Vietnam Pro", cursive; }
 .font-display { font-family: var(--font-display); letter-spacing: -0.01em; }
 
 /* scrollbar tinh gọn */
@@ -99,13 +100,13 @@ body {
 .anim-slide-r { animation: slide-in-right .2s cubic-bezier(.2,.9,.3,1); }
 .anim-fade { animation: fade-in .15s ease-out; }
 
-/* input focus ring đỏ DNTU — chỉ 1 vòng: viền đỏ + shadow mềm, không outline (tránh double border) */
+/* input focus: viền đỏ DNTU nét, không halo mờ — không outline (tránh double border) */
 .input {
   width: 100%; border-radius: .35rem; border: 1px solid var(--tw-border);
   background: var(--tw-surface); padding: .45rem .7rem; font-size: .8125rem; color: var(--tw-text);
   outline: none; transition: border-color .15s, box-shadow .15s;
 }
-.input:focus { border-color: var(--color-dntu-600); box-shadow: 0 0 0 3px color-mix(in srgb, #ab1f24 15%, transparent); }
+.input:focus { border-color: var(--color-dntu-600); box-shadow: none; }
 .input:focus-visible { outline: none; }
 .input::placeholder { color: var(--tw-text-3); }
 
@@ -389,3 +390,8 @@ body {
 
 /* ô nhập không viền (tiêu đề ghi chú, tiêu đề công việc) — không dùng vòng focus mặc định */
 .no-focus-ring:focus-visible { outline: none; }
+
+/* ẩn nút tăng/giảm mặc định của ô nhập số */
+input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }

@@ -38,9 +38,17 @@ public sealed class IotSimHub(SimManager sim) : Hub
         if (!Guid.TryParse(sessionId, out var sid)) return;
         var s = sim.Get(sid);
         if (s is null || s.OwnerId != UserId) return;
-        if (!command.StartsWith("usonic ", StringComparison.Ordinal) && command != "usonic off" && command != "dump"
-            && !command.StartsWith("ir ", StringComparison.Ordinal)
-            && !command.StartsWith("set ", StringComparison.Ordinal) && !command.StartsWith("rel ", StringComparison.Ordinal)) return;
+        // Whitelist lệnh cấu hình/inject an toàn (không file, không shell).
+        var ok = command == "dump" || command == "usonic off"
+            || command.StartsWith("usonic ", StringComparison.Ordinal)
+            || command.StartsWith("ir ", StringComparison.Ordinal)
+            || command.StartsWith("set ", StringComparison.Ordinal)
+            || command.StartsWith("rel ", StringComparison.Ordinal)
+            || command.StartsWith("dht ", StringComparison.Ordinal)
+            || command.StartsWith("adc ", StringComparison.Ordinal)
+            || command.StartsWith("i2cset ", StringComparison.Ordinal)
+            || command.StartsWith("rfid ", StringComparison.Ordinal);
+        if (!ok) return;
         await sim.PinCommandAsync(sid, command, Context.ConnectionAborted);
     }
 

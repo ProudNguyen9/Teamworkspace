@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeft, Bug, Cable, ClipboardCheck, Cpu, Download, Gauge, LayoutDashboard, Loader2, Play, Plus, Radio, Rss, Save, Square, TerminalSquare, Trash2, Usb, Waves } from 'lucide-react'
+import { Activity, ArrowLeft, BookOpen, Bug, Cable, ClipboardCheck, Cpu, Download, FilePlus, Gauge, Globe, LayoutDashboard, Link2, Loader2, Play, Plus, Radio, Redo2, Rss, Save, Share2, Square, TerminalSquare, Trash2, Undo2, Usb, Waves, X } from 'lucide-react'
 import { tw } from '../../api'
 import { Spinner, toast, cx } from '../../components/ui'
 import { useProject } from '../ProjectPage'
@@ -13,38 +13,64 @@ import { LogicAnalyzer, type PinTrace } from './LogicAnalyzer'
 import { Board3D } from './Board3D'
 import { RealBoard, realBoardSupported } from './realBoard'
 import { downloadFirmware, flashEsp32 } from './espFlash'
-import { boardGpioFor, buildNets, netOf, newId, parseCircuit, type CircuitDoc, type CircuitPin, type DashWidget } from './iotModel'
+import { fetchFileBytes } from '../../lib/api'
+import { UnoRunner } from './unoRunner'
+import { boardGpioFor, buildNets, netOf, newId, parseCircuit, adcChannelOf, PART_DEFS, type CircuitDoc, type CircuitPin, type DashWidget } from './iotModel'
 import { solveCircuit } from './circuitSim'
+import { buildSimSpec, type SimSpecOut } from './simSpec'
 import { IOT_LABS } from './iotLabs'
 
 type SimStatus = 'idle' | 'building' | 'running' | 'failed' | 'stopped'
 interface HeldKey { part: string; rowGpio: number; colGpio: number }
 interface MqttMsg { t: string; p: string; ts: number; self?: boolean }
 
-const PALETTE: { type: string; name: string; badge?: string }[] = [
+const PALETTE: { type: string; name: string; badge?: string; sep?: string }[] = [
+  { type: '', name: '', sep: 'Board & cơ bản' },
+  { type: 'esp32-devkit', name: 'ESP32 DevKit' },
+  { type: 'arduino-uno', name: 'Arduino Uno' },
   { type: 'led', name: 'LED' },
   { type: 'rgb-led', name: 'LED RGB' },
   { type: 'seg7', name: 'LED 7 đoạn' },
   { type: 'button', name: 'Nút bấm' },
   { type: 'keypad', name: 'Keypad 4×4' },
-  { type: 'buzzer', name: 'Còi', badge: 'hành vi' },
-  { type: 'servo', name: 'Servo', badge: 'hành vi' },
-  { type: 'relay', name: 'Relay' },
-  { type: 'pir', name: 'PIR chuyển động' },
+  { type: 'slide-switch', name: 'Công tắc trượt' },
+  { type: 'dip4', name: 'DIP ×4' },
+  { type: 'rotary', name: 'Rotary encoder' },
+  { type: '', name: '', sep: 'Hiển thị' },
+  { type: 'ssd1306', name: 'OLED SSD1306' },
+  { type: 'lcd1602', name: 'LCD 16×2 I2C' },
+  { type: 'max7219', name: 'Matrix MAX7219' },
+  { type: '', name: '', sep: 'Cảm biến' },
+  { type: 'dht22', name: 'DHT22' },
   { type: 'ultrasonic', name: 'Siêu âm HC-SR04' },
+  { type: 'pir', name: 'PIR chuyển động' },
   { type: 'ir-receiver', name: 'Đầu thu IR' },
   { type: 'ir-remote', name: 'Remote IR' },
-  { type: 'rfid-reader', name: 'RFID RC522', badge: 'hành vi' },
+  { type: 'tmp36', name: 'TMP36' },
+  { type: 'mq2', name: 'MQ-2 khí gas' },
+  { type: 'soil', name: 'Độ ẩm đất' },
+  { type: 'ldr', name: 'Quang trở' },
+  { type: 'ntc', name: 'NTC 10k' },
+  { type: 'pot', name: 'Biến trở' },
+  { type: 'joystick', name: 'Joystick' },
+  { type: 'mpu6050', name: 'MPU6050 IMU' },
+  { type: '', name: '', sep: 'Truyền động & năng lượng' },
+  { type: 'servo', name: 'Servo' },
+  { type: 'stepper', name: 'Stepper 28BYJ' },
+  { type: 'dc-motor', name: 'Động cơ DC' },
+  { type: 'buzzer', name: 'Còi' },
+  { type: 'relay', name: 'Relay' },
+  { type: '', name: '', sep: 'Giao tiếp & lưu trữ' },
+  { type: 'rfid-reader', name: 'RFID RC522' },
   { type: 'rfid-card', name: 'Thẻ RFID', badge: 'hành vi' },
-  { type: 'dc-motor', name: 'Động cơ DC', badge: 'hành vi' },
-  { type: 'ldr', name: 'Quang trở', badge: 'hành vi' },
-  { type: 'pot', name: 'Biến trở', badge: 'hành vi' },
+  { type: 'rtc', name: 'RTC DS1307' },
+  { type: 'eeprom', name: 'EEPROM 24C256' },
+  { type: '', name: '', sep: 'Rời & IC' },
   { type: 'resistor', name: 'Điện trở' },
   { type: 'capacitor', name: 'Tụ điện', badge: 'hành vi' },
   { type: 'transistor-npn', name: 'S8050 NPN' },
   { type: 'transistor-pnp', name: 'S8550 PNP' },
   { type: 'diode', name: 'Diode' },
-  { type: 'ntc', name: 'NTC 10k', badge: 'hành vi' },
   { type: 'hc595', name: '74HC595' },
   { type: 'l293d', name: 'L293D' },
 ]
@@ -59,19 +85,75 @@ const STATUS_LABEL: Record<SimStatus, { text: string; cls: string }> = {
 
 const BOARD_GPIOS = [0, 1, 2, 3, 4, 5, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 25, 26, 27, 32, 33, 34, 35, 36, 39]
 
+/** Tài liệu nhanh về linh kiện — hiển thị trong tab "Linh kiện". */
+const PART_DOCS: Record<string, string> = {
+  'esp32-devkit': 'Board ESP32 chạy trong QEMU thật — firmware .ino biên dịch bằng arduino-cli rồi nạp vào máy ảo. Mọi chân GPIO/I2C/SPI/ADC/PWM là thật.',
+  'arduino-uno': 'Arduino Uno (ATmega328P) chạy bằng avr8js ngay trong trình duyệt — chọn board này thay ESP32 thì firmware build ra .hex.',
+  led: 'LED đơn sắc — sáng khi net anode có mức HIGH (GPIO hoặc áp giải). Nhớ trở hạn dòng ~330Ω.',
+  'rgb-led': 'LED RGB 3 kênh R/G/B — mỗi kênh là 1 LED độc lập.',
+  seg7: 'LED 7 đoạn cathode chung — các chân a-g nối GPIO qua trở.',
+  button: 'Nút bấm — khi nhấn nối chân 1↔2; inject mức của net đối diện vào GPIO.',
+  keypad: 'Keypad ma trận 4×4 — firmware quét cột, đọc hàng (hành vi inject).',
+  'slide-switch': 'Công tắc trượt 3 vị trí — nối C với L (vị trí 1) hoặc R (vị trí 2).',
+  dip4: 'DIP 4 kênh độc lập — mỗi kênh nối xA↔xB khi ON.',
+  rotary: 'Encoder quay — bấm trái/phải phát chuỗi quadrature trên A/B, SW là nút nhấn.',
+  ssd1306: 'OLED 128×64 I2C @0x3C — slave QEMU thật; framebuffer hiển thị trên canvas.',
+  lcd1602: 'LCD 16×2 qua PCF8574 @0x27 — slave QEMU giải mã DDRAM, hiển thị 2 dòng trên canvas.',
+  max7219: 'LED matrix 8×8 qua SPI — slave QEMU nhận frame (reg,data), hiển thị trên canvas.',
+  dht22: 'DHT22 1-wire — QEMU phát đúng timing µs; kéo slider °C/% để đổi giá trị.',
+  ultrasonic: 'HC-SR04 — firmware phát TRIG, QEMU trả ECHO đúng µs theo khoảng cách (props.distance).',
+  pir: 'PIR — bấm "motion" kéo OUT HIGH ~2s (hành vi).',
+  'ir-receiver': 'Đầu thu IR — idle HIGH (pull-up); QEMU phát khung NEC timing thật khi bấm remote.',
+  'ir-remote': 'Remote IR — mỗi nút phát mã NEC 32-bit qua đầu thu trên mạch.',
+  tmp36: 'TMP36 — áp ra = 500mV + 10mV/°C; inject vào ADC thật của QEMU.',
+  mq2: 'MQ-2 khí gas — áp A0 tỉ lệ ppm; inject ADC.',
+  soil: 'Cảm biến độ ẩm đất — khô → áp cao; inject ADC.',
+  ldr: 'Quang trở — sáng → áp thấp (với trở kéo xuống); inject ADC.',
+  ntc: 'NTC 10k — nhiệt → trở giảm; mô phỏng qua solver điện.',
+  pot: 'Biến trở — wiper W ra áp 0-3.3V theo %; inject ADC.',
+  joystick: 'Joystick — kéo gật đổi VRX/VRY (ADC), bấm SW inject mức.',
+  mpu6050: 'IMU I2C @0x68 — regs accel/gyro qua slave thật; slider g đổi gia tốc.',
+  servo: 'Servo SG90 — PWM 50Hz duty 0.5-2.5ms → góc 0-180° (đọc từ LEDC thật).',
+  stepper: 'Stepper 28BYJ — quay theo chuỗi kích IN1-IN4.',
+  'dc-motor': 'Động cơ DC — IN1/IN2 đổi chiều, EN (PWM) đổi tốc độ.',
+  buzzer: 'Còi — kêu khi + có mức 1 hoặc PWM (hiện tần số).',
+  relay: 'Relay — IN kéo lên đóng tiếp điểm COM↔NO.',
+  'rfid-reader': 'RC522 SPI thật — PICC protocol đầy đủ (REQA/ANTICOLL/SELECT/MIFARE).',
+  'rfid-card': 'Thẻ MIFARE — kéo lại gần đầu đọc để quẹt; đổi UID trong props.',
+  rtc: 'RTC DS1307 I2C @0x68 — giữ giờ thật của host.',
+  eeprom: 'AT24C256 I2C @0x50 — 32KB NVRAM bền trong phiên.',
+  resistor: 'Điện trở — tham số ohms; vào mô phỏng điện.',
+  capacitor: 'Tụ điện — hành vi (lọc/RC) trong solver.',
+  'transistor-npn': 'NPN S8050 — C/E thông khi B có dòng.',
+  'transistor-pnp': 'PNP S8550 — C/E thông khi B kéo xuống.',
+  diode: 'Diode 1N4007 — dẫn 1 chiều, sụt ~0.7V.',
+  hc595: '74HC595 — thanh ghi dịch 8 bit: SH đẩy DS, ST latch ra Q0-Q7.',
+  l293d: 'L293D — driver động cơ 2 kênh, EN/IN điều khiển OUT.',
+}
+
 export function IotLabPage() {
   const { slug = '', pid = '' } = useParams()
   const { data: project, isLoading: projLoading } = useProject(slug, pid)
   const [sketch, setSketch] = useState('')
+  const [files, setFiles] = useState<Record<string, string>>({ 'sketch.ino': '' })
+  const [activeFile, setActiveFile] = useState('sketch.ino')
+  const [libs, setLibs] = useState('')
   const [circuit, setCircuit] = useState<CircuitDoc>({ version: 1, parts: [], wires: [] })
   const [loaded, setLoaded] = useState(false)
   const [dirty, setDirty] = useState(false)
   const [status, setStatus] = useState<SimStatus>('idle')
+  const [engine, setEngine] = useState<'qemu' | 'avr'>('qemu')
+  const [httpPort, setHttpPort] = useState(0)
+  const [shareToken, setShareToken] = useState<string | null>(null)
   const [sessionId, setSessionId] = useState<string | null>(null)
   const [serial, setSerial] = useState('')
   const [buildLog, setBuildLog] = useState('')
+  const [dev, setDev] = useState<Record<string, unknown>>({})
+  const [pwm, setPwm] = useState<Record<number, { freq: number; duty: number }>>({})
+  const [canUndo, setCanUndo] = useState(false)
+  const [canRedo, setCanRedo] = useState(false)
   const [pinStates, setPinStates] = useState<Record<number, number>>({})
-  const [panel, setPanel] = useState<'serial' | 'build' | 'pins' | 'mqtt' | 'dash' | 'meter' | 'scope' | 'grade'>('serial')
+  const [panel, setPanel] = useState<'serial' | 'build' | 'pins' | 'mqtt' | 'dash' | 'meter' | 'scope' | 'grade' | 'docs' | 'perf'>('serial')
   const [traces, setTraces] = useState<PinTrace[]>([])
   const [probeMode, setProbeMode] = useState(false)
   const [probeA, setProbeA] = useState<CircuitPin | null>(null)
@@ -98,6 +180,17 @@ export function IotLabPage() {
   const serialEnd = useRef<HTMLDivElement>(null)
   const real = useRef(new RealBoard())
   const realBuf = useRef('')
+  const specRef = useRef<SimSpecOut | null>(null)
+  const routeRef = useRef(new Map<number, number>())   // gpio → ledc channel (route events)
+  const undoRef = useRef<CircuitDoc[]>([])
+  const redoRef = useRef<CircuitDoc[]>([])
+  const unoRef = useRef<UnoRunner | null>(null)
+  const sketchRef = useRef(sketch)
+  sketchRef.current = sketch
+  const filesRef = useRef(files)
+  filesRef.current = files
+  const activeFileRef = useRef(activeFile)
+  activeFileRef.current = activeFile
 
   const nets = useMemo(() => buildNets(circuit), [circuit])
   const netsRef = useRef(nets)
@@ -135,8 +228,14 @@ export function IotLabPage() {
   })
   useEffect(() => {
     if (doc && !loaded) {
-      setSketch(doc.sketchSource ?? '')
+      let f: Record<string, string> | null = null
+      try { if (doc.sketchFilesJson) f = JSON.parse(doc.sketchFilesJson) } catch { /* ignore */ }
+      if (!f || typeof f['sketch.ino'] !== 'string') f = { 'sketch.ino': doc.sketchSource ?? '' }
+      setFiles(f)
+      setSketch(f['sketch.ino'])
+      setActiveFile('sketch.ino')
       setCircuit(parseCircuit(doc.circuitJson ?? ''))
+      setShareToken(doc.shareToken ?? null)
       setLoaded(true)
     }
   }, [doc, loaded])
@@ -147,8 +246,50 @@ export function IotLabPage() {
       const s = String(p?.s ?? '') as SimStatus
       if (s in STATUS_LABEL) setStatus(s)
       if (p?.msg) setBuildLog(l => l + `[status] ${p.msg}\n`)
+      if (typeof p?.http === 'number' && p.http > 0) setHttpPort(p.http)
     } else if (kind === 'build') {
       setBuildLog(l => (l + (p?.d ?? '')).slice(-60_000))
+    } else if (kind === 'dev' && typeof p?.raw === 'string') {
+      // Sự kiện ngoại vi QEMU: route/pwm/disp/lcd/mtx/mtxc/ipin/in/rfid/dht/usonic/ir/i2cset
+      const f = (p.raw as string).trim().split(/\s+/)
+      if (f[0] === 'route' && f.length >= 3) {
+        const g = +f[1], sig = +f[2]
+        // sig 71-78 = LEDC HS ch0-7, 79-86 = LS ch0-7 (theo esp32_gpio.c)
+        const ch = sig >= 79 && sig <= 86 ? sig - 79 : sig >= 71 && sig <= 78 ? sig - 71 : -1
+        if (ch >= 0) routeRef.current.set(g, ch)
+      } else if (f[0] === 'pwm' && f.length >= 4) {
+        const ch = +f[1], freq = +f[2], duty = +f[3] / 1000
+        setPwm(m => {
+          const nx = { ...m }
+          for (const [g, c] of routeRef.current) if (c === ch) nx[g] = { freq, duty }
+          return nx
+        })
+      } else if (f[0] === 'disp' && f.length >= 3) {
+        setDev(d => ({ ...d, [`disp:${f[1]}`]: f[2] }))
+      } else if (f[0] === 'lcd' && f.length >= 4) {
+        setDev(d => ({ ...d, [`lcd:${f[1]}`]: { l0: f[2], l1: f[3] } }))
+      } else if (f[0] === 'mtx' && f.length >= 4) {
+        const row = +f[2], byte = parseInt(f[3], 16)
+        setDev(d => {
+          const key = `mtx:${f[1]}`
+          const arr = [...((d[key] as number[] | undefined) ?? new Array(8).fill(0))]
+          if (row >= 0 && row < 8) arr[row] = byte
+          return { ...d, [key]: arr }
+        })
+      } else if (f[0] === 'ipin' && f.length >= 3) {
+        const g = +f[1], v = +f[2]
+        const prev = pinsRef.current[g]
+        setPinStates(m => { const nx = { ...m, [g]: v }; pinsRef.current = nx; return nx })
+        if (prev !== v) setTraces(t => [...t.slice(-2999), { t: performance.now(), gpio: g, v }])
+      } else if (f[0] === 'in' && f.length >= 3) {
+        const g = +f[1], v = +f[2]
+        setPinStates(m => { const nx = { ...m, [g]: v }; pinsRef.current = nx; return nx })
+      } else if (f[0] === 'rfid' && f[1] === 'uid' && f[2]) {
+        setDev(d => ({ ...d, 'rfid:0': f[2] }))
+      } else if (f[0] === 'i2cset' && f.length >= 4) {
+        // i2cset <addr> <reg> <val> — nhớ giá trị slave (rtc/eeprom/mpu…) theo key
+        setDev(d => ({ ...d, [`i2c:${f[1]}:${f[2]}`]: f[3] }))
+      }
     } else if (kind === 'serial') {
       setSerial(l => (l + (p?.d ?? '')).slice(-80_000))
     } else if (kind === 'pin') {
@@ -208,6 +349,8 @@ export function IotLabPage() {
       const s = await tw.getApiV1WorkspacesSlugProjectsPidIotSim(slug, pid).catch(() => null)
       if (s && (s.status === 'running' || s.status === 'building') && s.sessionId !== sidRef.current) {
         setStatus(s.status as SimStatus)
+        if (s.engine === 'avr') setEngine('avr')
+        if (s.httpPort) setHttpPort(s.httpPort)
         void attach(s.sessionId!)
       }
       return s
@@ -228,7 +371,7 @@ export function IotLabPage() {
   // QEMU chỉ theo 1 cặp TRIG/ECHO → cảm biến đầu tiên trong mạch được dùng.
   useEffect(() => {
     const sid = sidRef.current
-    if (status !== 'running' || !sid) return
+    if (status !== 'running' || !sid || engine !== 'qemu') return
     const us = circuit.parts.find(p => p.type === 'ultrasonic')
     if (!us) { void sim.current.pinCommand(sid, 'usonic off'); return }
     const trig = boardGpioFor(nets, { part: us.id, pin: 'TRIG' })
@@ -236,13 +379,96 @@ export function IotLabPage() {
     if (trig == null || echo == null) return
     const us2 = Math.round(Math.max(1, Number(us.props.distance ?? 40)) * 58)
     void sim.current.pinCommand(sid, `usonic ${trig} ${echo} ${us2}`)
-  }, [status, circuit, nets])
+  }, [status, circuit, nets, engine])
+
+  // Khi sim 'running': arm DHT22 + inject giá trị analog ban đầu + UID thẻ RFID.
+  // (sliders trong canvas gửi lệnh tiếp khi người dùng kéo — đây chỉ là giá trị khởi đầu)
+  useEffect(() => {
+    const sid = sidRef.current
+    if (status !== 'running' || !sid || engine !== 'qemu') return
+    const cmd = (c: string) => void sim.current.pinCommand(sid, c)
+    const spec = specRef.current
+    for (const d of spec?.dhtParts ?? []) {
+      const p = circuit.parts.find(x => x.id === d.partId)
+      const t = Math.round(Number(p?.props.temp ?? 23.5) * 10)
+      const h = Math.round(Number(p?.props.hum ?? 60) * 10)
+      cmd(`dht ${d.gpio} ${t} ${h}`)
+    }
+    const adc = (ref: CircuitPin, mv: number) => {
+      const g = boardGpioFor(nets, ref)
+      const ch = g != null ? adcChannelOf(g) : null
+      if (ch) cmd(`adc ${ch.unit} ${ch.ch} ${Math.round(Math.max(0, Math.min(3300, mv)))}`)
+    }
+    for (const p of circuit.parts) {
+      const pr = p.props
+      if (p.type === 'pot') adc({ part: p.id, pin: 'W' }, (Number(pr.value ?? 50) / 100) * 3300)
+      else if (p.type === 'ldr') adc({ part: p.id, pin: '2' }, 3300 * Math.exp(-Number(pr.lux ?? 500) / 300))
+      else if (p.type === 'tmp36') adc({ part: p.id, pin: 'OUT' }, 500 + Number(pr.temp ?? 25) * 10)
+      else if (p.type === 'mq2') adc({ part: p.id, pin: 'A0' }, 300 + (Number(pr.ppm ?? 200) / 2000) * 3000)
+      else if (p.type === 'soil') adc({ part: p.id, pin: 'A0' }, 3300 - (Number(pr.moist ?? 40) / 100) * 2100)
+      else if (p.type === 'joystick') {
+        adc({ part: p.id, pin: 'VRX' }, (Number(pr.jx ?? 50) / 100) * 3300)
+        adc({ part: p.id, pin: 'VRY' }, (Number(pr.jy ?? 50) / 100) * 3300)
+      } else if (p.type === 'rfid-reader') {
+        const card = circuit.parts.find(c => c.type === 'rfid-card')
+        if (card?.props.uid) cmd(`rfid uid ${String(card.props.uid).replace(/[^0-9a-f]/gi, '').padStart(8, '0').slice(-8)}`)
+      } else if (p.type === 'mpu6050') {
+        // accel regs 0x3B..0x40 (int16 BE, ±16384/g) từ props ax/ay/az (-100..100 → -1g..1g)
+        const g16 = (v: unknown) => Math.round(Number(v ?? 0) * 163.84) & 0xffff
+        ;[['ax', 0x3b], ['ay', 0x3d], ['az', 0x3f]] .forEach(([k, reg]) => {
+          const v = k === 'az' && pr.az == null ? g16(100) : g16(pr[k as string])
+          cmd(`i2cset 68 ${(reg as number).toString(16)} ${((v >> 8) & 0xff).toString(16)}`)
+          cmd(`i2cset 68 ${((reg as number) + 1).toString(16)} ${(v & 0xff).toString(16)}`)
+        })
+      }
+    }
+  }, [status, engine]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // AVR engine: khi backend báo firmware sẵn sàng → tải firmware.hex → chạy avr8js trong tab này.
+  useEffect(() => {
+    const sid = sidRef.current
+    if (status !== 'running' || !sid || engine !== 'avr') return
+    let dead = false
+    ;(async () => {
+      try {
+        const buf = await fetchFileBytes(`/api/v1/iot/sim/${sid}/firmware`)
+        const hex = new TextDecoder().decode(buf)
+        if (dead) return
+        unoRef.current?.dispose()
+        const u = new UnoRunner()
+        unoRef.current = u
+        u.onPin = (g, v) => {
+          const prev = pinsRef.current[g]
+          setPinStates(m => { const nx = { ...m, [g]: v }; pinsRef.current = nx; return nx })
+          if (prev !== v) setTraces(t => [...t.slice(-2999), { t: performance.now(), gpio: g, v }])
+        }
+        u.onSerial = d => setSerial(s => (s + d).slice(-80_000))
+        await u.start(hex)
+        setSerial(s => s + '[avr8js] Uno đang chạy trong trình duyệt.\n')
+      } catch (e) {
+        setSerial(s => s + `[avr8js] Không nạp được firmware: ${(e as Error).message}\n`)
+      }
+    })()
+    return () => { dead = true; unoRef.current?.dispose(); unoRef.current = null }
+  }, [status, engine]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- hành động ----------
+  /** Bộ file đầy đủ = files map + nội dung file đang mở trong editor. */
+  function allFiles(): Record<string, string> {
+    const f = { ...filesRef.current, [activeFileRef.current]: sketchRef.current }
+    if (typeof f['sketch.ino'] !== 'string') f['sketch.ino'] = ''
+    return f
+  }
+
   async function save() {
     setBusy(true)
     try {
-      await tw.putApiV1WorkspacesSlugProjectsPidIot(slug, pid, { sketchSource: sketch, circuitJson: JSON.stringify(circuit) })
+      const f = allFiles()
+      await tw.putApiV1WorkspacesSlugProjectsPidIot(slug, pid, {
+        sketchSource: f['sketch.ino'], circuitJson: JSON.stringify(circuit),
+        sketchFilesJson: JSON.stringify(f),
+      })
+      setFiles(f)
       setDirty(false)
       toast.ok('Đã lưu sketch + mạch.')
     } catch (e) { toast.err(e instanceof Error ? e.message : 'Không lưu được.') }
@@ -252,11 +478,25 @@ export function IotLabPage() {
   async function run() {
     setBusy(true)
     setSerial(''); setBuildLog(''); setPinStates({}); pinsRef.current = {}; heldKeys.current = []; setTraces([])
-    setSr595(new Map()); setLat595(new Map())
+    setSr595(new Map()); setLat595(new Map()); setDev({}); setPwm({}); routeRef.current.clear(); setHttpPort(0)
     try {
-      const r = await tw.postApiV1WorkspacesSlugProjectsPidIotSim(slug, pid,
-        { sketchSource: sketch, circuitJson: JSON.stringify(circuit) })
+      const spec = buildSimSpec(circuit, nets)
+      specRef.current = spec
+      if (spec.warnings.length)
+        setBuildLog(l => l + spec.warnings.map(w => `⚠ ${w}\n`).join(''))
+      const isUno = circuit.parts.some(p => p.type === 'arduino-uno') &&
+        !circuit.parts.some(p => p.type === 'esp32-devkit')
+      const fqbn = isUno ? 'arduino:avr:uno' : 'esp32:esp32:esp32'
+      const f = allFiles()
+      const r = await tw.postApiV1WorkspacesSlugProjectsPidIotSim(slug, pid, {
+        sketchSource: f['sketch.ino'], circuitJson: JSON.stringify(circuit),
+        sketchFilesJson: JSON.stringify(f),
+        fqbn, libs: libs.trim() || undefined,
+        i2cDev0: spec.i2cDev0, i2cDev1: spec.i2cDev1, spiDev: spec.spiDev, devIn: spec.devIn,
+      })
+      setFiles(f)
       setDirty(false)
+      setEngine(r.engine === 'avr' ? 'avr' : 'qemu')
       setStatus('building')
       setPanel('build')
       await attach(r.sessionId!)
@@ -276,7 +516,88 @@ export function IotLabPage() {
   }
 
   function injectPin(gpio: number, level: number | null) {
+    if (engine === 'avr') { unoRef.current?.setPin(gpio, level); return }
     if (sidRef.current) void sim.current.setPin(sidRef.current, gpio, level)
+  }
+
+  // ---------- undo/redo mạch ----------
+  function commitCircuit(d: CircuitDoc) {
+    undoRef.current.push(circuitRef.current)
+    if (undoRef.current.length > 100) undoRef.current.shift()
+    redoRef.current = []
+    setCanUndo(true); setCanRedo(false)
+    setCircuit(d); setDirty(true)
+  }
+  function undo() {
+    const prev = undoRef.current.pop()
+    if (prev == null) return
+    redoRef.current.push(circuitRef.current)
+    setCanUndo(undoRef.current.length > 0); setCanRedo(true)
+    setCircuit(prev); setDirty(true)
+  }
+  function redo() {
+    const nx = redoRef.current.pop()
+    if (nx == null) return
+    undoRef.current.push(circuitRef.current)
+    setCanRedo(redoRef.current.length > 0); setCanUndo(true)
+    setCircuit(nx); setDirty(true)
+  }
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'z') return
+      const t = e.target as HTMLElement
+      if (t.closest('.monaco-editor, input, textarea')) return // Monaco tự undo
+      e.preventDefault()
+      if (e.shiftKey) redo(); else undo()
+    }
+    window.addEventListener('keydown', h)
+    return () => window.removeEventListener('keydown', h)
+  }, [])
+
+  // ---------- chia sẻ read-only ----------
+  async function toggleShare() {
+    setBusy(true)
+    try {
+      const r = await tw.postApiV1WorkspacesSlugProjectsPidIotShare(slug, pid, { enable: !shareToken })
+      const tok = r.token ?? null
+      setShareToken(tok)
+      if (tok) {
+        const url = `${location.origin}/iot/shared/${tok}`
+        try { await navigator.clipboard.writeText(url); toast.ok('Đã bật share — link đã copy.') }
+        catch { toast.ok(`Share: ${url}`) }
+      } else toast.ok('Đã tắt share link.')
+    } catch (e) { toast.err(e instanceof Error ? e.message : 'Không đổi được share.') }
+    finally { setBusy(false) }
+  }
+
+  // ---------- multi-file sketch ----------
+  function switchFile(name: string) {
+    if (name === activeFile) return
+    const cur = sketchRef.current
+    setFiles(f => ({ ...f, [activeFile]: cur }))
+    setSketch(files[name] ?? '')
+    setActiveFile(name)
+  }
+  function addFile() {
+    const name = window.prompt('Tên file mới (vd: utils.h, config.cpp):', '')
+    if (!name) return
+    const clean = name.trim()
+    if (!/^[\w.\-]{1,64}$/.test(clean) || clean === 'sketch.ino' || files[clean] != null) {
+      toast.err('Tên file không hợp lệ hoặc đã tồn tại.')
+      return
+    }
+    setFiles(f => ({ ...f, [activeFile]: sketchRef.current, [clean]: clean.endsWith('.h') ? '#pragma once\n' : '' }))
+    setSketch(clean.endsWith('.h') ? '#pragma once\n' : '')
+    setActiveFile(clean)
+    setDirty(true)
+  }
+  function removeFile(name: string) {
+    if (name === 'sketch.ino') { toast.err('Không xóa được file chính sketch.ino.'); return }
+    const nx = { ...files }
+    delete nx[name]
+    setFiles(nx)
+    if (activeFile === name) { setActiveFile('sketch.ino'); setSketch(nx['sketch.ino'] ?? '') }
+    setDirty(true)
   }
 
   /** Remote IR: phát khung NEC qua lệnh `ir` của QEMU (timing thật trên chân OUT). */
@@ -292,10 +613,13 @@ export function IotLabPage() {
     void sim.current.pinCommand(sidRef.current, `ir ${gpio} ${code.toString(16)}`)
   }
 
-  /** RFID: thẻ chạm đầu đọc → đưa UID vào UART0 (hành vi — QEMU thiếu SPI). */
+  /** RFID: thẻ chạm đầu đọc → nạp UID vào slave RC522 thật (SPI), fallback UART. */
   function onRfidTap(_cardId: string, uid: string) {
     if (!sidRef.current || status !== 'running') { toast.err('Mô phỏng chưa chạy.'); return }
-    void sim.current.writeSerial(sidRef.current, `RFID:${uid}\n`)
+    const hasReal = circuit.parts.some(p => p.type === 'rfid-reader')
+    const hex = uid.replace(/[^0-9a-f]/gi, '').padStart(8, '0').slice(-8)
+    if (hasReal && engine === 'qemu') void sim.current.pinCommand(sidRef.current, `rfid uid ${hex}`)
+    else void sim.current.writeSerial(sidRef.current, `RFID:${uid}\n`)
     toast.ok(`Đã quẹt thẻ ${uid}`)
   }
 
@@ -308,11 +632,11 @@ export function IotLabPage() {
   function addWidget() {
     if (!widgetForm.topic.trim()) { toast.err('Nhập topic MQTT cho widget.'); return }
     const w: DashWidget = { id: newId('wd'), type: widgetForm.type, topic: widgetForm.topic.trim(), label: widgetForm.label.trim() || widgetForm.topic.trim() }
-    setCircuit(d => ({ ...d, dashboard: [...(d.dashboard ?? []), w] })); setDirty(true)
+    commitCircuit({ ...circuitRef.current, dashboard: [...(circuitRef.current.dashboard ?? []), w] })
     setWidgetForm(f => ({ ...f, topic: '', label: '' }))
   }
   function removeWidget(id: string) {
-    setCircuit(d => ({ ...d, dashboard: (d.dashboard ?? []).filter(w => w.id !== id) })); setDirty(true)
+    commitCircuit({ ...circuitRef.current, dashboard: (circuitRef.current.dashboard ?? []).filter(w => w.id !== id) })
   }
 
   /** Keypad: nhấn phím → nối hàng với cột (theo dõi mức cột, inject vào hàng). */
@@ -336,8 +660,11 @@ export function IotLabPage() {
   function loadLab(id: string) {
     const lab = IOT_LABS.find(l => l.id === id)
     if (!lab) return
+    setFiles({ 'sketch.ino': lab.sketch })
+    setActiveFile('sketch.ino')
     setSketch(lab.sketch)
-    setCircuit(parseCircuit(lab.circuit))
+    setLibs(lab.libs ?? '')
+    commitCircuit(parseCircuit(lab.circuit))
     setLabId(id); setGrade(null)
     setDirty(true)
     toast.ok(`Đã nạp ${lab.name}.`)
@@ -364,11 +691,10 @@ export function IotLabPage() {
 
   function addPart(type: string) {
     const cx = 60 + Math.random() * 400, cy = 60 + Math.random() * 200
-    setCircuit(d => ({ ...d, parts: [...d.parts, { id: newId(type.slice(0, 3)), type, x: Math.round(cx / 8) * 8, y: Math.round(cy / 8) * 8, props: type === 'led' ? { color: 'red' } : {} }] }))
-    setDirty(true)
+    commitCircuit({ ...circuitRef.current, parts: [...circuitRef.current.parts, { id: newId(type.slice(0, 3)), type, x: Math.round(cx / 8) * 8, y: Math.round(cy / 8) * 8, props: type === 'led' ? { color: 'red' } : {} }] })
   }
 
-  function onCircuit(d: CircuitDoc) { setCircuit(d); setDirty(true) }
+  function onCircuit(d: CircuitDoc) { commitCircuit(d) }
   function onProbePin(ref: CircuitPin) {
     // que đỏ A → que đen B → reset về A
     if (!probeA || (probeA && probeB)) { setProbeA(ref); setProbeB(null); setPanel('meter') }
@@ -456,7 +782,23 @@ export function IotLabPage() {
         </span>
         <span className="rounded-md border border-dntu-200 bg-dntu-50 px-1.5 py-0.5 text-[11px] font-medium text-dntu-700 dark:border-dntu-800 dark:bg-dntu-950 dark:text-dntu-300">IoT Lab</span>
         <span className={cx('rounded-md px-2 py-0.5 text-[11.5px] font-medium', st.cls)}>{st.text}</span>
+        {engine === 'avr' && <span className="rounded-md border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10.5px] font-medium text-amber-700 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-300">avr8js</span>}
+        {httpPort > 0 && status === 'running' && (
+          <a href={`http://localhost:${httpPort}`} target="_blank" rel="noreferrer"
+            className="btn btn-outline btn-sm" title={`Web server trong firmware — localhost:${httpPort} → guest:80`}>
+            <Globe size={13} /> :{httpPort}
+          </a>
+        )}
         <div className="ml-auto flex items-center gap-2">
+          <button className="btn btn-outline btn-sm" onClick={undo} disabled={!canUndo} title="Hoàn tác mạch (Ctrl+Z)">
+            <Undo2 size={14} />
+          </button>
+          <button className="btn btn-outline btn-sm" onClick={redo} disabled={!canRedo} title="Làm lại (Ctrl+Shift+Z)">
+            <Redo2 size={14} />
+          </button>
+          <input className="input input-sm w-36 font-mono text-[11px]" placeholder="libs (vd: Servo)"
+            value={libs} onChange={e => setLibs(e.target.value)}
+            title="Thư viện Arduino cài kèm khi biên dịch (tên@ver, cách nhau bởi dấu phẩy)" />
           <select className="input input-sm w-auto text-[12px]" defaultValue=""
             onChange={e => { if (e.target.value) loadLab(e.target.value); e.target.value = '' }}
             title="Nạp bài lab mẫu (sketch + mạch)">
@@ -465,6 +807,11 @@ export function IotLabPage() {
           </select>
           <button className="btn btn-outline btn-sm" onClick={save} disabled={busy || !dirty}>
             <Save size={14} /> Lưu{dirty ? ' •' : ''}
+          </button>
+          <button className={cx('btn btn-sm', shareToken ? 'btn-outline text-dntu-600' : 'btn-outline')}
+            onClick={toggleShare} disabled={busy}
+            title={shareToken ? 'Share đang bật — bấm để tắt (link read-only /iot/shared/<token>)' : 'Chia sẻ sketch+mạch qua link read-only'}>
+            {shareToken ? <Link2 size={14} /> : <Share2 size={14} />} Share
           </button>
           <button className="btn btn-outline btn-sm" onClick={runGrade} disabled={status !== 'running'}
             title="Chấm bài theo tiêu chí của lab preset đang nạp">
@@ -501,11 +848,13 @@ export function IotLabPage() {
       <div className="flex min-h-0 flex-1">
         <div className="w-[168px] shrink-0 space-y-1 overflow-y-auto border-r border-app p-2.5">
           <div className="mb-2 px-1 text-[11px] font-semibold uppercase tracking-wide text-3">Linh kiện</div>
-          {PALETTE.map(p => (
+          {PALETTE.map((p, i) => p.sep ? (
+            <div key={`sep${i}`} className="px-1 pb-0.5 pt-2 text-[10px] font-semibold uppercase tracking-wide text-4 first:pt-0">{p.sep}</div>
+          ) : (
             <button key={p.type} onClick={() => addPart(p.type)}
               className="flex w-full items-center gap-2 rounded-lg border border-app px-2.5 py-2 text-left text-[12.5px] text-1 hover:border-dntu-400 hover:bg-dntu-50 dark:hover:bg-dntu-950">
               <Plus size={13} className="text-3" /> {p.name}
-              {p.badge && <span className="ml-auto rounded bg-amber-100 px-1 text-[9.5px] text-amber-700 dark:bg-amber-950 dark:text-amber-300">hành vi</span>}
+              {p.badge && <span className="ml-auto rounded bg-amber-100 px-1 text-[9.5px] text-amber-700 dark:bg-amber-950 dark:text-amber-300">{p.badge}</span>}
             </button>
           ))}
           <div className="mt-3 rounded-lg border border-dashed border-app p-2 text-[11px] leading-relaxed text-3">
@@ -514,7 +863,28 @@ export function IotLabPage() {
         </div>
 
         <div className="flex min-w-0 flex-1 flex-col">
-          <div className="flex-1 min-h-0"><SketchEditor value={sketch} onChange={onSketch} /></div>
+          {/* tab multi-file sketch */}
+          <div className="flex shrink-0 items-center gap-0.5 overflow-x-auto border-b border-app bg-app px-1.5 py-1">
+            {Object.keys(files).map(name => (
+              <div key={name}
+                className={cx('group flex items-center gap-1 rounded-md border px-2 py-1 font-mono text-[11px]',
+                  name === activeFile ? 'border-dntu-300 bg-dntu-50 text-dntu-700 dark:border-dntu-800 dark:bg-dntu-950 dark:text-dntu-300' : 'border-transparent text-3 hover:bg-ink-100 dark:hover:bg-ink-800')}
+                onClick={() => switchFile(name)}>
+                {name}
+                {name !== 'sketch.ino' && (
+                  <button className="hidden text-3 hover:text-dntu-600 group-hover:block" title="Xóa file"
+                    onClick={e => { e.stopPropagation(); removeFile(name) }}>
+                    <X size={11} />
+                  </button>
+                )}
+              </div>
+            ))}
+            <button className="ml-1 flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] text-3 hover:bg-ink-100 hover:text-1 dark:hover:bg-ink-800"
+              onClick={addFile} title="Thêm file sketch (.h/.cpp/.ino)">
+              <FilePlus size={12} /> File
+            </button>
+          </div>
+          <div className="flex-1 min-h-0"><SketchEditor key={activeFile} value={sketch} onChange={onSketch} fileName={activeFile} /></div>
         </div>
 
         <div className="flex w-[46%] min-w-0 flex-col border-l border-app">
@@ -536,6 +906,8 @@ export function IotLabPage() {
               <CircuitCanvas doc={circuit} pinStates={pinStates} running={status === 'running'}
                 onChange={onCircuit} onInjectPin={injectPin} onKeypad={onKeypad}
                 onIrRemote={onIrRemote} onRfidTap={onRfidTap} elec={elec} ic595={lat595}
+                onPinCommand={cmd => { if (sidRef.current) void sim.current.pinCommand(sidRef.current, cmd) }}
+                dev={dev} pwm={pwm} devMap={specRef.current?.devMap}
                 probeMode={probeMode} probeA={probeA} probeB={probeB} onProbePin={onProbePin} />
             )}
           </div>
@@ -554,6 +926,8 @@ export function IotLabPage() {
             ['meter', 'Đồng hồ', <Gauge key="i" size={14} />],
             ['scope', 'Logic', <Waves key="i" size={14} />],
             ['grade', 'Chấm bài', <ClipboardCheck key="i" size={14} />],
+            ['docs', 'Linh kiện', <BookOpen key="i" size={14} />],
+            ['perf', 'Hiệu năng', <Activity key="i" size={14} />],
           ] as const).map(([k, label, icon]) => (
             <button key={k} onClick={() => setPanel(k)}
               className={cx('flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12px] font-medium',
@@ -768,6 +1142,56 @@ export function IotLabPage() {
                 {!grade.every(g => g.pass) && <div className="pt-1 text-[11.5px] text-3">Gợi ý: bấm lại <b>Chấm bài</b> sau khi mạch/firmware đáp ứng thêm tiêu chí (ví dụ nhấn nút, quẹt thẻ, gửi MQTT).</div>}
               </div>
             )}
+          </div>
+        )}
+
+        {panel === 'docs' && (
+          <div className="min-h-0 flex-1 overflow-y-auto p-3">
+            <div className="grid grid-cols-2 gap-1.5 lg:grid-cols-3">
+              {Object.entries(PART_DEFS).map(([t, d]) => (
+                <div key={t} className="rounded-lg border border-app px-2.5 py-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono text-[11.5px] font-semibold text-1">{d.name}</span>
+                    <span className={cx('rounded px-1.5 py-px text-[9px] font-semibold',
+                      d.fidelity === 'real' ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
+                        : 'bg-ink-100 text-3 dark:bg-ink-800')}>
+                      {d.fidelity === 'real' ? 'thật' : 'hành vi'}
+                    </span>
+                  </div>
+                  <div className="mt-1 text-[11px] leading-snug text-3">{PART_DOCS[t] ?? ''}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {panel === 'perf' && (
+          <div className="min-h-0 flex-1 overflow-y-auto p-3">
+            {(() => {
+              const watched = new Set(traces.map(t => t.gpio)).size
+              const devs = Object.keys(dev)
+              return (
+                <div className="grid max-w-3xl grid-cols-2 gap-1.5 sm:grid-cols-3">
+                  {[
+                    ['Engine', engine === 'avr' ? 'AVR (avr8js)' : 'ESP32 (QEMU)'],
+                    ['Trạng thái', status],
+                    ['Phiên', sessionId ? sessionId.slice(0, 8) : '—'],
+                    ['HTTP port', httpPort ? `:${httpPort}` : '—'],
+                    ['Chân có tín hiệu', String(watched)],
+                    ['Cạnh tín hiệu', String(traces.length)],
+                    ['Serial (ký tự)', String(serial.length)],
+                    ['Thiết bị I2C/SPI', devs.length ? devs.join(', ') : '—'],
+                    ['Linh kiện', String(circuit.parts.length)],
+                    ['Dây', String(circuit.wires.length)],
+                  ].map(([k, v]) => (
+                    <div key={k} className="rounded-lg border border-app px-3 py-2">
+                      <div className="text-[10px] uppercase tracking-wide text-3">{k}</div>
+                      <div className="truncate font-mono text-[13px] font-semibold text-1">{v}</div>
+                    </div>
+                  ))}
+                </div>
+              )
+            })()}
           </div>
         )}
 

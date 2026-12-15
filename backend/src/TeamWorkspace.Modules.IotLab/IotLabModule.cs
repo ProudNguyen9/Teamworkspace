@@ -25,7 +25,9 @@ public sealed partial class IotLabModule : IModule
         model.Entity<IotProject>(e =>
         {
             e.HasIndex(i => i.ProjectId).IsUnique();
+            e.HasIndex(i => i.ShareToken).IsUnique().HasFilter("[ShareToken] IS NOT NULL");
             e.Property(i => i.SketchSource).HasColumnType("nvarchar(max)");
+            e.Property(i => i.SketchFilesJson).HasColumnType("nvarchar(max)");
         });
     }
 

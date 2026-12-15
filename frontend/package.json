@@ -16,6 +16,7 @@
     "@microsoft/signalr": "^8.0.29",
     "@react-three/fiber": "^9.3.0",
     "@tanstack/react-query": "^5.108.4",
+    "avr8js": "^0.21.1",
     "axios": "^1.21.1",
     "clsx": "^2.1.1",
     "date-fns": "^4.4.0",

@@ -74,7 +74,7 @@ export function ProjectPage() {
         <div className="flex flex-wrap items-center gap-3">
           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[11px] font-bold text-white" style={{ background: project.color }}>{project.key}</span>
           <div className="min-w-[150px] flex-1">
-            <h1 className="truncate text-[17px] font-bold text-1">{project.name} {!!project.archivedAt && <span className="chip bg-ink-200 text-3 ml-1">Đã lưu trữ</span>}</h1>
+            <h1 className="flex items-baseline gap-2 truncate text-[17px] font-bold text-1">{project.name} <span className="shrink-0 font-mono text-[11.5px] font-medium tracking-[0.06em] text-3">{project.key}</span> {!!project.archivedAt && <span className="chip bg-ink-200 text-3 ml-1">Đã lưu trữ</span>}</h1>
             <div className="text-xs text-3">{project.itemCount} công việc · {project.memberCount} thành viên{project.isPrivate ? ' · Riêng tư' : ''}</div>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
@@ -249,28 +249,28 @@ function ItemsView({ mode, slug, pid, states }: { mode: 'kanban' | 'list'; slug:
     <div className="flex h-full flex-col">
       {/* filter bar */}
       <div className="flex flex-wrap items-center gap-0.5 border-b border-app bg-surface px-4 py-2">
-        <label className="relative flex h-8 w-40 items-center">
+        <label className="relative flex h-8 w-44 items-center">
           <Search size={14} className="pointer-events-none absolute left-2.5 text-3" />
-          <input className="no-focus-ring h-8 w-full rounded-md border border-app bg-surface pl-8 pr-7 text-[13px] text-1 outline-none transition-colors placeholder:text-3 hover:border-ink-300 focus:border-dntu-600 focus:shadow-[0_0_0_3px_color-mix(in_srgb,#ab1f24_12%,transparent)] dark:hover:border-ink-600"
+          <input className="no-focus-ring h-8 w-full rounded-md border border-app bg-surface pl-8 pr-7 text-[13px] text-1 outline-none transition-colors placeholder:text-3 hover:border-ink-300 focus:border-dntu-600 dark:hover:border-ink-600"
             placeholder="Lọc theo tiêu đề…" value={filter.q} onChange={e => setFilter(f => ({ ...f, q: e.target.value }))} />
           {filter.q && <button type="button" aria-label="Xóa tìm kiếm" className="absolute right-1.5 rounded p-0.5 text-3 hover:text-1" onClick={() => setFilter(f => ({ ...f, q: '' }))}><X size={13} /></button>}
         </label>
-        <SelectChip icon={<Flag size={14} />} label="Ưu tiên" allLabel="Mọi độ ưu tiên" value={filter.priority} onChange={v => setFilter(f => ({ ...f, priority: v }))}
+        <SelectChip icon={<Flag size={14} />} label="Ưu tiên" allLabel="Mọi độ ưu tiên" value={filter.priority} onChange={v => setFilter(f => ({ ...f, priority: v }))} width={170}
           options={['Urgent', 'High', 'Medium', 'Low', 'None'].map(p => ({ value: p, label: priorityMeta(p).label, icon: <PriorityIcon value={p} /> }))} />
-        <SelectChip icon={<Tag size={14} />} label="Nhãn" allLabel="Mọi nhãn" value={filter.labelId} onChange={v => setFilter(f => ({ ...f, labelId: v }))}
+        <SelectChip icon={<Tag size={14} />} label="Nhãn" allLabel="Mọi nhãn" value={filter.labelId} onChange={v => setFilter(f => ({ ...f, labelId: v }))} width={190}
           options={(filterLabels ?? []).map(l => ({ value: l.id, label: l.name, icon: <span className="h-2.5 w-2.5 rounded-full" style={{ background: l.color }} /> }))} />
         {!!teams?.length && (
-          <SelectChip icon={<UsersRound size={14} />} label="Team" allLabel="Mọi team" value={filter.teamId} onChange={v => setFilter(f => ({ ...f, teamId: v }))}
+          <SelectChip icon={<UsersRound size={14} />} label="Team" allLabel="Mọi team" value={filter.teamId} onChange={v => setFilter(f => ({ ...f, teamId: v }))} width={190}
             options={teams.map(t => ({ value: t.id, label: t.name, icon: <span className="h-2.5 w-2.5 rounded-full" style={{ background: t.color }} /> }))} />
         )}
-        <SelectChip icon={<CircleDashed size={14} />} label="Trạng thái" allLabel="Mọi nhóm trạng thái" value={filter.stateGroup} onChange={v => setFilter(f => ({ ...f, stateGroup: v }))}
+        <SelectChip icon={<CircleDashed size={14} />} label="Trạng thái" allLabel="Mọi nhóm trạng thái" value={filter.stateGroup} onChange={v => setFilter(f => ({ ...f, stateGroup: v }))} width={190}
           options={STATE_GROUPS.map(g => ({ value: g.value, label: g.label, icon: <StateIcon group={g.value} color={g.color} size={14} /> }))} />
         {mode === 'list' && (
-          <SelectChip icon={<ArrowUpDown size={14} />} label="Sắp xếp" value={filter.sort} onChange={v => setFilter(f => ({ ...f, sort: v }))}
+          <SelectChip icon={<ArrowUpDown size={14} />} label="Sắp xếp" value={filter.sort} onChange={v => setFilter(f => ({ ...f, sort: v }))} width={180}
             options={[{ value: 'created', label: 'Mới tạo trước' }, { value: 'updated', label: 'Mới cập nhật' }, { value: 'due', label: 'Hạn gần nhất' }, { value: 'priority', label: 'Ưu tiên cao' }, { value: 'title', label: 'Tên A-Z' }]} />
         )}
         {mode === 'kanban' && (
-          <SelectChip icon={<Columns3 size={14} />} label="Nhóm cột" title="Nhóm cột theo" value={groupBy} onChange={setGroupBy}
+          <SelectChip icon={<Columns3 size={14} />} label="Nhóm cột" title="Nhóm cột theo" value={groupBy} onChange={setGroupBy} width={180}
             options={[
               { value: 'state' as const, label: 'Trạng thái', icon: <CircleDot size={14} className="text-3" /> },
               { value: 'priority' as const, label: 'Độ ưu tiên', icon: <Flag size={14} className="text-3" /> },

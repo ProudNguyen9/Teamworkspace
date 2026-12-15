@@ -18,10 +18,13 @@ RUN arduino-cli config init --overwrite \
  && arduino-cli config add board_manager.additional_urls \
       https://espressif.github.io/arduino-esp32/package_esp32_index.json \
  && arduino-cli core update-index \
- && arduino-cli core install esp32:esp32@${ESP32_CORE_VERSION}
+ && arduino-cli core install esp32:esp32@${ESP32_CORE_VERSION} \
+ && arduino-cli core install arduino:avr
 RUN pip3 install --break-system-packages "esptool>=4.7"
 # Thư viện Arduino cho các bài lab (MIT): PubSubClient cho MQTT.
 RUN arduino-cli lib install "PubSubClient@2.8"
+# Thư viện nội bộ: DNTUNet — shim WiFi-compatible trên OpenEth cho QEMU.
+COPY firmware-libs/DNTUNet /root/Arduino/libraries/DNTUNet
 COPY emulator/build.sh /usr/local/bin/fw-build
 RUN chmod +x /usr/local/bin/fw-build
 WORKDIR /work
@@ -52,9 +55,14 @@ RUN git init qemu && cd qemu \
  && git fetch --depth 1 origin ${QEMU_COMMIT} \
  && git checkout FETCH_HEAD
 COPY emulator/gpio-pinsocket.patch /src/qemu/gpio-pinsocket.patch
-RUN cd qemu && git apply gpio-pinsocket.patch
-WORKDIR /src/qemu/build
-RUN ../configure --target-list=xtensa-softmmu \
+COPY emulator/iotlab-periph.patch /src/qemu/iotlab-periph.patch
+RUN cd qemu && git apply gpio-pinsocket.patch && git apply iotlab-periph.patch
+WORKDIR /src/qemu
+# BuildKit cache mount: ninja objects sống sót qua các lần build -> patch
+# iteration chỉ biên dịch lại file thay đổi.
+RUN --mount=type=cache,target=/src/qemu/build,id=qemuxtn \
+    mkdir -p build && cd build \
+ && ../configure --target-list=xtensa-softmmu \
       --enable-gcrypt --enable-slirp \
       --disable-user --disable-docs --disable-gtk --disable-sdl \
       --disable-vnc --disable-capstone --disable-opengl \
@@ -65,7 +73,8 @@ RUN ../configure --target-list=xtensa-softmmu \
       --disable-nettle --disable-gnutls --disable-lzo --disable-snappy \
       --disable-zstd --disable-libudev --disable-rdma --disable-spice \
       --disable-werror \
- && ninja -j"$(nproc)" qemu-system-xtensa
+ && ninja -j"$(nproc)" qemu-system-xtensa \
+ && cp qemu-system-xtensa /src/qemu-system-xtensa
 
 # ---------- Stage 3: lấy ESP32 boot ROM (blob phát hành kèm QEMU release) -----
 FROM debian:bookworm-slim AS romdl
@@ -87,12 +96,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       libglib2.0-0 libpixman-1-0 libgcrypt20 libslirp0 zlib1g mosquitto \
     && rm -rf /var/lib/apt/lists/* \
     && printf 'listener 1883\nallow_anonymous true\n' > /etc/mosquitto/mosquitto.conf
-COPY --from=qemubuild /src/qemu/build/qemu-system-xtensa /usr/local/bin/
+COPY --from=qemubuild /src/qemu-system-xtensa /usr/local/bin/
 COPY --from=fwbuild /out/flash_image.bin /fw/flash_image.bin
 COPY --from=romdl /rom/esp32-v3-rom.bin /usr/local/share/qemu/esp32-v3-rom.bin
 COPY --from=romdl /rom/esp32-v3-rom-app.bin /usr/local/share/qemu/esp32-v3-rom-app.bin
 COPY emulator/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
-# 5555 = UART0 (serial), 4321 = pin socket, 4444 = QEMU monitor (HMP), 1883 = MQTT broker
-EXPOSE 4321 4444 5555 1883
+# 5555 = UART0 (serial), 4321 = pin socket, 4444 = QEMU monitor (HMP),
+# 1883 = MQTT broker, 8080 = hostfwd -> guest:80, 1234 = gdbserver (GDB=1)
+EXPOSE 4321 4444 5555 1883 8080 1234
 ENTRYPOINT ["/entrypoint.sh"]

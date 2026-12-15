@@ -1,184 +1,174 @@
 <!DOCTYPE html>
-<html lang="vi">
+<html lang="vi" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DNTU IoT Lab — Giai đoạn 0: QEMU ESP32</title>
-<style>
-  :root {
-    --paper: #f7f3ea; --ink: #24262b; --red: #ab1f24; --red-dk: #8e191e;
-    --hair: #d8d0bf; --hi: #c8a13b;
-  }
-  * { box-sizing: border-box; margin: 0; }
-  body {
-    font-family: "Segoe UI", "Be Vietnam Pro", system-ui, sans-serif;
-    background: var(--paper); color: var(--ink); padding: 24px;
-  }
-  h1 { font-family: Georgia, serif; font-size: 22px; margin-bottom: 4px; }
-  .sub { font-size: 12.5px; opacity: .72; margin-bottom: 18px; }
-  .badge {
-    display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 3px;
-    border: 1px solid var(--hair); margin-left: 8px; vertical-align: middle;
-  }
-  .badge.on { background: #1e7d32; color: #fff; border-color: #1e7d32; }
-  .badge.off { background: #eee; }
-  .grid { display: flex; gap: 20px; flex-wrap: wrap; }
-  .card {
-    background: #fffdf8; border: 1px solid var(--hair); border-radius: 6px;
-    padding: 16px; box-shadow: 0 1px 0 rgba(36,38,43,.06);
-  }
-  .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--red); margin-bottom: 12px; }
-
-  /* Bảng chân ESP32 */
-  .pins { display: grid; grid-template-columns: repeat(8, 44px); gap: 6px; }
-  .pin {
-    width: 44px; height: 44px; border: 1px solid var(--hair); border-radius: 4px;
-    font-size: 10px; display: flex; flex-direction: column; align-items: center;
-    justify-content: center; background: #fbf8f1; transition: background .12s;
-    user-select: none;
-  }
-  .pin .n { font-weight: 600; font-size: 12px; }
-  .pin.hi { background: #ffe9a8; border-color: var(--hi); }
-  .pin.out { box-shadow: inset 0 -3px 0 var(--red); }
-  .pin.sel { outline: 2px solid var(--red); }
-
-  /* LED hiển thị trên GPIO2 */
-  .ledrow { display: flex; align-items: center; gap: 14px; margin-top: 14px; }
-  .led {
-    width: 26px; height: 26px; border-radius: 50%;
-    border: 2px solid #b03030; background: #5c1a1a;
-    transition: all .05s;
-  }
-  .led.on {
-    background: #ff3b30; border-color: #ff6f66;
-    box-shadow: 0 0 18px 4px rgba(255,59,48,.55);
-  }
-  .btn {
-    font: inherit; font-size: 13px; padding: 8px 14px; border-radius: 4px;
-    border: 1px solid var(--red-dk); background: var(--red); color: #fff;
-    cursor: pointer;
-  }
-  .btn:active { background: var(--red-dk); transform: translateY(1px); }
-  .btn.ghost { background: transparent; color: var(--red-dk); }
-
-  /* Serial */
-  #ser {
-    width: 100%; height: 320px; background: #17181c; color: #d8d8d8;
-    font: 12px/1.5 Consolas, monospace; border-radius: 4px; border: 1px solid #000;
-    padding: 10px; overflow-y: auto; white-space: pre-wrap;
-  }
-  #ser .sys { color: #7aa2f7; }
-  .serin { display: flex; gap: 8px; margin-top: 8px; }
-  .serin input { flex: 1; font: 13px Consolas, monospace; padding: 7px 10px; border: 1px solid var(--hair); border-radius: 4px; }
-  .log { font: 11px Consolas, monospace; color: #666; margin-top: 8px; max-height: 90px; overflow-y: auto; }
-</style>
+<title>DNTU IoT Lab — ESP32 Dashboard</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <h1>DNTU IoT Lab — Giai đoạn 0
-    <span id="emuBadge" class="badge off">QEMU: …</span>
-  </h1>
-  <div class="sub">Firmware Arduino thật → QEMU ESP32 (Docker) → pin socket → WebSocket → trang này</div>
 
-  <div class="grid">
-    <div class="card">
-      <h2>Trạng thái chân GPIO (ESP32)</h2>
-      <div class="pins" id="pins"></div>
+<!-- ======================= Header ======================= -->
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-logo"><i class="fa-solid fa-microchip"></i></div>
+    <div>
+      <div class="brand-name">DNTU IoT Lab</div>
+      <div class="brand-sub">ESP32 · QEMU realtime dashboard</div>
+    </div>
+  </div>
+  <div class="top-actions">
+    <div class="conn-pill" id="connPill"><span class="dot"></span><span id="connText">Đang kết nối…</span></div>
+    <div class="rssi-pill" id="rssiPill" hidden><i class="fa-solid fa-wifi"></i><span id="rssiVal">—</span></div>
+    <div class="clock"><i class="fa-regular fa-clock"></i><span id="lastUpdate">—</span></div>
+    <button class="icon-btn" id="themeBtn" title="Chuyển sáng/tối"><i class="fa-solid fa-moon"></i></button>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <!-- =================== Sensor KPI cards =================== -->
+  <section class="kpis">
+    <article class="card kpi waiting" id="kpi-temp">
+      <div class="kpi-head"><span class="kpi-ico"><i class="fa-solid fa-temperature-half"></i></span>Nhiệt độ<span class="chip" data-chip>—</span></div>
+      <div class="kpi-val"><span class="num" data-val>—</span><span class="unit">°C</span></div>
+      <div class="kpi-foot" data-sub>Chờ dữ liệu từ firmware…</div>
+    </article>
+    <article class="card kpi waiting" id="kpi-hum">
+      <div class="kpi-head"><span class="kpi-ico"><i class="fa-solid fa-droplet"></i></span>Độ ẩm<span class="chip" data-chip>—</span></div>
+      <div class="kpi-val"><span class="num" data-val>—</span><span class="unit">%</span></div>
+      <div class="kpi-foot" data-sub>Chờ dữ liệu từ firmware…</div>
+    </article>
+    <article class="card kpi waiting" id="kpi-light">
+      <div class="kpi-head"><span class="kpi-ico"><i class="fa-solid fa-sun"></i></span>Ánh sáng<span class="chip" data-chip>—</span></div>
+      <div class="kpi-val"><span class="num" data-val>—</span><span class="unit">lux</span></div>
+      <div class="kpi-foot" data-sub>Chờ dữ liệu từ firmware…</div>
+    </article>
+    <article class="card kpi waiting" id="kpi-gas">
+      <div class="kpi-head"><span class="kpi-ico"><i class="fa-solid fa-wind"></i></span>Khí gas<span class="chip" data-chip>—</span></div>
+      <div class="kpi-val"><span class="num" data-val>—</span><span class="unit">ppm</span></div>
+      <div class="kpi-foot" data-sub>Chờ dữ liệu từ firmware…</div>
+    </article>
+  </section>
+
+  <!-- =================== Gauge + realtime chart =================== -->
+  <section class="grid-main">
+    <article class="card gauge-card">
+      <h3>Gauge nhiệt độ</h3>
+      <div class="gauge-box">
+        <svg viewBox="0 0 200 116">
+          <defs>
+            <linearGradient id="gaugeGrad" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stop-color="#22c55e"/>
+              <stop offset="55%" stop-color="#06b6d4"/>
+              <stop offset="100%" stop-color="#ef4444"/>
+            </linearGradient>
+          </defs>
+          <!-- nửa vòng cung: pathLength=100 → offset = 100 - % -->
+          <path class="gauge-arc-bg" d="M 20 104 A 80 80 0 0 1 180 104"
+                fill="none" stroke-width="14" stroke-linecap="round" pathLength="100"
+                stroke-dasharray="100" stroke-dashoffset="0"/>
+          <path class="gauge-arc-val" id="gaugeArc" d="M 20 104 A 80 80 0 0 1 180 104"
+                fill="none" stroke-width="14" stroke-linecap="round" pathLength="100"
+                stroke-dasharray="100" stroke-dashoffset="100"/>
+        </svg>
+        <div class="gauge-num">
+          <div><span class="num" id="gaugeVal">—</span> <span class="unit">°C</span></div>
+          <span class="chip" id="gaugeChip">—</span>
+        </div>
+        <span class="gauge-min">0</span><span class="gauge-max">50</span>
+      </div>
+    </article>
+
+    <article class="card chart-card">
+      <h3>Biểu đồ realtime <span class="hint">tự động · tối đa 50 điểm</span></h3>
+      <div class="chart-wrap">
+        <canvas id="chart"></canvas>
+        <div class="chart-empty" id="chartEmpty">
+          <div>Chờ telemetry từ firmware qua Serial…<br>
+          <code>temp=25.3 hum=60 lux=1200 rssi=-48</code><br>
+          <span style="font-size:11px">hoặc <code>{"temp":25.3,"hum":60}</code> — xem ghi chú trong script.js</span></div>
+        </div>
+      </div>
+    </article>
+  </section>
+
+  <!-- =================== Điều khiển + GPIO =================== -->
+  <section class="grid-mid">
+    <article class="card ctrl-card">
+      <h3>Điều khiển</h3>
+
+      <div class="ctrl-group">
+        <div class="ctrl-label">Inject chân input (pin socket)</div>
+        <div class="sw-row" id="sw23row">
+          <div class="sw-name"><b>Nút nhấn GPIO23</b><small>INPUT_PULLUP — bật = kéo xuống 0</small></div>
+          <span class="sw-state" data-state>OFF</span>
+          <label class="switch"><input type="checkbox" id="sw23"><span class="track"></span></label>
+          <button class="push-btn" id="btn23">Nhấn nhanh</button>
+        </div>
+        <div class="sw-row" id="sw22row">
+          <div class="sw-name"><b>Công tắc GPIO22</b><small>lái mức input 0/1</small></div>
+          <span class="sw-state" data-state>OFF</span>
+          <label class="switch"><input type="checkbox" id="sw22"><span class="track"></span></label>
+        </div>
+        <div class="sw-row" id="sw19row">
+          <div class="sw-name"><b>Công tắc GPIO19</b><small>lái mức input 0/1</small></div>
+          <span class="sw-state" data-state>OFF</span>
+          <label class="switch"><input type="checkbox" id="sw19"><span class="track"></span></label>
+        </div>
+      </div>
+
+      <div class="ctrl-group">
+        <div class="ctrl-label">Analog (gửi lệnh qua Serial)</div>
+        <div class="slider-row">
+          <div class="slider-head"><b><i class="fa-solid fa-lightbulb"></i> Độ sáng LED</b><span class="val" id="dimVal">0</span></div>
+          <input type="range" id="dim" min="0" max="255" value="0">
+        </div>
+        <div class="slider-row">
+          <div class="slider-head"><b><i class="fa-solid fa-fan"></i> Tốc độ quạt</b><span class="val" id="fanVal">0%</span></div>
+          <input type="range" id="fan" min="0" max="100" value="0">
+        </div>
+        <div class="ctrl-note">Slider ghi <code>dim=&lt;0-255&gt;</code> / <code>fan=&lt;0-100&gt;</code> + <code>\n</code> vào UART —
+          firmware đọc bằng <code>Serial.readStringUntil('\n')</code>.</div>
+      </div>
+    </article>
+
+    <article class="card gpio-card">
+      <h3>Trạng thái chân GPIO <span class="hint">pin socket · realtime</span></h3>
       <div class="ledrow">
         <div class="led" id="led2"></div>
         <div>
-          <div style="font-size:13px;font-weight:600">LED trên GPIO2</div>
-          <div style="font-size:11px;opacity:.7">nhấp nháy theo firmware (500 ms)</div>
+          <div style="font-size:13.5px;font-weight:600">LED trên GPIO2</div>
+          <div style="font-size:11px;color:var(--text-2)">nhấp nháy theo firmware</div>
         </div>
       </div>
-      <div class="ledrow">
-        <button class="btn" id="btn23"
-          onmousedown="press(0)" onmouseup="press(1)" onmouseleave="up()"
-          ontouchstart="press(0)" ontouchend="press(1)">Giữ nút GPIO23</button>
-        <span style="font-size:11px;opacity:.7">INPUT_PULLUP — giữ để kéo xuống 0 (inject qua pin socket)</span>
-      </div>
-    </div>
+      <div class="pins" id="pins"></div>
+    </article>
+  </section>
 
-    <div class="card" style="flex:1;min-width:360px">
-      <h2>Serial Monitor (UART0 @115200)</h2>
+  <!-- =================== Serial monitor + event log =================== -->
+  <section class="grid-bot">
+    <article class="card serial-card">
+      <h3>Serial Monitor <span class="hint">UART0 @115200</span></h3>
       <div id="ser"></div>
       <div class="serin">
-        <input id="serIn" placeholder="Gửi tới firmware…" onkeydown="if(event.key==='Enter')sendSer()">
-        <button class="btn" onclick="sendSer()">Gửi</button>
+        <input id="serIn" placeholder="Gửi tới firmware…">
+        <button class="btn" id="serSend">Gửi</button>
+        <button class="btn ghost" id="serClear" title="Xóa màn hình"><i class="fa-solid fa-trash-can"></i></button>
       </div>
+    </article>
+    <article class="card log-card">
+      <h3>Nhật ký sự kiện</h3>
       <div class="log" id="evlog"></div>
-    </div>
-  </div>
+    </article>
+  </section>
 
-<script>
-const pinsEl = document.getElementById('pins');
-const led2 = document.getElementById('led2');
-const ser = document.getElementById('ser');
-const evlog = document.getElementById('evlog');
-const emuBadge = document.getElementById('emuBadge');
-const pinEls = [];
-const pinState = new Array(64).fill(0);
+</main>
 
-for (let i = 0; i < 40; i++) {
-  const d = document.createElement('div');
-  d.className = 'pin';
-  d.innerHTML = `<span class="n">${i}</span><span class="lv">·</span>`;
-  if (i === 2 || i === 4) d.classList.add('sel');
-  pinsEl.appendChild(d);
-  pinEls[i] = d;
-}
-
-function log(t) {
-  const d = document.createElement('div');
-  d.textContent = new Date().toLocaleTimeString() + ' ' + t;
-  evlog.prepend(d);
-  while (evlog.children.length > 60) evlog.lastChild.remove();
-}
-
-function renderPin(p, v) {
-  if (!pinEls[p]) return;
-  pinEls[p].classList.toggle('hi', v === 1);
-  pinEls[p].querySelector('.lv').textContent = v ? '1' : '0';
-  if (p === 2) led2.classList.toggle('on', v === 1);
-}
-
-function appendSer(t) {
-  const s = document.createElement('span');
-  s.textContent = t;
-  ser.appendChild(s);
-  ser.scrollTop = ser.scrollHeight;
-  while (ser.children.length > 800) ser.firstChild.remove();
-}
-
-const ws = new WebSocket(`ws://${location.host}/ws`);
-ws.onmessage = ev => {
-  const m = JSON.parse(ev.data);
-  if (m.t === 'pin') { pinState[m.p] = m.v; renderPin(m.p, m.v); }
-  else if (m.t === 'state') { m.pins.forEach((v, i) => { pinState[i] = v; renderPin(i, v); }); }
-  else if (m.t === 'serial') appendSer(m.d);
-  else if (m.t === 'emu') {
-    emuBadge.textContent = m.up ? 'QEMU: đang chạy' : 'QEMU: mất kết nối';
-    emuBadge.className = 'badge ' + (m.up ? 'on' : 'off');
-    log(m.up ? 'Kết nối QEMU pin socket OK' : 'Mất kết nối QEMU — đang thử lại…');
-  }
-};
-ws.onclose = () => { emuBadge.textContent = 'WS đóng — tải lại trang'; emuBadge.className = 'badge off'; };
-
-async function press(level) {
-  const url = level ? '/api/pin/release' : '/api/pin';
-  await fetch(url, { method: 'POST', headers: {'Content-Type':'application/json'},
-    body: JSON.stringify({ pin: 23, level }) });
-  log((level ? 'rel' : 'set') + ' 23' + (level ? '' : ' ' + level));
-}
-let released = false;
-async function up() { /* giữ trạng thái khi rời chuột nhưng chưa nhả */ }
-
-async function sendSer() {
-  const el = document.getElementById('serIn');
-  if (!el.value) return;
-  await fetch('/api/serial', { method: 'POST', headers: {'Content-Type':'application/json'},
-    body: JSON.stringify({ data: el.value + '\n' }) });
-  el.value = '';
-}
-</script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+<script src="script.js"></script>
 </body>
 </html>

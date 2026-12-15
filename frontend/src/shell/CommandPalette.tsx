@@ -100,7 +100,7 @@ export function CommandPalette({ open, onClose, onCreateWorkspace, onCreateItem 
       <div className="anim-pop w-full max-w-[600px] overflow-hidden rounded-[6px] border border-app bg-surface shadow-[0_12px_32px_-8px_rgba(36,38,43,0.3)] dark:shadow-[0_12px_32px_-8px_rgba(0,0,0,0.7)]"
         onMouseDown={e => e.stopPropagation()}>
         <div className="p-1.5">
-          <div className="flex h-8 items-center gap-2 rounded-[4px] border border-app bg-surface px-2 transition focus-within:border-ink-300 focus-within:ring-[3px] focus-within:ring-dntu-600/10 dark:focus-within:border-ink-700">
+          <div className="flex h-8 items-center gap-2 rounded-[4px] border border-app bg-surface px-2 transition focus-within:border-dntu-600">
             <Search size={14} className="shrink-0 text-2" />
             <input ref={inputRef} value={q} onChange={e => setQ(e.target.value)} placeholder="Tìm công việc, project, trang…"
               className="no-focus-ring min-w-0 flex-1 bg-transparent text-[13px] text-1 outline-none placeholder:text-ink-500 dark:placeholder:text-ink-300"
