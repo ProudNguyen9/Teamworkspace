@@ -48,7 +48,7 @@ public sealed record PageSummaryResponse(Guid Id, string Title, Guid? ParentId, 
 public sealed record CollabStateSaveResponse(int Revision, DateTimeOffset? UpdatedAt);
 public sealed record PageShareResponse(Guid? ShareId, bool Enabled);
 public sealed record PublicPageResponse(string Title, string ContentHtml, DateTimeOffset UpdatedAt, string ProjectName, string WorkspaceName);
-public sealed record PageVersionResponse(Guid Id, string Html, Guid? SavedBy, DateTimeOffset CreatedAt);
+public sealed record PageVersionResponse(Guid Id, string Html, Guid? SavedBy, DateTimeOffset CreatedAt, string? SavedByName = null, string? SavedByAvatar = null);
 public sealed record IntakeCreatedResponse(Guid Id, int Sequence);
 public sealed record IntakeAcceptedResponse(Guid ItemId, int Sequence);
 
@@ -458,7 +458,7 @@ public sealed partial class CollabModule : IModule
             var (_, p, _, _) = await Modules.Work.ProjectAccess.RequireWriteAsync(db, slug, pid, me.RequiredUserId, ct);
             new Validation().Required(r.Title, "title", "Tiêu đề trang", 200, 1).ThrowIfInvalid();
             var max = await db.Set<Page>().Where(x => x.ProjectId == p.Id).MaxAsync(x => (double?)x.Position, ct) ?? 0;
-            var page = new Page { ProjectId = p.Id, WorkspaceId = p.WorkspaceId, Title = r.Title.Trim(), ParentId = r.ParentId, Position = max + 1000 };
+            var page = new Page { ProjectId = p.Id, WorkspaceId = p.WorkspaceId, Title = r.Title!.Trim(), ParentId = r.ParentId, Position = max + 1000 };
             db.Add(page);
             await db.SaveChangesAsync(ct);
             return TypedResults.Created("", new PageSummaryResponse(page.Id, page.Title, page.ParentId, page.Position, page.UpdatedAt));
@@ -510,13 +510,17 @@ public sealed partial class CollabModule : IModule
             if (r.BaseRevision != page.CollabRevision)
                 throw ApiException.Conflict("Trang vừa được đồng bộ bởi phiên khác. Client cần merge CRDT state rồi thử lại.", "collabRevision");
 
-            if (r.CreateVersion)
-                db.Add(new PageVersion { PageId = page.Id, Html = page.ContentHtml, Text = page.ContentText, SavedBy = uid });
+            var lastVersionAt = await db.Set<PageVersion>().Where(v => v.PageId == page.Id).MaxAsync(v => (DateTimeOffset?)v.CreatedAt, ct);
             page.CollabState = r.CollabState;
             page.CollabRevision += 1;
             page.CollabUpdatedAt = DateTimeOffset.UtcNow;
-            page.ContentHtml = SanitizeHtml(r.ContentHtml ?? "");
+            var newHtml = SanitizeHtml(r.ContentHtml ?? "");
+            var changed = newHtml != page.ContentHtml;
+            page.ContentHtml = newHtml;
             page.ContentText = System.Text.RegularExpressions.Regex.Replace(page.ContentHtml, "<[^>]+>", " ").Trim();
+            // Lịch sử kiểu Docs: tự lưu mốc mỗi 5 phút khi có thay đổi; "Lưu phiên bản" tạo mốc ngay.
+            if (r.CreateVersion || (changed && (lastVersionAt is null || DateTimeOffset.UtcNow - lastVersionAt > TimeSpan.FromMinutes(5))))
+                db.Add(new PageVersion { PageId = page.Id, Html = page.ContentHtml, Text = page.ContentText, SavedBy = uid });
             await db.SaveChangesAsync(ct);
             await rt.PushToGroupAsync("page-" + pgid, "page-content", new { pageId = pgid, title = page.Title, contentHtml = page.ContentHtml, updatedAt = page.UpdatedAt, editorId = uid }, ct);
             return TypedResults.Ok(new CollabStateSaveResponse(page.CollabRevision, page.CollabUpdatedAt));
@@ -554,8 +558,11 @@ public sealed partial class CollabModule : IModule
         pg.MapGet("/{pgid:guid}/versions", async (string slug, Guid pid, Guid pgid, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
         {
             await Modules.Work.ProjectAccess.RequireReadAsync(db, slug, pid, me.RequiredUserId, ct);
-            return TypedResults.Ok(await db.Set<PageVersion>().Where(v => v.PageId == pgid).OrderByDescending(v => v.CreatedAt).Take(20)
-                .Select(v => new PageVersionResponse(v.Id, v.Html, v.SavedBy, v.CreatedAt)).ToListAsync(ct));
+            return TypedResults.Ok(await (from v in db.Set<PageVersion>().Where(v => v.PageId == pgid).OrderByDescending(v => v.CreatedAt).Take(60)
+                                          join u in db.Set<Modules.Identity.User>() on v.SavedBy equals u.Id into us
+                                          from u in us.DefaultIfEmpty()
+                                          orderby v.CreatedAt descending
+                                          select new PageVersionResponse(v.Id, v.Html, v.SavedBy, v.CreatedAt, u == null ? null : u.DisplayName, u == null ? null : u.AvatarUrl)).ToListAsync(ct));
         });
 
         // ---------- intake ----------

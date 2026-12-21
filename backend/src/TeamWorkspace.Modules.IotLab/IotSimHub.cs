@@ -47,7 +47,12 @@ public sealed class IotSimHub(SimManager sim) : Hub
             || command.StartsWith("dht ", StringComparison.Ordinal)
             || command.StartsWith("adc ", StringComparison.Ordinal)
             || command.StartsWith("i2cset ", StringComparison.Ordinal)
-            || command.StartsWith("rfid ", StringComparison.Ordinal);
+            || command.StartsWith("rfid ", StringComparison.Ordinal)
+            || command.StartsWith("ds18 ", StringComparison.Ordinal)
+            || command.StartsWith("hx711 ", StringComparison.Ordinal)
+            || command.StartsWith("ds1302 ", StringComparison.Ordinal)
+            || command.StartsWith("gps ", StringComparison.Ordinal)
+            || command.StartsWith("hc05 ", StringComparison.Ordinal);
         if (!ok) return;
         await sim.PinCommandAsync(sid, command, Context.ConnectionAborted);
     }

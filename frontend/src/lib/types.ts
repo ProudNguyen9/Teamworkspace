@@ -24,7 +24,7 @@ export interface Project {
   icon: string; color: string; isPrivate: boolean; leadId?: string | null; leadName?: string | null;
   archivedAt?: string | null; cyclesEnabled: boolean; modulesEnabled: boolean; pagesEnabled: boolean;
   viewsEnabled: boolean; intakeEnabled: boolean; requireApprovalToComplete: boolean; estimateScale: string;
-  memberCount: number; itemCount: number; myRole: string; isFavorite: boolean; createdAt: string;
+  memberCount: number; itemCount: number; myRole: string; isFavorite: boolean; createdAt: string; kind?: string;
 }
 export interface State { id: string; name: string; color: string; group: string; position: number; isDefault: boolean }
 export interface Label { id: string; name: string; color: string }
@@ -91,7 +91,7 @@ export interface Milestone { id: string; name: string; description: string; dueD
 export interface Release { id: string; name: string; version: string; status: string; releaseDate?: string | null; totalItems: number; doneItems: number; createdAt: string }
 export interface WorkTemplate { id: string; projectId?: string | null; scope: string; name: string; payloadJson: string; createdAt: string }
 export interface RepoConnection { id: string; provider: string; repoUrl: string; hasToken: boolean; lastSyncAt?: string | null; linkedItems: number; createdAt: string }
-export interface ExternalRef { id: string; provider: string; externalKey: string; url: string; title: string }
+export interface ExternalRef { id: string; provider: string; externalKey: string; url: string; title: string; kind: string; status?: string | null }
 export interface IntakeShare { id: string; token: string; enabled: boolean; requireEmail: boolean; allowPriority: boolean }
 export interface PublicIntakeForm { projectName: string; projectColor: string; workspaceName: string; requireEmail: boolean; allowPriority: boolean }
 export interface WsItem {

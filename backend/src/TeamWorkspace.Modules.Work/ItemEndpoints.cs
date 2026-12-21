@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using TeamWorkspace.Modules.Workspaces;
 using TeamWorkspace.SharedKernel;
 
@@ -14,7 +15,8 @@ public sealed record ItemLinkResponse(Guid Id, string? Title, string Url, DateTi
 public sealed record ItemRelationResponse(Guid Id, string Type, Guid OtherId, string? OtherTitle, int? OtherSequence);
 public sealed record SubscribeStateResponse(bool Subscribed);
 public sealed record DescriptionVersionResponse(Guid Id, string Html, string? Text, Guid? SavedBy, DateTimeOffset CreatedAt);
-public sealed record WorkspaceActivityResponse(Guid Id, string Action, string? Field, string? OldValue, string? NewValue, DateTimeOffset CreatedAt, string Actor, Guid ItemId, string ItemKey, Guid? ProjectId);
+public sealed record WorkspaceActivityResponse(Guid Id, string Action, string? Field, string? OldValue, string? NewValue, DateTimeOffset CreatedAt, string Actor, Guid ItemId, string ItemKey, Guid? ProjectId,
+    string? ItemTitle = null, string? ProjectName = null, string? ProjectColor = null, string? OldDisplay = null, string? NewDisplay = null);
 public sealed record AnalyticsStateCount(string Name, string Color, int Count);
 public sealed record AnalyticsPriorityCount(string Priority, int Count);
 public sealed record AnalyticsVelocityPoint(string Sprint, int Done);
@@ -66,6 +68,20 @@ public sealed partial class WorkModule
     public void MapItemEndpoints(IEndpointRouteBuilder root)
     {
         var g = root.MapGroup("/api/v1/workspaces/{slug}/projects/{pid:guid}/items").WithTags("WorkItems").RequireAuthorization();
+
+        // mọi thay đổi (POST/PATCH/DELETE) thành công → báo cho những người đang mở bảng Kanban của project để tự làm mới
+        g.AddEndpointFilter(async (ctx, next) =>
+        {
+            var result = await next(ctx);
+            var http = ctx.HttpContext;
+            if (!HttpMethods.IsGet(http.Request.Method) && http.Request.RouteValues["pid"] is string pid && Guid.TryParse(pid, out var pidGuid))
+            {
+                var pusher = http.RequestServices.GetRequiredService<IRealtimePusher>();
+                var by = http.RequestServices.GetRequiredService<ICurrentUser>().UserId;
+                await pusher.PushToGroupAsync("board-" + pidGuid, "board-changed", new { projectId = pidGuid.ToString(), by = by?.ToString() }, http.RequestAborted);
+            }
+            return result;
+        });
 
         // ---------- list + filter ----------
         g.MapGet("/", async (string slug, Guid pid, ICurrentUser me, TwDbContext db, CancellationToken ct,
@@ -206,7 +222,8 @@ public sealed partial class WorkModule
             var uid = me.RequiredUserId;
             var (_, p, wsm, pm) = await ProjectAccess.RequireWriteAsync(db, slug, pid, uid, ct);
             var item = await db.Set<WorkItem>().FirstOrDefaultAsync(i => i.Id == iid && i.ProjectId == p.Id, ct) ?? throw ApiException.NotFound();
-            void Log(string field, object? oldV, object? newV) => ActivityLog.Add(db, item.Id, uid, "updated", field, oldV?.ToString(), newV?.ToString());
+            static string? Fmt(object? v) => v is DateOnly d ? d.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) : v?.ToString();
+            void Log(string field, object? oldV, object? newV) => ActivityLog.Add(db, item.Id, uid, "updated", field, Fmt(oldV), Fmt(newV));
 
             if (r.Title is not null && r.Title.Trim() != item.Title) { new Validation().Required(r.Title, "title", "Tiêu đề", 255, 1).ThrowIfInvalid(); Log("title", item.Title, r.Title.Trim()); item.Title = r.Title.Trim(); }
             if (r.DescriptionHtml is not null && r.DescriptionHtml != item.DescriptionHtml)
@@ -553,20 +570,34 @@ public sealed partial class WorkModule
             var uid = me.RequiredUserId;
             var (ws, wsm) = await WsAccess.RequireAsync(db, slug, uid, WsRole.Guest, ct);
             var readable = await ProjectAccess.ReadableProjectIdsAsync(db, ws.Id, uid, wsm.Role, ct);
-            var itemIds = await db.Set<WorkItem>().Where(i => readable.Contains(i.ProjectId)).Select(i => new { i.Id, i.ProjectId, i.Sequence }).ToListAsync(ct);
+            var itemIds = await db.Set<WorkItem>().Where(i => readable.Contains(i.ProjectId)).Select(i => new { i.Id, i.ProjectId, i.Sequence, i.Title }).ToListAsync(ct);
             var itemMap = itemIds.ToDictionary(x => x.Id, x => x);
             var rows = await db.Set<ItemActivity>().Where(a => itemIds.Select(i => i.Id).Contains(a.ItemId))
                 .OrderByDescending(a => a.CreatedAt).Skip(((page is null or < 1 ? 1 : page.Value) - 1) * 50).Take(50).ToListAsync(ct);
             var userIds = rows.Where(a => a.ActorId != null).Select(a => a.ActorId!.Value).Distinct().ToList();
             var users = await db.Set<Modules.Identity.User>().Where(u => userIds.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.DisplayName, ct);
-            var projects = await db.Set<Project>().Where(p => readable.Contains(p.Id)).ToDictionaryAsync(p => p.Id, p => p.Key, ct);
+            var projects = await db.Set<Project>().Where(p => readable.Contains(p.Id)).ToDictionaryAsync(p => p.Id, p => new { p.Key, p.Name, p.Color }, ct);
+            var refIds = rows.Where(a => a.Field == "state" || a.Field == "assignees")
+                .SelectMany(a => new[] { a.OldValue, a.NewValue }).Where(v => !string.IsNullOrEmpty(v))
+                .SelectMany(v => v!.Split(',', StringSplitOptions.RemoveEmptyEntries)).Select(v => Guid.TryParse(v, out var g) ? g : Guid.Empty).Where(g => g != Guid.Empty).Distinct().ToList();
+            var stateNames = await db.Set<WorkflowState>().Where(s => refIds.Contains(s.Id)).ToDictionaryAsync(s => s.Id, s => s.Name, ct);
+            var userNames = await db.Set<Modules.Identity.User>().Where(u => refIds.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.DisplayName, ct);
+            string? Show(string? field, string? v)
+            {
+                if (string.IsNullOrEmpty(v)) return null;
+                if (field != "state" && field != "assignees") return v;
+                var names = v.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(x => Guid.TryParse(x, out var g)
+                    ? (field == "state" ? stateNames.GetValueOrDefault(g) : userNames.GetValueOrDefault(g)) ?? "?" : x);
+                return string.Join(", ", names);
+            }
             return TypedResults.Ok(rows.Select(a =>
             {
                 itemMap.TryGetValue(a.ItemId, out var it);
-                var key = it is not null && projects.TryGetValue(it.ProjectId, out var pk) ? pk + "-" + it.Sequence : "";
+                var pr = it is not null ? projects.GetValueOrDefault(it.ProjectId) : null;
+                var key = it is not null && pr is not null ? pr.Key + "-" + it.Sequence : "";
                 return new WorkspaceActivityResponse(a.Id, a.Action, a.Field, a.OldValue, a.NewValue, a.CreatedAt,
                     a.ActorId is not null && users.TryGetValue(a.ActorId.Value, out var n) ? n : "Hệ thống",
-                    a.ItemId, key, it?.ProjectId);
+                    a.ItemId, key, it?.ProjectId, it?.Title, pr?.Name, pr?.Color, Show(a.Field, a.OldValue), Show(a.Field, a.NewValue));
             }));
         });
 

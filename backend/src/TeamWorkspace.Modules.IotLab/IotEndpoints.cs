@@ -10,7 +10,7 @@ namespace TeamWorkspace.Modules.IotLab;
 public sealed record IotDocDto(Guid ProjectId, string SketchSource, string? SketchFilesJson,
     string CircuitJson, string? ShareToken, DateTimeOffset UpdatedAt);
 public sealed record IotDocSaveRequest(string? SketchSource = null, string? CircuitJson = null,
-    string? SketchFilesJson = null);
+    string? SketchFilesJson = null, DateTimeOffset? BaseUpdatedAt = null);
 public sealed record SimStartRequest(string? SketchSource = null, string? CircuitJson = null,
     string? SketchFilesJson = null, string? Fqbn = null, string? Libs = null,
     string? I2cDev0 = null, string? I2cDev1 = null, string? SpiDev = null, string? DevIn = null);
@@ -42,7 +42,7 @@ public sealed partial class IotLabModule
             return TypedResults.Ok(Dto(doc));
         });
 
-        g.MapPut("/", async (string slug, Guid pid, IotDocSaveRequest r, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
+        g.MapPut("/", async (string slug, Guid pid, IotDocSaveRequest r, ICurrentUser me, TwDbContext db, IRealtimePusher rt, CancellationToken ct) =>
         {
             var (_, p, _, _) = await ProjectAccess.RequireWriteAsync(db, slug, pid, me.RequiredUserId, ct);
             if (p.Kind != ProjectKind.Iot) throw ApiException.BadRequest("Project này không phải loại IoT.");
@@ -50,10 +50,13 @@ public sealed partial class IotLabModule
             if (r.SketchFilesJson is { Length: > 500_000 }) throw ApiException.BadRequest("Bộ file sketch quá lớn.");
             if (r.CircuitJson is { Length: > 2_000_000 }) throw ApiException.BadRequest("Sơ đồ mạch quá lớn (tối đa 2MB).");
             var doc = await GetOrCreateDoc(db, p, ct);
+            if (r.BaseUpdatedAt is { } baseAt && baseAt != doc.UpdatedAt)
+                throw ApiException.Conflict("Thành viên khác vừa lưu thay đổi mới cho mạch/code này.", "baseUpdatedAt");
             if (r.SketchSource is not null) doc.SketchSource = r.SketchSource;
             if (r.SketchFilesJson is not null) doc.SketchFilesJson = r.SketchFilesJson;
             if (r.CircuitJson is not null) doc.CircuitJson = r.CircuitJson;
             await db.SaveChangesAsync(ct);
+            await NotifyChangedAsync(db, rt, pid, me.RequiredUserId, doc.UpdatedAt, ct);
             return TypedResults.Ok(Dto(doc));
         });
 
@@ -78,7 +81,7 @@ public sealed partial class IotLabModule
         });
 
         // ---------- phiên mô phỏng ----------
-        g.MapPost("/sim", async (string slug, Guid pid, SimStartRequest? r, ICurrentUser me, TwDbContext db, SimManager sim, CancellationToken ct) =>
+        g.MapPost("/sim", async (string slug, Guid pid, SimStartRequest? r, ICurrentUser me, TwDbContext db, SimManager sim, IRealtimePusher rt, CancellationToken ct) =>
         {
             var (_, p, _, _) = await ProjectAccess.RequireWriteAsync(db, slug, pid, me.RequiredUserId, ct);
             if (p.Kind != ProjectKind.Iot) throw ApiException.BadRequest("Project này không phải loại IoT.");
@@ -87,7 +90,11 @@ public sealed partial class IotLabModule
             if (r?.SketchSource is not null) doc.SketchSource = r.SketchSource;
             if (r?.SketchFilesJson is not null) doc.SketchFilesJson = r.SketchFilesJson;
             if (r?.CircuitJson is not null) doc.CircuitJson = r.CircuitJson;
-            if (r is not null) await db.SaveChangesAsync(ct);
+            if (r is not null)
+            {
+                await db.SaveChangesAsync(ct);
+                await NotifyChangedAsync(db, rt, pid, me.RequiredUserId, doc.UpdatedAt, ct);
+            }
 
             Dictionary<string, string>? files = null;
             if (doc.SketchFilesJson is { Length: > 2 })
@@ -169,6 +176,13 @@ public sealed partial class IotLabModule
             await sim.WriteSerialAsync(sid, r.Data, ct);
             return TypedResults.NoContent();
         });
+    }
+
+    /// <summary>Báo cho người đang mở cùng project (nhóm "board-") rằng tài liệu IoT vừa được lưu.</summary>
+    private static async Task NotifyChangedAsync(TwDbContext db, IRealtimePusher rt, Guid pid, Guid by, DateTimeOffset updatedAt, CancellationToken ct)
+    {
+        var name = await db.Set<Modules.Identity.User>().Where(u => u.Id == by).Select(u => u.DisplayName).FirstOrDefaultAsync(ct) ?? "Thành viên";
+        await rt.PushToGroupAsync("board-" + pid, "iot-changed", new { projectId = pid.ToString(), by = by.ToString(), byName = name, updatedAt }, ct);
     }
 
     private static IotDocDto Dto(IotProject d) =>

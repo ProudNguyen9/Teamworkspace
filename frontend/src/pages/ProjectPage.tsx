@@ -1,18 +1,22 @@
-import { useEffect, useMemo, useState, type FormEvent, Suspense, lazy } from 'react'
+import { createPortal } from 'react-dom'
+import { useEffect, useMemo, useRef, useState, type FormEvent, Suspense, lazy } from 'react'
 import { tw } from '../api'
 import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  Archive, ArrowRight, ArrowRightLeft, CalendarDays, Check, CheckSquare, ChevronRight, Download, FileText, Flag, KanbanSquare, Layers, List, Plus, Repeat, Settings, Square, Star, Upload, UserRound, X,
-  ArrowUpDown, Bookmark, BookmarkPlus, ChevronDown, CircleDashed, CircleDot, Columns3, FileClock, Search, Tag, UsersRound,
+  Archive, ArrowRight, ArrowRightLeft, CalendarDays, Check, CheckSquare, ChevronRight, Download, Flag, Layers, Plus, Square, Star, Upload, X,
+  Bookmark, BookmarkPlus, CircleDashed, FileClock, Search, Tag, UsersRound,
+  Settings2, SlidersHorizontal, Columns3, ListTodo, Table2, CalendarRange, ChartGantt, Zap, BookOpen,
 } from 'lucide-react'
 import { downloadFile } from '../lib/api'
-import { Avatar, Confirm, DateChip, Dropdown, EmptyState, MenuItem, Modal, ModalFooter, PriorityBadge, PriorityIcon, SelectChip, Spinner, StateIcon, toast } from '../components/ui'
+import { Avatar, Confirm, DateChip, Dropdown, EmptyState, MenuItem, Modal, ModalFooter, PriorityBadge, PresenceStack, PriorityIcon, SelectChip, Spinner, StateIcon, toast } from '../components/ui'
 import { cx, fmtDate, priorityMeta, dueState, PRIORITIES } from '../lib/utils'
 import type { ItemSummary, State, Sprint } from '../lib/types'
 import { ItemPeek } from './ItemPeek'
 import { KanbanBoard } from './KanbanBoard'
 import { ItemCreateModal } from '../components/ItemCreateModal'
+import { useAuth } from '../stores/auth'
+import { useBoardPresence } from '../lib/realtime'
 
 // lazy-load các tab nặng — đặc biệt PagesTab kéo theo Quill/Yjs ~300kB,
 // chỉ tải khi người dùng thực sự mở tab đó thay vì chặn màn board mặc định
@@ -57,44 +61,41 @@ export function ProjectPage() {
   if (project.kind === 'Iot') return <Navigate to={`/${slug}/projects/${pid}/iot`} replace />
 
   const tabs: { key: Tab; label: string; icon: React.ReactNode; hidden?: boolean }[] = [
-    { key: 'kanban', label: 'Kanban', icon: <KanbanSquare size={15} /> },
-    { key: 'list', label: 'Danh sách', icon: <List size={15} /> },
-    { key: 'table', label: 'Bảng', icon: <CheckSquare size={15} /> },
-    { key: 'calendar', label: 'Lịch', icon: <CalendarDays size={15} /> },
-    { key: 'gantt', label: 'Timeline', icon: <ChevronRight size={15} /> },
-    { key: 'sprints', label: 'Sprints', icon: <Repeat size={15} />, hidden: !project.cyclesEnabled },
-    { key: 'pages', label: 'Wiki', icon: <FileText size={15} />, hidden: !project.pagesEnabled },
-    { key: 'settings', label: 'Cài đặt', icon: <Settings size={15} /> },
+    { key: 'kanban', label: 'Kanban', icon: <Columns3 size={15} /> },
+    { key: 'list', label: 'Danh sách', icon: <ListTodo size={15} /> },
+    { key: 'table', label: 'Bảng', icon: <Table2 size={15} /> },
+    { key: 'calendar', label: 'Lịch', icon: <CalendarRange size={15} /> },
+    { key: 'gantt', label: 'Timeline', icon: <ChartGantt size={15} /> },
+    { key: 'sprints', label: 'Sprints', icon: <Zap size={15} />, hidden: !project.cyclesEnabled },
+    { key: 'pages', label: 'Wiki', icon: <BookOpen size={15} />, hidden: !project.pagesEnabled },
+    { key: 'settings', label: 'Cài đặt', icon: <Settings2 size={15} /> },
   ]
 
   return (
     <div className="flex h-full flex-col">
-      {/* header */}
-      <div className="border-b border-app bg-surface px-3 pb-0 pt-4 sm:px-5">
-        <div className="flex flex-wrap items-center gap-3">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[11px] font-bold text-white" style={{ background: project.color }}>{project.key}</span>
-          <div className="min-w-[150px] flex-1">
-            <h1 className="flex items-baseline gap-2 truncate text-[17px] font-bold text-1">{project.name} <span className="shrink-0 font-mono text-[11.5px] font-medium tracking-[0.06em] text-3">{project.key}</span> {!!project.archivedAt && <span className="chip bg-ink-200 text-3 ml-1">Đã lưu trữ</span>}</h1>
-            <div className="text-xs text-3">{project.itemCount} công việc · {project.memberCount} thành viên{project.isPrivate ? ' · Riêng tư' : ''}</div>
-          </div>
-          <div className="flex shrink-0 items-center gap-1.5">
+      {/* header: một hàng — project, tab, thanh lọc, thao tác */}
+      <div className="border-b border-app bg-surface px-3 py-2 sm:px-5">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 lg:flex-nowrap">
+          <nav className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
+            {tabs.filter(t => !t.hidden).map(t => (
+              <button key={t.key} onClick={() => setTab(t.key)} title={t.label}
+                className={cx('flex items-center gap-1.5 whitespace-nowrap border-x-0 border-t-0 border-b-2 px-3 pb-1.5 pt-1 text-[13px] font-medium outline-none transition-colors',
+                  tab === t.key ? 'border-dntu-600 text-dntu-600' : 'border-transparent text-2 hover:text-1')}>
+                {t.icon}<span className={tab === t.key ? '' : 'hidden lg:inline'}>{t.label}</span>
+              </button>
+            ))}
+          </nav>
+          <div id="project-toolbar-slot" className="flex shrink-0 items-center justify-end gap-0.5" />
+          <div className="flex shrink-0 items-center gap-1">
             <ImportCsvButton slug={slug!} pid={pid!} />
             <button className="btn btn-ghost btn-sm px-2" title="Xuất CSV công việc" onClick={async () => {
               try { await downloadFile(`/api/v1/workspaces/${slug}/projects/${pid}/export`, `${project.key}-export.csv`); toast.ok('Đã tải file CSV.') }
               catch { toast.err('Không xuất được CSV.') }
             }}><Download size={15} /></button>
             <FavoriteStar slug={slug!} projectId={pid!} />
-            <ItemCreateButton slug={slug!} pid={pid!} />
+            {['kanban', 'list', 'table', 'calendar', 'gantt'].includes(tab) && <ItemCreateButton slug={slug!} pid={pid!} />}
+            <div id="project-action-slot" className="flex items-center" />
           </div>
-        </div>
-        <div className="mt-3 flex gap-1 overflow-x-auto">
-          {tabs.filter(t => !t.hidden).map(t => (
-            <button key={t.key} onClick={() => setTab(t.key)}
-              className={cx('flex items-center gap-1.5 whitespace-nowrap rounded-t-lg border-b-2 px-3 py-2 text-[13px] font-medium transition-colors',
-                tab === t.key ? 'border-dntu-600 text-dntu-600' : 'border-transparent text-2 hover:text-1')}>
-              {t.icon} {t.label}
-            </button>
-          ))}
         </div>
       </div>
 
@@ -121,10 +122,13 @@ const STATE_GROUPS = [
 function ItemsView({ mode, slug, pid, states }: { mode: 'kanban' | 'list'; slug: string; pid: string; states: State[] }) {
   const nav = useNavigate()
   const [peekId, setPeekId] = useState<string | null>(null)
+  const [slot, setSlot] = useState<HTMLElement | null>(null)
+  useEffect(() => { setSlot(document.getElementById('project-toolbar-slot')) }, [])
   const [filter, setFilter] = useState({ q: '', priority: '', stateGroup: '', sort: 'created', labelId: '', teamId: '', drafts: false })
   const [groupBy, setGroupBy] = useState<'state' | 'priority' | 'assignee' | 'team'>('state')
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [dragId, setDragId] = useState<string | null>(null)
+  const activeFilters = [filter.q, filter.priority, filter.stateGroup, filter.labelId, filter.teamId].filter(Boolean).length + (filter.drafts ? 1 : 0)
   const { data: views, refetch: refetchViews } = useQuery({
     queryKey: ['views', pid],
     queryFn: () => tw.getApiV1WorkspacesSlugProjectsPidViews(slug, pid),
@@ -150,6 +154,16 @@ function ItemsView({ mode, slug, pid, states }: { mode: 'kanban' | 'list'; slug:
     queryFn: () => tw.getApiV1WorkspacesSlugProjectsPidItems(slug, pid, itemParams),
   })
   const items = useMemo(() => data?.items ?? [], [data])
+
+  // realtime Kanban: người đang xem, con trỏ, thẻ đang bị kéo; người khác đổi dữ liệu → tải lại (gộp trong 300ms)
+  const { me } = useAuth()
+  const refetchTimer = useRef<number | undefined>(undefined)
+  const board = useBoardPresence(mode === 'kanban' ? pid : null, me, () => {
+    window.clearTimeout(refetchTimer.current)
+    refetchTimer.current = window.setTimeout(() => { void refetch() }, 300)
+  })
+  useEffect(() => () => window.clearTimeout(refetchTimer.current), [])
+  const setBoardDragId = (id: string | null) => { setDragId(id); if (mode === 'kanban') board.sendDragging(id) }
   const byState = useMemo(() => {
     const m = new Map<string, ItemSummary[]>()
     for (const s of states) m.set(s.id, [])
@@ -247,66 +261,87 @@ function ItemsView({ mode, slug, pid, states }: { mode: 'kanban' | 'list'; slug:
 
   return (
     <div className="flex h-full flex-col">
-      {/* filter bar */}
-      <div className="flex flex-wrap items-center gap-0.5 border-b border-app bg-surface px-4 py-2">
-        <label className="relative flex h-8 w-44 items-center">
-          <Search size={14} className="pointer-events-none absolute left-2.5 text-3" />
-          <input className="no-focus-ring h-8 w-full rounded-md border border-app bg-surface pl-8 pr-7 text-[13px] text-1 outline-none transition-colors placeholder:text-3 hover:border-ink-300 focus:border-dntu-600 dark:hover:border-ink-600"
-            placeholder="Lọc theo tiêu đề…" value={filter.q} onChange={e => setFilter(f => ({ ...f, q: e.target.value }))} />
-          {filter.q && <button type="button" aria-label="Xóa tìm kiếm" className="absolute right-1.5 rounded p-0.5 text-3 hover:text-1" onClick={() => setFilter(f => ({ ...f, q: '' }))}><X size={13} /></button>}
-        </label>
-        <SelectChip icon={<Flag size={14} />} label="Ưu tiên" allLabel="Mọi độ ưu tiên" value={filter.priority} onChange={v => setFilter(f => ({ ...f, priority: v }))} width={170}
-          options={['Urgent', 'High', 'Medium', 'Low', 'None'].map(p => ({ value: p, label: priorityMeta(p).label, icon: <PriorityIcon value={p} /> }))} />
-        <SelectChip icon={<Tag size={14} />} label="Nhãn" allLabel="Mọi nhãn" value={filter.labelId} onChange={v => setFilter(f => ({ ...f, labelId: v }))} width={190}
-          options={(filterLabels ?? []).map(l => ({ value: l.id, label: l.name, icon: <span className="h-2.5 w-2.5 rounded-full" style={{ background: l.color }} /> }))} />
-        {!!teams?.length && (
-          <SelectChip icon={<UsersRound size={14} />} label="Team" allLabel="Mọi team" value={filter.teamId} onChange={v => setFilter(f => ({ ...f, teamId: v }))} width={190}
-            options={teams.map(t => ({ value: t.id, label: t.name, icon: <span className="h-2.5 w-2.5 rounded-full" style={{ background: t.color }} /> }))} />
-        )}
-        <SelectChip icon={<CircleDashed size={14} />} label="Trạng thái" allLabel="Mọi nhóm trạng thái" value={filter.stateGroup} onChange={v => setFilter(f => ({ ...f, stateGroup: v }))} width={190}
-          options={STATE_GROUPS.map(g => ({ value: g.value, label: g.label, icon: <StateIcon group={g.value} color={g.color} size={14} /> }))} />
-        {mode === 'list' && (
-          <SelectChip icon={<ArrowUpDown size={14} />} label="Sắp xếp" value={filter.sort} onChange={v => setFilter(f => ({ ...f, sort: v }))} width={180}
-            options={[{ value: 'created', label: 'Mới tạo trước' }, { value: 'updated', label: 'Mới cập nhật' }, { value: 'due', label: 'Hạn gần nhất' }, { value: 'priority', label: 'Ưu tiên cao' }, { value: 'title', label: 'Tên A-Z' }]} />
-        )}
-        {mode === 'kanban' && (
-          <SelectChip icon={<Columns3 size={14} />} label="Nhóm cột" title="Nhóm cột theo" value={groupBy} onChange={setGroupBy} width={180}
-            options={[
-              { value: 'state' as const, label: 'Trạng thái', icon: <CircleDot size={14} className="text-3" /> },
-              { value: 'priority' as const, label: 'Độ ưu tiên', icon: <Flag size={14} className="text-3" /> },
-              { value: 'assignee' as const, label: 'Người thực hiện', icon: <UserRound size={14} className="text-3" /> },
-              ...(teams?.length ? [{ value: 'team' as const, label: 'Team', icon: <UsersRound size={14} className="text-3" /> }] : []),
-            ]} />
-        )}
-        <button type="button" title="Chỉ hiện bản nháp chưa xuất bản" aria-pressed={filter.drafts} onClick={() => setFilter(f => ({ ...f, drafts: !f.drafts }))}
-          className={cx('inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-[13px] transition-colors',
-            filter.drafts ? 'bg-dntu-50 font-semibold text-dntu-700 dark:bg-dntu-950 dark:text-dntu-200' : 'text-2 hover:bg-app hover:text-1')}>
-          <FileClock size={14} className={filter.drafts ? '' : 'text-3'} /> Bản nháp
-        </button>
-        {(filter.q || filter.priority || filter.stateGroup || filter.labelId || filter.teamId || filter.drafts) && (
-          <button type="button" className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-[12.5px] font-medium text-dntu-600 transition-colors hover:bg-dntu-50 dark:hover:bg-dntu-950" title="Xóa bộ lọc"
-            onClick={() => setFilter(f => ({ ...f, q: '', priority: '', stateGroup: '', labelId: '', teamId: '', drafts: false }))}><X size={13} /> Xóa lọc</button>
-        )}
-        <div className="flex items-center">
-          <div className="mx-1 h-4 w-px bg-[var(--tw-border)] opacity-80" />
-          <Dropdown width={240} trigger={
-            <button type="button" className="inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-[13px] text-2 transition-colors hover:bg-app hover:text-1">
-              <Bookmark size={14} className="text-3" /> View đã lưu <ChevronDown size={13} className="opacity-60" />
-            </button>}>
-            {close => <>
-              <MenuItem label="Lưu view hiện tại" icon={<BookmarkPlus size={14} />} onClick={() => { close(); void saveView() }} />
-              <div className="my-1 border-t border-app" />
-              {(views ?? []).map(v => (
-                <MenuItem key={v.id} label={v.name} icon={<Bookmark size={14} />} onClick={() => {
-                  close()
-                  try { setFilter(f => ({ ...f, ...JSON.parse(v.filtersJson || '{}') })) } catch { /* ignore */ }
-                }} />
-              ))}
-              {!(views ?? []).length && <div className="px-2.5 py-2 text-[12.5px] text-3">Chưa có view nào — chọn “Lưu view hiện tại” để lưu bộ lọc.</div>}
-            </>}
-          </Dropdown>
-        </div>
+      {/* filter bar: nằm cùng hàng với các tab (qua slot), không có slot thì tự vẽ hàng riêng */}
+      {(() => { const bar = (<>
+        <Dropdown width={264} maxHeight={520} trigger={
+          <button type="button" title="Bộ lọc & hiển thị" className={cx('inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-[13px] transition-colors',
+            activeFilters ? 'bg-dntu-50 font-semibold text-dntu-700 dark:bg-dntu-950 dark:text-dntu-200' : 'text-2 hover:bg-app hover:text-1')}>
+            <SlidersHorizontal size={14} className={activeFilters ? '' : 'text-3'} /> Bộ lọc
+            {activeFilters > 0 && <span className="rounded-full bg-dntu-600 px-1.5 text-[10.5px] font-bold text-white">{activeFilters}</span>}
+          </button>}>
+          {close => (
+            <div className="space-y-2.5 p-1 [&_button]:w-full [&_button]:justify-start [&_button>svg:last-child]:ml-auto">
+              <label className="relative block">
+                <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-3" />
+                <input className="input h-8 w-full py-0 pl-8 pr-7 text-[13px]" placeholder="Tìm theo tiêu đề…" value={filter.q} onChange={e => setFilter(f2 => ({ ...f2, q: e.target.value }))} />
+                {filter.q && <button type="button" aria-label="Xóa tìm kiếm" className="!w-auto absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-3 hover:text-1" onClick={() => setFilter(f2 => ({ ...f2, q: '' }))}><X size={13} /></button>}
+              </label>
+
+              <section>
+                <div className="mb-1.5 text-[10.5px] font-semibold uppercase tracking-wide text-3">Lọc theo</div>
+                <div className="grid grid-cols-2 gap-1">
+                  <SelectChip outline icon={<Flag size={14} />} label="Ưu tiên" allLabel="Mọi độ ưu tiên" value={filter.priority} onChange={v => setFilter(f2 => ({ ...f2, priority: v }))} width={170}
+                    options={['Urgent', 'High', 'Medium', 'Low', 'None'].map(p => ({ value: p, label: priorityMeta(p).label, icon: <PriorityIcon value={p} /> }))} />
+                  <SelectChip outline icon={<Tag size={14} />} label="Nhãn" allLabel="Mọi nhãn" value={filter.labelId} onChange={v => setFilter(f2 => ({ ...f2, labelId: v }))} width={190}
+                    options={(filterLabels ?? []).map(l => ({ value: l.id, label: l.name, icon: <span className="h-2.5 w-2.5 rounded-full" style={{ background: l.color }} /> }))} />
+                  <SelectChip outline icon={<CircleDashed size={14} />} label="Trạng thái" allLabel="Mọi nhóm trạng thái" value={filter.stateGroup} onChange={v => setFilter(f2 => ({ ...f2, stateGroup: v }))} width={190}
+                    options={STATE_GROUPS.map(g => ({ value: g.value, label: g.label, icon: <StateIcon group={g.value} color={g.color} size={14} /> }))} />
+                  {!!teams?.length && (
+                    <SelectChip outline icon={<UsersRound size={14} />} label="Team" allLabel="Mọi team" value={filter.teamId} onChange={v => setFilter(f2 => ({ ...f2, teamId: v }))} width={190}
+                      options={teams.map(t => ({ value: t.id, label: t.name, icon: <span className="h-2.5 w-2.5 rounded-full" style={{ background: t.color }} /> }))} />
+                  )}
+                  <button type="button" aria-pressed={filter.drafts} title="Chỉ hiện bản nháp chưa xuất bản" onClick={() => setFilter(f2 => ({ ...f2, drafts: !f2.drafts }))}
+                    className={cx('inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-[12.5px] transition-colors',
+                      filter.drafts ? 'border-dntu-600/50 bg-dntu-50 font-semibold text-dntu-700 dark:bg-dntu-950 dark:text-dntu-200' : 'border-app text-2 hover:bg-app')}>
+                    <FileClock size={14} className={filter.drafts ? '' : 'text-3'} /><span>Bản nháp</span>
+                  </button>
+                </div>
+              </section>
+
+              <section>
+                <div className="mb-1.5 text-[10.5px] font-semibold uppercase tracking-wide text-3">Hiển thị</div>
+                <div className="mb-1.5 text-[12px] text-2">{mode === 'kanban' ? 'Nhóm cột theo' : 'Sắp xếp theo'}</div>
+                <div className="flex flex-wrap gap-1">
+                  {(mode === 'kanban'
+                    ? [{ v: 'state', l: 'Trạng thái' }, { v: 'priority', l: 'Ưu tiên' }, { v: 'assignee', l: 'Người làm' }, ...(teams?.length ? [{ v: 'team', l: 'Team' }] : [])]
+                    : [{ v: 'created', l: 'Mới tạo' }, { v: 'updated', l: 'Cập nhật' }, { v: 'due', l: 'Hạn gần' }, { v: 'priority', l: 'Ưu tiên' }, { v: 'title', l: 'Tên A-Z' }]
+                  ).map(o => {
+                    const on = mode === 'kanban' ? groupBy === o.v : filter.sort === o.v
+                    return (
+                      <button key={o.v} type="button" aria-pressed={on}
+                        onClick={() => mode === 'kanban' ? setGroupBy(o.v as typeof groupBy) : setFilter(f2 => ({ ...f2, sort: o.v }))}
+                        className={cx('!w-auto h-7 rounded-md border px-2.5 text-[12.5px] transition-colors outline-none',
+                          on ? 'border-dntu-600/50 bg-dntu-50 font-semibold text-dntu-700 dark:bg-dntu-950 dark:text-dntu-200' : 'border-app text-2 hover:bg-app')}>
+                        {o.l}
+                      </button>
+                    )
+                  })}
+                </div>
+              </section>
+
+              <section>
+                <div className="mb-1.5 flex items-center justify-between">
+                  <span className="text-[10.5px] font-semibold uppercase tracking-wide text-3">View đã lưu</span>
+                  <button type="button" className="!w-auto inline-flex items-center gap-1 text-[12px] font-medium text-dntu-600 hover:underline" onClick={() => { close(); void saveView() }}><BookmarkPlus size={13} /> Lưu view này</button>
+                </div>
+                {(views ?? []).length ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {(views ?? []).map(v => (
+                      <button key={v.id} type="button" className="!w-auto inline-flex h-7 items-center gap-1.5 rounded-md border border-app px-2 text-[12.5px] text-2 transition-colors hover:bg-dntu-50 hover:text-dntu-700 dark:hover:bg-dntu-950"
+                        onClick={() => { close(); try { setFilter(f2 => ({ ...f2, ...JSON.parse(v.filtersJson || '{}') })) } catch { /* ignore */ } }}>
+                        <Bookmark size={12} className="text-3" />{v.name}
+                      </button>
+                    ))}
+                  </div>
+                ) : <div className="text-[12px] text-3">Chưa có view nào.</div>}
+              </section>
+            </div>
+          )}
+        </Dropdown>
         <div className="flex-1" />
+        {mode === 'kanban' && board.users.length > 0 && (
+          <PresenceStack users={board.users} me={me?.id} />
+        )}
         {mode === 'list' && selected.size > 0 && (
           <div className="anim-fade flex items-center gap-2">
             <span className="text-xs font-medium text-2">{selected.size} đã chọn</span>
@@ -317,13 +352,15 @@ function ItemsView({ mode, slug, pid, states }: { mode: 'kanban' | 'list'; slug:
             <button className="btn btn-outline btn-sm text-dntu-600" onClick={() => bulk('delete')}>Xóa</button>
           </div>
         )}
-        <span className="whitespace-nowrap text-xs tabular-nums text-3">{data?.total ?? 0} công việc</span>
-      </div>
+      </>)
+        return slot ? createPortal(bar, slot) : <div className="flex flex-wrap items-center gap-0.5 border-b border-app bg-surface px-4 py-2">{bar}</div>
+      })()}
 
       {/* kanban */}
       {mode === 'kanban' && (
         <div className="min-h-0 flex-1">
-          <KanbanBoard slug={slug} pid={pid} columns={columns} dragId={dragId} setDragId={setDragId} onDrop={onDrop} onOpen={openItem} onCreated={refetch} />
+          <KanbanBoard slug={slug} pid={pid} columns={columns} dragId={dragId} setDragId={setBoardDragId} onDrop={onDrop} onOpen={openItem} onCreated={refetch}
+            live={{ cursors: board.cursors, dragging: board.dragging, sendCursor: board.sendCursor, sendChat: board.sendChat, myColor: board.myColor, myName: me?.displayName }} />
         </div>
       )}
 
@@ -413,6 +450,8 @@ function SprintsTab({ slug, pid }: { slug: string; pid: string }) {
   const qclient = useQueryClient()
   const { data: sprints, refetch } = useQuery({ queryKey: ['sprints', pid], queryFn: () => tw.getApiV1WorkspacesSlugProjectsPidSprints(slug, pid) })
   const [open, setOpen] = useState(false)
+  const [actionSlot, setActionSlot] = useState<HTMLElement | null>(null)
+  useEffect(() => { setActionSlot(document.getElementById('project-action-slot')) }, [])
   const [form, setForm] = useState({ name: '', startDate: '', endDate: '', description: '' })
   const [expanded, setExpanded] = useState<string | null>(null)
 
@@ -438,8 +477,8 @@ function SprintsTab({ slug, pid }: { slug: string; pid: string }) {
     <div className="h-full overflow-y-auto p-5">
       <div className="mb-4 flex items-center justify-between">
         <h2 className="text-[15px] font-bold text-1">Sprints — chu kỳ làm việc</h2>
-        <button className="btn btn-primary btn-sm" onClick={() => setOpen(true)}><Plus size={14} /> Sprint mới</button>
       </div>
+      {actionSlot && createPortal(<button className="btn btn-primary btn-sm" onClick={() => setOpen(true)}><Plus size={14} /> Sprint mới</button>, actionSlot)}
       {!sprints?.length && <EmptyState title="Chưa có sprint" hint="Sprint giúp nhóm công việc theo tuần/giai đoạn — ví dụ Sprint tuần 1, Sprint review giữa kỳ." />}
       {!!sprints?.length && <BacklogPanel slug={slug} pid={pid} sprints={sprints} onDone={refetch} />}
       <div className="space-y-3">

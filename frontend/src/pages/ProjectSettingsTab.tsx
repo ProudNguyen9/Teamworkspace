@@ -69,10 +69,10 @@ export function ProjectSettingsTab({ slug, pid, project }: { slug: string; pid: 
               section === s.key
                 ? s.key === 'danger'
                   ? 'bg-dntu-50 font-semibold text-dntu-700 dark:bg-dntu-950 dark:text-dntu-200'
-                  : 'bg-app font-semibold text-1'
+                  : 'bg-dntu-50 font-semibold text-dntu-700 dark:bg-dntu-950 dark:text-dntu-200'
                 : s.key === 'danger'
                   ? 'text-dntu-600 hover:bg-dntu-50 dark:hover:bg-dntu-950'
-                  : 'text-2 hover:bg-app hover:text-1'
+                  : 'text-2 hover:bg-dntu-50 hover:text-dntu-700 dark:hover:bg-dntu-950'
             )}
           >
             <s.icon size={14} className={section === s.key ? '' : 'text-3'} />
@@ -509,6 +509,12 @@ function ReposSection({ slug, pid }: { slug: string; pid: string }) {
   const [token, setToken] = useState('')
   const [busy, setBusy] = useState(false)
   const [importing, setImporting] = useState<string | null>(null)
+  const [hookFor, setHookFor] = useState<string | null>(null)
+  const { data: hook, refetch: refetchHook } = useQuery({
+    queryKey: ['repo-webhook', hookFor], enabled: !!hookFor,
+    queryFn: () => tw.getApiV1WorkspacesSlugProjectsPidReposRidWebhook(slug, pid, hookFor!),
+  })
+  const copy = async (v: string) => { try { await navigator.clipboard.writeText(v); toast.ok('Đã copy.') } catch { window.prompt('Copy:', v) } }
 
   async function submit(e: FormEvent) {
     e.preventDefault()
@@ -527,9 +533,10 @@ function ReposSection({ slug, pid }: { slug: string; pid: string }) {
         <GitBranch size={16} className="text-dntu-600" />
         <h3 className="text-[14px] font-bold text-1">Kết nối repo Git</h3>
       </div>
-      <p className="mb-3 text-xs text-3">Liên kết GitHub/GitLab để kéo issue về làm công việc. Với repo private, dán personal access token chỉ-đọc.</p>
+      <p className="mb-3 text-xs text-3">Liên kết GitHub/GitLab để kéo issue về làm công việc. Với repo private, dán personal access token chỉ-đọc. Bật webhook để PR/MR và commit có mã công việc (vd. WEB-12) tự gắn vào công việc; PR/MR merge sẽ tự chuyển công việc sang Hoàn thành.</p>
       {repos?.map(r => (
-        <div key={r.id} className="flex items-center gap-2 border-b border-app py-2 last:border-0 text-[13px]">
+      <div key={r.id} className="border-b border-app last:border-0">
+        <div className="flex items-center gap-2 py-2 text-[13px]">
           <span className="chip bg-ink-100 text-[11px] text-2 dark:bg-ink-800">{r.provider}</span>
           <a className="min-w-0 flex-1 truncate text-1 hover:text-dntu-600" href={r.repoUrl} target="_blank" rel="noreferrer">{r.repoUrl.replace(/^https?:\/\//, '')} <ExternalLink size={10} className="inline" /></a>
           {r.hasToken && <span className="text-[11px] text-3">có token</span>}
@@ -542,8 +549,22 @@ function ReposSection({ slug, pid }: { slug: string; pid: string }) {
             } catch { toast.err('Import thất bại — kiểm tra repo và token.') }
             finally { setImporting(null) }
           }}>{importing === r.id ? <RefreshCw size={12} className="animate-spin" /> : <Download size={12} />} Import issue</button>
+          <button className="btn btn-outline btn-sm" onClick={() => setHookFor(hookFor === r.id ? null : r.id)}><Plug size={12} /> Webhook</button>
           <button className="text-3 hover:text-dntu-600" onClick={async () => { await tw.deleteApiV1WorkspacesSlugProjectsPidReposRid(slug, pid, r.id); refetch() }}><Trash2 size={13} /></button>
         </div>
+        {hookFor === r.id && (
+          <div className="mb-3 space-y-2 rounded-md border border-app bg-ink-50 p-3 text-[12.5px] dark:bg-ink-900">
+            {!hook ? <p className="text-3">Đang tải…</p> : <>
+              <div className="flex items-center gap-2"><span className="w-24 shrink-0 text-3">Payload URL</span><code className="min-w-0 flex-1 truncate">{hook.url}</code><button className="btn btn-ghost btn-sm px-1.5" onClick={() => copy(hook.url)}><Copy size={12} /></button></div>
+              <div className="flex items-center gap-2"><span className="w-24 shrink-0 text-3">Secret</span><code className="min-w-0 flex-1 truncate">{hook.secret}</code><button className="btn btn-ghost btn-sm px-1.5" onClick={() => copy(hook.secret)}><Copy size={12} /></button>
+                <button className="btn btn-ghost btn-sm px-1.5" title="Tạo secret mới" onClick={async () => { await tw.postApiV1WorkspacesSlugProjectsPidReposRidWebhookRegenerate(slug, pid, r.id); refetchHook(); toast.ok('Đã tạo secret mới — nhớ cập nhật bên ' + r.provider + '.') }}><RefreshCw size={12} /></button></div>
+              <p className="text-3">{r.provider === 'GitHub'
+                ? 'GitHub: Settings → Webhooks → Add webhook. Content type: application/json; chọn sự kiện Pull requests và Pushes.'
+                : 'GitLab: Settings → Webhooks. Dán URL, điền Secret token; tick Merge request events và Push events.'}</p>
+            </>}
+          </div>
+        )}
+      </div>
       ))}
       {!repos?.length && <p className="mb-2 text-[12.5px] text-3">Chưa kết nối repo nào.</p>}
       <form onSubmit={submit} className="mt-3 flex flex-wrap items-center gap-2">

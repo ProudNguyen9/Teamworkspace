@@ -283,7 +283,7 @@ public sealed partial class WorkModule
             new Validation().Required(r.Name, "name", "Tên trạng thái", 60, 1).ThrowIfInvalid();
             if (!Enum.TryParse<StateGroup>(r.Group ?? "Unstarted", true, out var gr)) gr = StateGroup.Unstarted;
             var max = await db.Set<WorkflowState>().Where(s => s.ProjectId == p.Id).MaxAsync(s => (int?)s.Position, ct) ?? 0;
-            var s = new WorkflowState { ProjectId = p.Id, WorkspaceId = p.WorkspaceId, Name = r.Name.Trim(), Color = r.Color ?? "#8a8f98", Group = gr, Position = max + 1000 };
+            var s = new WorkflowState { ProjectId = p.Id, WorkspaceId = p.WorkspaceId, Name = r.Name!.Trim(), Color = r.Color ?? "#8a8f98", Group = gr, Position = max + 1000 };
             db.Add(s);
             await db.SaveChangesAsync(ct);
             return TypedResults.Created("", new StateDto(s.Id, s.Name, s.Color, s.Group.ToString(), s.Position, s.IsDefault));
@@ -551,7 +551,7 @@ public sealed partial class WorkModule
             new Validation().Required(r.Name, "name", "Tên module", 120, 2).ThrowIfInvalid();
             var m = new Module
             {
-                ProjectId = p.Id, WorkspaceId = p.WorkspaceId, Name = r.Name.Trim(), Description = r.Description?.Trim() ?? "",
+                ProjectId = p.Id, WorkspaceId = p.WorkspaceId, Name = r.Name!.Trim(), Description = r.Description?.Trim() ?? "",
                 Status = Enum.TryParse<ModuleStatus>(r.Status, true, out var st) ? st : ModuleStatus.Backlog,
                 StartDate = r.StartDate, TargetDate = r.TargetDate, LeadId = r.LeadId,
             };

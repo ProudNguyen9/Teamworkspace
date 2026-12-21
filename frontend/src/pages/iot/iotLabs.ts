@@ -937,4 +937,139 @@ void loop() {
       { type: 'serial', pattern: 'GET /', desc: 'Nhận HTTP request từ trình duyệt' },
     ],
   },
+  {
+    id: 'slidepot-reed',
+    name: 'Lab 16 · Biến trở trượt + công tắc từ',
+    desc: 'Đọc ADC từ slide-pot (GPIO34) và mức số từ reed switch (GPIO35).',
+    sketch: `// Lab 16 — slide-pot (ADC) + reed switch (digital)
+void setup() {
+  Serial.begin(115200);
+  pinMode(35, INPUT);
+  Serial.println("[LAB16] slide-pot + reed");
+}
+void loop() {
+  int adc = analogRead(34);
+  int reed = digitalRead(35);
+  Serial.printf("POT=%d REED=%s\\n", adc, reed ? "DONG" : "HO");
+  delay(700);
+}
+`,
+    circuit: `{"version":1,"parts":[
+{"id":"board1","type":"esp32-devkit","x":300,"y":40,"props":{}},
+{"id":"pot1","type":"slide-pot","x":720,"y":80,"props":{"value":50}},
+{"id":"reed1","type":"reed","x":720,"y":340,"props":{"on":false}}
+],"wires":[
+{"id":"w1","a":{"part":"pot1","pin":"1"},"b":{"part":"board1","pin":"3V3"},"color":"#e5484d"},
+{"id":"w2","a":{"part":"pot1","pin":"3"},"b":{"part":"board1","pin":"GND2"},"color":"#24262b"},
+{"id":"w3","a":{"part":"pot1","pin":"W"},"b":{"part":"board1","pin":"GPIO34"},"color":"#f5a524"},
+{"id":"w4","a":{"part":"reed1","pin":"1"},"b":{"part":"board1","pin":"GPIO35"},"color":"#00a57d"},
+{"id":"w5","a":{"part":"reed1","pin":"2"},"b":{"part":"board1","pin":"3V3"},"color":"#e5484d"}
+]}`,
+    checks: [
+      { type: 'serial', pattern: 'POT=\\d+', desc: 'Serial in giá trị ADC của slide-pot' },
+      { type: 'serial', pattern: 'REED=DONG', desc: 'Click reed → REED=DONG' },
+      { type: 'pin', gpio: 35, expect: 'saw1', desc: 'GPIO35 lên 1 khi reed đóng' },
+    ],
+  },
+  {
+    id: 'bh1750-lux',
+    name: 'Lab 17 · Cảm biến sáng BH1750 (I2C)',
+    desc: 'Đọc lux từ BH1750 qua bus I2C — thanh ghi nạp sẵn bằng i2cset.',
+    sketch: `// Lab 17 — BH1750 qua I2C (SDA=21 SCL=22)
+#include <Wire.h>
+void setup() {
+  Serial.begin(115200);
+  Wire.begin(21, 22);
+  Serial.println("[LAB17] BH1750");
+}
+void loop() {
+  Wire.beginTransmission(0x23);
+  Wire.write(0x10);            // continuous H-resolution
+  Wire.endTransmission();
+  Wire.requestFrom(0x23, 2);
+  int hi = Wire.available() ? Wire.read() : -1;
+  int lo = Wire.available() ? Wire.read() : -1;
+  float lux = (hi >= 0 && lo >= 0) ? ((hi << 8) | lo) / 1.2f : -1;
+  Serial.printf("LUX=%.1f\\n", lux);
+  delay(800);
+}
+`,
+    circuit: `{"version":1,"parts":[
+{"id":"board1","type":"esp32-devkit","x":300,"y":40,"props":{}},
+{"id":"bh1","type":"bh1750","x":720,"y":80,"props":{"lux":500}}
+],"wires":[
+{"id":"w1","a":{"part":"bh1","pin":"VCC"},"b":{"part":"board1","pin":"3V3"},"color":"#e5484d"},
+{"id":"w2","a":{"part":"bh1","pin":"GND"},"b":{"part":"board1","pin":"GND2"},"color":"#24262b"},
+{"id":"w3","a":{"part":"bh1","pin":"SCL"},"b":{"part":"board1","pin":"GPIO22"},"color":"#7c6bd9"},
+{"id":"w4","a":{"part":"bh1","pin":"SDA"},"b":{"part":"board1","pin":"GPIO21"},"color":"#3b82f6"}
+]}`,
+    checks: [
+      { type: 'serial', pattern: 'LUX=[0-9]+', desc: 'Serial in giá trị lux đọc được' },
+    ],
+  },
+  {
+    id: 'gps-neo6m',
+    name: 'Lab 18 · GPS NEO-6M — đọc vị trí NMEA',
+    desc: 'Module GPS phát chuỗi NMEA 9600 baud trên chân TX → firmware giải mã $GNRMC lấy vĩ độ/kinh độ.',
+    sketch: `// Lab 18 — GPS NEO-6M: TX module -> GPIO35, UART 9600 8N1.
+// Đọc bitbang theo đúng baud để bắt câu $GNRMC rồi tách vĩ độ/kinh độ.
+const int GPSTX = 35;
+
+int uartBit(int pin, unsigned long timeoutUs) {
+  unsigned long t0 = micros();
+  while (digitalRead(pin)) { if (micros() - t0 > timeoutUs) return -1; }
+  delayMicroseconds(156);                        // 1.5 bit
+  int b = 0;
+  for (int i = 0; i < 8; i++) { if (digitalRead(pin)) b |= 1 << i; delayMicroseconds(104); }
+  delayMicroseconds(40);
+  return b;
+}
+
+bool readLine(char *buf, int cap, unsigned long ms) {
+  unsigned long t0 = millis();
+  int n = 0;
+  while (millis() - t0 < ms && n < cap - 1) {
+    int b = uartBit(GPSTX, 2000000);
+    if (b < 0) break;
+    buf[n++] = (char)b;
+    if (b == '\n') break;
+  }
+  buf[n] = 0;
+  return n > 0;
+}
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(GPSTX, INPUT);
+  delay(2500);                                   // chờ module arm từ host
+  Serial.println("[LAB18] GPS NEO-6M — doi NMEA...");
+}
+
+void loop() {
+  char line[160];
+  if (!readLine(line, sizeof(line), 15000)) { Serial.println("GPS: timeout"); return; }
+  if (!strstr(line, "$GNRMC")) return;
+  // $GNRMC,083559.00,A,1040.3374,N,10640.1431,E,...
+  char *f = strtok(line, ",");
+  for (int i = 0; i < 5 && f; i++) f = strtok(NULL, ",");
+  const char *lat = f;
+  f = strtok(NULL, ","); const char *latH = f;
+  f = strtok(NULL, ","); const char *lon = f;
+  f = strtok(NULL, ","); const char *lonH = f;
+  Serial.printf("GPS FIX lat=%s %s lon=%s %s\\n", lat, latH, lon, lonH);
+}
+`,
+    circuit: `{"version":1,"parts":[
+{"id":"board1","type":"esp32-devkit","x":320,"y":40,"props":{}},
+{"id":"gps1","type":"gps-neo6m","x":640,"y":520,"props":{}}
+],"wires":[
+{"id":"w1","a":{"part":"gps1","pin":"VCC"},"b":{"part":"board1","pin":"3V3"},"color":"#e5484d"},
+{"id":"w2","a":{"part":"gps1","pin":"GND"},"b":{"part":"board1","pin":"GND3"},"color":"#24262b"},
+{"id":"w3","a":{"part":"gps1","pin":"TX"},"b":{"part":"board1","pin":"GPIO35"},"color":"#3b82f6"}
+]}`,
+    checks: [
+      { type: 'serial', pattern: 'GPS FIX lat=1040', desc: 'Đọc được vĩ độ từ câu $GNRMC' },
+      { type: 'serial', pattern: 'lon=10640', desc: 'Đọc được kinh độ từ câu $GNRMC' },
+    ],
+  },
 ]

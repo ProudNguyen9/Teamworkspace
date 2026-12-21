@@ -63,6 +63,22 @@ public static class ItemSeq
     }
 }
 
+/// <summary>Cho phép join realtime của bảng Kanban khi user đọc được project (cùng luật với ProjectAccess.RequireReadAsync).</summary>
+public sealed class BoardRealtimeAccess(TwDbContext db) : IBoardRealtimeAccess
+{
+    public async Task<bool> CanAccessProjectAsync(Guid userId, Guid projectId, CancellationToken ct)
+    {
+        var p = await db.Set<Project>().Where(x => x.Id == projectId && x.DeletedAt == null)
+            .Select(x => new { x.WorkspaceId, x.Network }).FirstOrDefaultAsync(ct);
+        if (p is null) return false;
+        var wsm = await WsAccess.MembershipAsync(db, p.WorkspaceId, userId, ct);
+        if (wsm is null) return false;
+        if (wsm.Role is WsRole.Owner or WsRole.Admin) return true;
+        if (p.Network != ProjectNetwork.Private) return true;
+        return await db.Set<ProjectMember>().AnyAsync(x => x.ProjectId == projectId && x.UserId == userId, ct);
+    }
+}
+
 public static class ActivityLog
 {
     public static void Add(TwDbContext db, Guid itemId, Guid? actor, string action, string? field = null, string? oldV = null, string? newV = null)
@@ -74,7 +90,10 @@ public sealed partial class WorkModule : IModule
     public string Name => "Work";
 
     public void ConfigureServices(IServiceCollection services, IConfiguration config)
-        => services.AddHostedService<RecurringWorker>();
+    {
+        services.AddHostedService<RecurringWorker>();
+        services.AddScoped<IBoardRealtimeAccess, BoardRealtimeAccess>();
+    }
 
     public void ConfigureModel(ModelBuilder model)
     {
@@ -126,5 +145,6 @@ public sealed partial class WorkModule : IModule
         MapPlanningEndpoints(root);
         MapWorkspaceEndpoints(root);
         MapCrossProjectEndpoints(root);
+        MapGitWebhookEndpoints(root);
     }
 }

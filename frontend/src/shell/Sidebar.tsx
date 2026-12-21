@@ -3,7 +3,7 @@ import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { create } from 'zustand'
 import {
-  Archive, Briefcase, ChevronDown, ChevronRight, Ellipsis, FileText, Folder, FolderInput, FolderOpen, FolderOutput, FolderPlus, FolderX, GripVertical, Home,
+  Archive, Briefcase, ChevronDown, Cpu, ListChecks, ChevronRight, Ellipsis, FileText, Folder, FolderInput, FolderOpen, FolderOutput, FolderPlus, FolderX, GripVertical, Home,
   Layers, Link2, LogOut, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, Settings, SlidersHorizontal, SquarePen, Star, StarOff, Target, Trash2, X,
 } from 'lucide-react'
 import { tw } from '../api'
@@ -159,10 +159,12 @@ export function WorkspaceSidebar({ onCreateItem }: { onCreateItem: () => void })
             <Group title="Workspace" open={wsOpen} onToggle={() => setWsOpen(!wsOpen)}>
               <NavLink to={`${base}/projects`} end className={navCls}><Briefcase size={15} /> Projects</NavLink>
               {pinned.map(it => <NavLink key={it.key} to={base + it.path} className={navCls}><it.icon size={15} /> {it.label}</NavLink>)}
-              <button className={cx('nav-item w-full', panel === 'more' && 'bg-ink-100 text-1 dark:bg-ink-800')} aria-expanded={panel === 'more'}
-                onClick={() => setPanel(p => p === 'more' ? null : 'more')}>
-                <Ellipsis size={15} /> {panel === 'more' ? 'Ẩn bớt' : 'Thêm'}
-              </button>
+              {pinned.length < WORKSPACE_ITEMS.length && (
+                <button className={cx('nav-item w-full', panel === 'more' && 'bg-ink-100 text-1 dark:bg-ink-800')} aria-expanded={panel === 'more'}
+                  onClick={() => setPanel(p => p === 'more' ? null : 'more')}>
+                  <Ellipsis size={15} /> {panel === 'more' ? 'Ẩn bớt' : 'Thêm'}
+                </button>
+              )}
             </Group>
 
             <Group title="Projects" open={projectsOpen} onToggle={() => setProjectsOpen(!projectsOpen)}
@@ -471,6 +473,13 @@ function ProjectRows({ slug, projects, navMode, favoriteIds, onReorder }: {
         const pbase = `/${slug}/projects/${p.id}`
         const here = activeId === p.id
         const toggleOpen = () => setExpanded(x => ({ ...x, [p.id]: !x[p.id] }))
+        const isIot = p.kind === 'Iot'
+        const onIot = here && loc.pathname.endsWith('/iot')
+        const iotView = params.get('view') ?? 'lab'
+        const iotSub = (view: 'lab' | 'wiki' | 'tasks', label: string, icon: ReactNode) => (
+          <Link key={view} to={view === 'lab' ? `${pbase}/iot` : `${pbase}/iot?view=${view}`} aria-current={onIot && iotView === view ? 'page' : undefined}
+            className={cx('nav-item !py-[5px] text-[12.5px]', onIot && iotView === view && 'active')}>{icon} {label}</Link>
+        )
         const sub = (key: string, label: string, icon: ReactNode, activeWhen: (t: string) => boolean) => (
           <Link key={key} to={`${pbase}?tab=${key}`} aria-current={here && activeWhen(tab) ? 'page' : undefined} className={cx('nav-item !py-[5px] text-[12.5px]', here && activeWhen(tab) && 'active')}>{icon} {label}</Link>
         )
@@ -514,9 +523,15 @@ function ProjectRows({ slug, projects, navMode, favoriteIds, onReorder }: {
             {open && (
               <div className="relative mb-1 mt-px flex flex-col gap-px pl-6">
                 <span className="absolute bottom-1 left-[15px] top-0 w-px bg-[var(--tw-border)]" aria-hidden />
-                {sub('kanban', 'Công việc', <Layers size={14} />, t => WORK_TABS.includes(t) || /\/items\//.test(loc.pathname))}
-                {p.cyclesEnabled && sub('sprints', 'Sprint', <Target size={14} />, t => t === 'sprints')}
-                {p.pagesEnabled && sub('pages', 'Trang wiki', <FileText size={14} />, t => t === 'pages')}
+                {isIot ? (<>
+                  {iotSub('lab', 'Thực hành', <Cpu size={14} />)}
+                  {iotSub('wiki', 'Trang wiki', <FileText size={14} />)}
+                  {iotSub('tasks', 'Phân công', <ListChecks size={14} />)}
+                </>) : (<>
+                  {sub('kanban', 'Công việc', <Layers size={14} />, t => WORK_TABS.includes(t) || /\/items\//.test(loc.pathname))}
+                  {p.cyclesEnabled && sub('sprints', 'Sprint', <Target size={14} />, t => t === 'sprints')}
+                  {p.pagesEnabled && sub('pages', 'Trang wiki', <FileText size={14} />, t => t === 'pages')}
+                </>)}
               </div>
             )}
           </div>

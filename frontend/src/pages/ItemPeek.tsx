@@ -17,7 +17,7 @@ export function ItemPeek({ slug, pid, itemId, onClose, onChanged, onOpenFull }: 
 
   return (
     <div className="fixed inset-0 z-40 flex justify-end bg-black/30" onMouseDown={onClose}>
-      <div className="anim-slide-r flex h-full w-full max-w-xl flex-col border-l border-app bg-surface shadow-2xl" onMouseDown={e => e.stopPropagation()}>
+      <div className="anim-slide-r flex h-full w-full max-w-[520px] flex-col border-l border-app bg-surface shadow-2xl" onMouseDown={e => e.stopPropagation()}>
         <div className="flex h-11 shrink-0 items-center gap-2 border-b border-app px-4">
           <span className="font-mono text-[12.5px] font-medium text-2">{item?.key ?? '…'}</span>
           <div className="flex-1" />

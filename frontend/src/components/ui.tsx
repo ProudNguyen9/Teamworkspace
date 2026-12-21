@@ -23,6 +23,42 @@ export function Avatar({ name, src, size = 28 }: { name: string; src?: string | 
   )
 }
 
+// ---------- Presence stack (người đang xem) ----------
+export interface PresenceUser { userId: string; displayName: string; avatarUrl?: string | null; color?: string }
+export function PresenceStack({ users, me, max = 3, size = 26 }: { users: PresenceUser[]; me?: string; max?: number; size?: number }) {
+  if (!users.length) return null
+  const sorted = [...users].sort((a, b) => Number(a.userId === me) - Number(b.userId === me))
+  const shown = sorted.length > max ? sorted.slice(0, max - 1) : sorted
+  const rest = sorted.slice(shown.length)
+  const ring = (c?: string) => ({ boxShadow: `0 0 0 2px var(--tw-bg), 0 0 0 3.5px ${c ?? 'var(--tw-border)'}` }) as React.CSSProperties
+  return (
+    <div className="group relative mr-1 flex items-center pl-1.5" role="group" aria-label={`${users.length} người đang xem`}>
+      <div className="flex items-center -space-x-1.5">
+        {shown.map(u => (
+          <span key={u.userId} className="relative rounded-full transition-transform hover:z-10 hover:-translate-y-px" style={ring(u.color)} title={u.userId === me ? `${u.displayName} (bạn)` : u.displayName}>
+            <Avatar name={u.displayName} src={u.avatarUrl} size={size} />
+          </span>
+        ))}
+        {rest.length > 0 && (
+          <span className="relative flex items-center justify-center rounded-full bg-[#24262B] font-semibold text-white select-none" style={{ width: size, height: size, fontSize: size * 0.4, ...ring() }}>+{rest.length}</span>
+        )}
+      </div>
+      <div className="pointer-events-none absolute right-0 top-full z-50 mt-2 hidden min-w-[200px] max-w-[260px] rounded-[6px] border border-app bg-surface p-1.5 shadow-lg group-hover:block">
+        <div className="px-2 pb-1 pt-0.5 text-[10px] font-semibold uppercase tracking-wide text-3">Đang xem · {users.length}</div>
+        <ul className="max-h-60 overflow-auto">
+          {sorted.slice().reverse().map(u => (
+            <li key={u.userId} className="flex items-center gap-2 rounded-[4px] px-2 py-1">
+              <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: u.color ?? '#00a57d' }} />
+              <Avatar name={u.displayName} src={u.avatarUrl} size={20} />
+              <span className="truncate text-[12px] text-1">{u.displayName}{u.userId === me && <span className="text-3"> (bạn)</span>}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  )
+}
+
 // ---------- Modal ----------
 const MODAL_SIZES = { sm: 'max-w-[420px]', md: 'max-w-[520px]', lg: 'max-w-[640px]', xl: 'max-w-[760px]' } as const
 type ModalSize = keyof typeof MODAL_SIZES
@@ -230,8 +266,8 @@ export function DateChip({ icon, placeholder, value, onChange, variant = 'ghost'
 }
 
 // ---------- Dropdown: panel render ra body, kẹp trong viewport để không tràn ở màn hẹp ----------
-export function Dropdown({ trigger, children, align = 'left', width = 220, maxHeight = 340 }: {
-  trigger: ReactNode; children: (close: () => void) => ReactNode; align?: 'left' | 'right'; width?: number; maxHeight?: number
+export function Dropdown({ trigger, children, align = 'left', width = 220, maxHeight = 340, pill }: {
+  trigger: ReactNode; children: (close: () => void) => ReactNode; align?: 'left' | 'right'; width?: number; maxHeight?: number; pill?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const trigRef = useRef<HTMLDivElement>(null)
@@ -276,7 +312,7 @@ export function Dropdown({ trigger, children, align = 'left', width = 220, maxHe
       {trigger}
       {open && createPortal(
         // click trong panel bubble qua React tree (portal) tới wrapper toggle -> stopPropagation để close() không bị mở lại
-        <div ref={panelRef} data-floating onClick={e => e.stopPropagation()} className="card anim-pop fixed z-[70] overflow-y-auto rounded-[6px] p-1.5 shadow-xl"
+        <div ref={panelRef} data-floating onClick={e => e.stopPropagation()} className={pill ? 'card anim-pop fixed z-[70] rounded-full px-2.5 py-1.5 shadow-xl' : 'card anim-pop fixed z-[70] overflow-y-auto rounded-[6px] p-1.5 shadow-xl'}
           style={{ width: `min(${width}px, calc(100vw - 16px))`, maxHeight: `min(${maxHeight}px, calc(100dvh - 16px))`, left: pos?.left ?? -9999, top: pos?.top ?? -9999 }}>
           {children(() => setOpen(false))}
         </div>,
@@ -288,7 +324,7 @@ export function Dropdown({ trigger, children, align = 'left', width = 220, maxHe
 
 // ---------- SelectChip: thay <select> gốc — chip lọc có icon, đổi màu khi đang lọc, menu có dấu tích ----------
 export type ChipOption<T extends string> = { value: T; label: string; icon?: ReactNode }
-export function SelectChip<T extends string>({ icon, label, value, options, onChange, allLabel, width = 220, title, compact, outline }: {
+export function SelectChip<T extends string>({ icon, label, value, options, onChange, allLabel, width = 220, title, compact, outline, iconOnly }: {
   icon: ReactNode; label: string; value: T; options: ChipOption<T>[]; onChange: (v: T) => void
   /** có giá trị = chip lọc: thêm lựa chọn "tất cả" (value '') và tô đỏ nhạt khi đang lọc */
   allLabel?: string; width?: number; title?: string
@@ -296,6 +332,8 @@ export function SelectChip<T extends string>({ icon, label, value, options, onCh
   compact?: boolean
   /** viền mảnh quanh chip (dùng trong form/modal) */
   outline?: boolean
+  /** chỉ hiện icon khi chưa lọc (gọn thanh công cụ); đang lọc thì hiện giá trị */
+  iconOnly?: boolean
 }) {
   const current = options.find(o => o.value === value)
   const active = !!allLabel && value !== ''
@@ -309,8 +347,8 @@ export function SelectChip<T extends string>({ icon, label, value, options, onCh
         <span className={cx('flex', active ? '' : 'text-3')}>{icon}</span>
         {active || !allLabel
           ? <>{!(compact && (active || !allLabel)) && <span className={cx(active ? 'opacity-70' : 'text-3')}>{label}:</span>}<span className="font-semibold">{current?.label ?? value}</span></>
-          : <span>{label}</span>}
-        <ChevronDown size={13} className="-mr-0.5 opacity-60" />
+          : iconOnly ? null : <span>{label}</span>}
+        {!(iconOnly && !active && !!allLabel) && <ChevronDown size={13} className="-mr-0.5 opacity-60" />}
       </button>}>
       {close => (
         <div role="listbox">
@@ -480,7 +518,7 @@ export function PriorityBadge({ value }: { value: string }) {
   }
   const [label, color] = meta[value] ?? meta.None
   if (value === 'None') return null
-  return <span className="chip" style={{ background: color + '1c', color }}><span className="h-1.5 w-1.5 rounded-full" style={{ background: color }} />{label}</span>
+  return <span className="chip whitespace-nowrap" style={{ background: color + '1c', color }}><span className="h-1.5 w-1.5 rounded-full" style={{ background: color }} />{label}</span>
 }
 
 

@@ -28,7 +28,7 @@ export function ArchivesPage() {
   }
 
   return (
-    <div className="mx-auto w-full max-w-[960px] px-4 pb-14 pt-6 sm:px-6 lg:px-8">
+    <div className="mx-auto w-full max-w-[1040px] px-4 pb-14 pt-6 sm:px-6 lg:px-8">
       <header className="border-b border-app pb-4">
         <h1 className="font-display text-[26px] font-semibold leading-tight text-1">Lưu trữ</h1>
         <p className="mt-1 text-[13px] text-2">Project đã kết thúc học kỳ hoặc tạm dừng. Dữ liệu vẫn còn nguyên, có thể mở xem hoặc khôi phục.</p>

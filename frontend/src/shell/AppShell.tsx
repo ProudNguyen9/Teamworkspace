@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import {
-  Moon, PanelLeftOpen, Bell, Check, ChevronDown, ChevronRight, HelpCircle, Keyboard, Layers, LogOut, Mail, Plus, Search, Settings, Sun, User, Users,
+  Moon, PanelLeftOpen, Bell, Check, ChevronDown, ChevronRight, Layers, LogOut, Mail, Plus, Search, Settings, Sun, User, Users, ArrowLeft,
 } from 'lucide-react'
 import { useAuth, applyTheme } from '../stores/auth'
 import { authApi } from '../api/auth'
@@ -80,6 +80,26 @@ export function AppShell() {
 
   // breadcrumb suy ra từ route — giống header ngữ cảnh của các công cụ quản lý công việc
   const crumbs = buildCrumbs(loc.pathname, current?.name ?? '', projects)
+  const isIotLab = /^\/[^/]+\/projects\/[^/]+\/iot\/?$/.test(loc.pathname)
+  const isItemDetail = /^\/[^/]+\/projects\/[^/]+\/items\/[^/]+/.test(loc.pathname)
+
+  const wsLoaded = useWorkspace(s => s.loaded)
+  const guessed = wsLoaded && !current && slug ? workspaces.find(w => w.slug === decodeURIComponent(slug).trim().toLowerCase().replace(/\s+/g, '-')) : undefined
+  useEffect(() => {
+    if (guessed) nav(loc.pathname.replace(/^\/[^/]+/, `/${guessed.slug}`) + loc.search, { replace: true })
+  }, [guessed]) // eslint-disable-line
+
+  if (wsLoaded && !current && slug && !guessed && !workspaces.some(w => w.slug === slug)) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-app">
+        <div className="flex flex-col items-center gap-3 text-center">
+          <FeedbackArt kind="empty" size={96} />
+          <span className="text-sm text-2">Không tìm thấy workspace “{decodeURIComponent(slug)}” hoặc bạn chưa là thành viên.</span>
+          <Link to="/" className="btn btn-primary btn-sm">Về trang chính</Link>
+        </div>
+      </div>
+    )
+  }
 
   if (!current && slug) {
     return (
@@ -148,21 +168,6 @@ export function AppShell() {
             {close => <NotificationPanel close={close} slug={current?.slug} />}
           </Dropdown>
           <Dropdown align="right" width={240} trigger={
-            <button className="hidden h-6 w-6 items-center justify-center rounded-[5px] text-white/85 transition-colors hover:bg-white/10 hover:text-white sm:flex" title="Trợ giúp"><HelpCircle size={16} /></button>
-          }>
-            {close => (
-              <>
-                <div className="px-2.5 pb-1 pt-1 text-[10.5px] font-semibold uppercase tracking-wider text-3">Trợ giúp</div>
-                <MenuItem icon={<Search size={15} />} label="Tìm kiếm" onClick={() => { close(); setPaletteOpen(true) }} />
-                <MenuItem icon={<Keyboard size={15} />} label="Phím tắt" onClick={() => { close(); setShortcutsOpen(true) }} />
-                <div className="mt-1 flex items-center gap-2 border-t border-app px-2.5 pb-1 pt-2 text-[11px] text-3">
-                  <img src="/dntu-logo.svg" alt="" width={14} height={14} />
-                  <span className="truncate">DNTU TeamWorkspace · ĐH Công nghệ Đồng Nai</span>
-                </div>
-              </>
-            )}
-          </Dropdown>
-          <Dropdown align="right" width={240} trigger={
             <button className="ml-1 rounded-full ring-1 ring-white/60 transition hover:ring-2 hover:ring-white" title={me?.displayName}>
               <Avatar name={me?.displayName ?? '?'} src={me?.avatarUrl} size={22} />
             </button>
@@ -200,9 +205,10 @@ export function AppShell() {
 
       {/* ===== main ===== */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {crumbs.length > 0 && (
+        {crumbs.length > 0 && !(isIotLab && !sidebarCollapsed) && (
           <div className="flex h-10 shrink-0 items-center gap-1.5 border-b border-app bg-surface px-3 sm:px-4">
             {sidebarCollapsed && current && <button className="-ml-1 flex h-7 w-7 items-center justify-center rounded text-3 transition-colors hover:bg-ink-100 hover:text-1 dark:hover:bg-ink-800" title="Hiện sidebar" onClick={toggleSidebar}><PanelLeftOpen size={16} /></button>}
+            {isItemDetail && <button className="mr-1 flex h-7 items-center gap-1 rounded px-1.5 text-[12.5px] font-medium text-2 transition-colors hover:bg-dntu-50 hover:text-dntu-700 dark:hover:bg-dntu-950" title="Quay lại trang trước" onClick={() => nav(-1)}><ArrowLeft size={14} />Quay lại</button>}
             <nav className="flex min-w-0 items-center gap-1.5 text-[13px]">
               {crumbs.map((c, i) => (
                 <span key={i} className="flex min-w-0 items-center gap-1.5">
@@ -287,9 +293,15 @@ function buildCrumbs(pathname: string, wsName: string, projects: { id: string; n
   const crumbs: Crumb[] = [{ label: wsName }]
   if (parts[1] === 'projects' && parts[2]) {
     const p = projects.find(x => x.id === parts[2])
+    if (p && parts[3] === 'items' && parts[4]) {
+      crumbs.push({ label: 'Projects', to: `/${parts[0]}/projects` })
+      crumbs.push({ label: p.name, to: `/${parts[0]}/projects/${p.id}` })
+      crumbs.push({ label: 'Chi tiết' })
+      return crumbs
+    }
     if (p) {
       crumbs.push({ label: 'Projects', to: `/${parts[0]}/projects` })
-      crumbs.push({ label: p.name, badge: p.itemCount ?? null })
+      crumbs.push({ label: p.name })
       return crumbs
     }
   }
@@ -297,7 +309,7 @@ function buildCrumbs(pathname: string, wsName: string, projects: { id: string; n
     'my-work': 'Việc của tôi', intake: 'Hộp thư đến', analytics: 'Phân tích',
     activity: 'Hoạt động', members: 'Thành viên', notifications: 'Thông báo', settings: 'Cài đặt workspace',
     projects: 'Projects', drafts: 'Nháp', stickies: 'Ghi chú', archives: 'Lưu trữ',
-    items: 'Công việc', initiatives: 'Mục tiêu', teamspaces: 'Không gian nhóm', dashboards: 'Dashboards',
+    items: 'Công việc', initiatives: 'Mục tiêu', dashboards: 'Dashboards',
   }
   if (parts[1] && names[parts[1]]) crumbs.push({ label: names[parts[1]] })
   else if (!parts[1]) crumbs.push({ label: 'Trang chủ' })

@@ -35,6 +35,8 @@ export function SketchEditor({ value, onChange, readOnly, fileName }: { value: s
   const theme = useAuth(s => s.me?.theme)
   const changeRef = useRef(onChange)
   changeRef.current = onChange
+  // các giá trị chính editor vừa phát ra — React có thể render trễ vài phím, không được setValue ngược lại làm nhảy con trỏ
+  const emitted = useRef<string[]>([])
 
   useEffect(() => {
     monaco.editor.defineTheme('dntu-dark', DNTU_DARK)
@@ -56,14 +58,18 @@ export function SketchEditor({ value, onChange, readOnly, fileName }: { value: s
       padding: { top: 10 },
     })
     ed.current = e
-    e.onDidChangeModelContent(() => changeRef.current(e.getValue()))
+    e.onDidChangeModelContent(() => {
+      const v = e.getValue()
+      emitted.current = [...emitted.current.slice(-30), v]
+      changeRef.current(v)
+    })
     return () => { e.dispose() }
   }, [theme === 'dark', theme === 'system']) // eslint-disable-line
 
   // đồng bộ khi doc đổi từ ngoài (load lần đầu / reset)
   useEffect(() => {
     const e = ed.current
-    if (e && e.getValue() !== value) e.setValue(value)
+    if (e && e.getValue() !== value && !emitted.current.includes(value)) { emitted.current = []; e.setValue(value) }
   }, [value])
 
   return <div ref={host} className="h-full w-full" />

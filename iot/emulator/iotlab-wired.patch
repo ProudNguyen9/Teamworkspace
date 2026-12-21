@@ -1,0 +1,732 @@
+diff --git a/include/hw/gpio/esp32_gpio.h b/include/hw/gpio/esp32_gpio.h
+index ce57a4b..d5f1a00 100644
+--- a/include/hw/gpio/esp32_gpio.h
++++ b/include/hw/gpio/esp32_gpio.h
+@@ -95,6 +96,30 @@ typedef struct Esp32GpioState {
+     int64_t dht_low_ns;
+     int64_t dht_t0;         /* response start timestamp (virtual clock) */
+ 
++    /* DS18B20 1-wire slave: lazy line level like DHT22; edges drive the
++     * state machine in esp32_gpio_refresh(). */
++    QEMUTimer *ds_tmr;
++    int ds_pin;             /* -1 = disabled */
++    int ds_state;           /* DS18_* */
++    int64_t ds_low_ns;      /* last falling edge of the master */
++    int64_t ds_pres_ns;     /* master released the reset pulse at */
++    int64_t ds_rd_ns;       /* read-slot start (falling edge) */
++    int ds_rd_bit;
++    uint64_t ds_acc;
++    int ds_nbits;
++    int ds_mdeg;            /* temperature, millidegree C */
++    uint8_t ds_scratch[9];
++    uint8_t ds_rom[8];
++    uint8_t ds_rxsc[3];
++    int ds_scidx;
++    int ds_txidx;
++
++    /* HX711 load cell: DOUT presented on each PD_SCK rising edge */
++    int hx_sck;             /* -1 = disabled */
++    int hx_dt;
++    int32_t hx_val;         /* 24-bit conversion value */
++    int hx_cnt;
++
+     /* Peer devices for pin-socket command routing (set by the SoC) */
+     DeviceState *adc_dev;   /* esp32.sar-adc */
+ 
+diff --git a/hw/gpio/esp32_gpio.c b/hw/gpio/esp32_gpio.c
+index dc5ee6d..aa110bb 100644
+--- a/hw/gpio/esp32_gpio.c
++++ b/hw/gpio/esp32_gpio.c
+@@ -26,6 +27,10 @@
+ #include "qemu/timer.h"
+ 
+ static int esp32_gpio_dht_level(Esp32GpioState *s);
++static void esp32_gpio_refresh(Esp32GpioState *s);
++static int esp32_gpio_ds18_level(Esp32GpioState *s);
++static void esp32_gpio_ds18_edge(Esp32GpioState *s, int dir, int64_t now);
++static void esp32_gpio_hx_edge(Esp32GpioState *s, int dir);
+ 
+ /* Effective output level of a pin = (out & enable) for driven pins */
+ static uint64_t esp32_gpio_effective(Esp32GpioState *s)
+@@ -38,7 +41,14 @@ static uint64_t esp32_gpio_input(Esp32GpioState *s)
+         uint64_t b = 1ULL << s->dht_pin;
+         int lvl = s->dht_step >= 0 ? esp32_gpio_dht_level(s) : 1;
+         in = (in & ~b) | ((uint64_t)lvl << s->dht_pin);
+     }
++    /* DS18B20: open-drain slave — when the guest does not drive, the line
++     * level is the sensor's lazy state (pull-up / presence / read slots). */
++    if (s->ds_pin >= 0 &&
++        !((s->gpio_enable >> s->ds_pin) & 1)) {
++        uint64_t b = 1ULL << s->ds_pin;
++        in = (in & ~b) | ((uint64_t)esp32_gpio_ds18_level(s) << s->ds_pin);
++    }
+     return in;
+ }
+ 
+@@ -74,6 +83,224 @@ static int esp32_gpio_dht_level(Esp32GpioState *s)
+     return 1;
+ }
+ 
++/* ======================= DNTU wired-protocol slaves =======================
++ * Slaves that must answer with microsecond timing live inside QEMU so the
++ * guest sees protocol-accurate pulse widths regardless of frontend latency.
++ * Like the DHT22 model, levels are derived lazily from the virtual clock.
++ */
++
++/* ---- DS18B20 1-wire ---- */
++#define DS18_IDLE  0
++#define DS18_PRES  1      /* presence pulse window after reset */
++#define DS18_ROM   2      /* receiving rom command byte */
++#define DS18_ROM64 3      /* receiving 64-bit rom code (MATCH ROM) */
++#define DS18_FUNC  4      /* receiving function command byte */
++#define DS18_RXSC  5      /* receiving TH/TL/CFG (WRITE SCRATCHPAD) */
++#define DS18_TX    6      /* transmitting scratchpad */
++#define DS18_TXROM 7      /* transmitting rom code (READ ROM) */
++#define DS18_POLL  8      /* conversion poll: read slots answer 1 */
++
++static uint8_t esp32_gpio_ds18_crc8(const uint8_t *data, int len)
++{
++    uint8_t crc = 0;
++
++    for (int i = 0; i < len; i++) {
++        uint8_t b = data[i];
++        for (int j = 0; j < 8; j++) {
++            uint8_t mix = (crc ^ b) & 1;
++            crc >>= 1;
++            if (mix) {
++                crc ^= 0x8c;
++            }
++            b >>= 1;
++        }
++    }
++    return crc;
++}
++
++static int esp32_gpio_ds18_txbit(Esp32GpioState *s)
++{
++    int idx = s->ds_txidx;
++
++    if (s->ds_state == DS18_TX) {
++        if (idx >= 72) {
++            s->ds_state = DS18_IDLE;
++            return 1;
++        }
++        return (s->ds_scratch[idx >> 3] >> (idx & 7)) & 1;
++    }
++    if (s->ds_state == DS18_TXROM) {
++        if (idx >= 64) {
++            s->ds_state = DS18_IDLE;
++            return 1;
++        }
++        return (s->ds_rom[idx >> 3] >> (idx & 7)) & 1;
++    }
++    return 1;                 /* POLL / stray slot: bus released (bit 1) */
++}
++
++static int esp32_gpio_ds18_level(Esp32GpioState *s)
++{
++    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++
++    if (s->ds_state == DS18_PRES) {
++        int64_t el = now - s->ds_pres_ns;
++        if (el < 30000) {
++            return 1;         /* sensor waits ~30us before answering */
++        }
++        if (el < 160000) {
++            return 0;         /* presence pulse: 130us low */
++        }
++        s->ds_state = DS18_ROM;
++        return 1;
++    }
++    if (s->ds_rd_ns >= 0) {
++        int64_t el = now - s->ds_rd_ns;
++        if (!s->ds_rd_bit && el < 60000) {
++            return 0;         /* hold the slot low for a 0 bit */
++        }
++        if (el > 120000) {
++            s->ds_rd_ns = -1;
++        }
++    }
++    return 1;
++}
++
++static void esp32_gpio_ds18_rom(Esp32GpioState *s, uint8_t cmd)
++{
++    s->ds_acc = 0;
++    s->ds_nbits = 0;
++    switch (cmd) {
++    case 0xcc: s->ds_state = DS18_FUNC; break;           /* SKIP ROM */
++    case 0x55: s->ds_state = DS18_ROM64; break;          /* MATCH ROM */
++    case 0x33: s->ds_state = DS18_TXROM; s->ds_txidx = 0; break;
++    default:   s->ds_state = DS18_IDLE; break;
++    }
++}
++
++static void esp32_gpio_ds18_func(Esp32GpioState *s, uint8_t cmd)
++{
++    s->ds_acc = 0;
++    s->ds_nbits = 0;
++    switch (cmd) {
++    case 0x44: {                                        /* CONVERT T */
++        int16_t raw = (int16_t)((int64_t)s->ds_mdeg * 16 / 1000);
++        s->ds_scratch[0] = (uint8_t)raw;
++        s->ds_scratch[1] = (uint8_t)(raw >> 8);
++        s->ds_scratch[8] = esp32_gpio_ds18_crc8(s->ds_scratch, 8);
++        s->ds_state = DS18_POLL;
++        break;
++    }
++    case 0xbe:                                          /* READ SCRATCHPAD */
++        s->ds_scratch[8] = esp32_gpio_ds18_crc8(s->ds_scratch, 8);
++        s->ds_state = DS18_TX;
++        s->ds_txidx = 0;
++        break;
++    case 0x4e:                                          /* WRITE SCRATCHPAD */
++        s->ds_state = DS18_RXSC;
++        s->ds_scidx = 0;
++        break;
++    case 0x48:                                          /* COPY SCRATCHPAD */
++        memcpy(&s->ds_scratch[2], s->ds_rxsc, 3);
++        s->ds_state = DS18_IDLE;
++        break;
++    default:
++        s->ds_state = DS18_IDLE;
++        break;
++    }
++}
++
++/* Resolved-input edge on the 1-wire pin.  Only edges produced while the
++ * guest drives the pin count — slave-generated transitions (presence /
++ * read-slot-0 holds) are ignored. */
++static void esp32_gpio_ds18_edge(Esp32GpioState *s, int dir, int64_t now)
++{
++    if (!dir) {
++        if (!((s->gpio_enable >> s->ds_pin) & 1)) {
++            return;                 /* our own drive, not the master */
++        }
++        s->ds_low_ns = now;
++        if (s->ds_state == DS18_TX || s->ds_state == DS18_TXROM ||
++            s->ds_state == DS18_POLL) {
++            s->ds_rd_ns = now;
++            s->ds_rd_bit = esp32_gpio_ds18_txbit(s);
++            s->ds_txidx++;
++        }
++        return;
++    }
++    if (s->ds_low_ns < 0) {
++        return;
++    }
++    int64_t low = now - s->ds_low_ns;
++    s->ds_low_ns = -1;
++    if (low >= 300000) {             /* reset pulse (spec >= 480us) */
++        s->ds_state = DS18_PRES;
++        s->ds_pres_ns = now;
++        s->ds_acc = 0;
++        s->ds_nbits = 0;
++        s->ds_rd_ns = -1;
++        timer_mod(s->ds_tmr, now + 30000);
++        return;
++    }
++    if (s->ds_state == DS18_ROM64) {
++        s->ds_acc |= (uint64_t)(low < 30000) << (s->ds_nbits & 63);
++        s->ds_nbits++;
++        if (s->ds_nbits == 64) {
++            s->ds_state = DS18_FUNC;
++            s->ds_nbits = 0;
++            s->ds_acc = 0;
++        }
++        return;
++    }
++    if (s->ds_state == DS18_ROM || s->ds_state == DS18_FUNC ||
++        s->ds_state == DS18_RXSC) {
++        s->ds_acc |= (uint64_t)(low < 30000) << (s->ds_nbits & 7);
++        s->ds_nbits++;
++        if ((s->ds_nbits & 7) == 0) {
++            uint8_t b = s->ds_acc & 0xff;
++            s->ds_acc = 0;
++            if (s->ds_state == DS18_ROM) {
++                esp32_gpio_ds18_rom(s, b);
++            } else if (s->ds_state == DS18_FUNC) {
++                esp32_gpio_ds18_func(s, b);
++            } else {
++                if (s->ds_scidx < 3) {
++                    s->ds_rxsc[s->ds_scidx++] = b;
++                }
++                if (s->ds_scidx == 3) {
++                    s->ds_state = DS18_IDLE;
++                    s->ds_nbits = 0;
++                }
++            }
++        }
++    }
++}
++
++static void esp32_gpio_ds18_cb(void *opaque)
++{
++    Esp32GpioState *s = ESP32_GPIO(opaque);
++
++    esp32_gpio_refresh(s);
++    if (s->ds_state == DS18_PRES ||
++        (s->ds_rd_ns >= 0 && s->ds_state != DS18_IDLE)) {
++        timer_mod(s->ds_tmr, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + 50000);
++    }
++}
++
++/* ---- HX711: DOUT changes on each PD_SCK rising edge ---- */
++static void esp32_gpio_hx_edge(Esp32GpioState *s, int dir)
++{
++    if (!dir || !((s->gpio_enable >> s->hx_sck) & 1)) {
++        return;                        /* only master-driven rising edges */
++    }
++    s->hx_cnt++;
++    int lvl = s->hx_cnt <= 24 ? (s->hx_val >> (24 - s->hx_cnt)) & 1 : 0;
++    uint64_t b = 1ULL << s->hx_dt;
++    s->gpio_ext_set |= b;
++    s->gpio_ext = (s->gpio_ext & ~b) | ((uint64_t)lvl << s->hx_dt);
++    esp32_gpio_refresh(s);             /* emit the DOUT transition now */
++}
++
+ /* Live interrupt status: latched edges OR active level-type sources (INT_ENA-gated) */
+ static uint64_t esp32_gpio_int_effective(Esp32GpioState *s)
+ {
+@@ -139,8 +288,14 @@ static void esp32_gpio_refresh(Esp32GpioState *s)
+                 s->dht_low_ns = -1;
+                 s->gpio_ext_set |= 1ULL << s->dht_pin;
+                 timer_mod(s->dht_tmr, now + 50000);
+             }
+         }
++        if (pin == s->ds_pin && s->ds_pin >= 0) {
++            esp32_gpio_ds18_edge(s, dir, now);
++        }
++        if (pin == s->hx_sck && s->hx_sck >= 0) {
++            esp32_gpio_hx_edge(s, dir);
++        }
+         if (!((s->gpio_enable >> pin) & 1) &&
+             qemu_chr_fe_backend_connected(&s->pin_chr)) {
+             qemu_chr_fe_printf(&s->pin_chr, "ipin %d %d\n", pin, dir);
+@@ -262,8 +417,10 @@ static void esp32_gpio_emit_changes(Esp32GpioState *s, uint64_t before, uint64_t
+ 
+     if (diff && qemu_chr_fe_backend_connected(&s->pin_chr)) {
+         while (diff) {
+             int pin = ctz64(diff);
+-            qemu_chr_fe_printf(&s->pin_chr, "pin %d %d\n", pin, (int)((after >> pin) & 1));
++            qemu_chr_fe_printf(&s->pin_chr, "pin %d %d %lld\n", pin,
++                               (int)((after >> pin) & 1),
++                               (long long)qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
+             diff &= diff - 1;
+         }
+     }
+@@ -341,5 +498,39 @@ static void esp32_gpio_pin_command(Esp32GpioState *s, const char *line)
+         } else if (!strncmp(line, "rfid ", 5)) {
+             dntu_spi_command(s, line);
++        } else if (sscanf(line, "ds18 %d %d", &pin, &t10) == 2) {
++            /* ds18 <pin> <millidegree_c> — arm a DS18B20 on the pin */
++            if (pin >= 0 && pin < s->num_gpios) {
++                int16_t raw = (int16_t)((int64_t)t10 * 16 / 1000);
++                s->ds_pin = pin;
++                s->ds_mdeg = t10;
++                s->ds_state = DS18_IDLE;
++                s->ds_low_ns = -1;
++                s->ds_rd_ns = -1;
++                s->ds_nbits = 0;
++                s->ds_acc = 0;
++                s->ds_scratch[0] = (uint8_t)raw;
++                s->ds_scratch[1] = (uint8_t)(raw >> 8);
++                s->ds_scratch[8] = esp32_gpio_ds18_crc8(s->ds_scratch, 8);
++                s->ds_rom[0] = 0x28;        /* DS18B20 family code */
++                s->ds_rom[7] = esp32_gpio_ds18_crc8(s->ds_rom, 7);
++                s->gpio_ext_set |= 1ULL << pin;
++                esp32_gpio_refresh(s);
++                qemu_chr_fe_printf(&s->pin_chr, "ds18 %d %d\n", pin, t10);
++            }
++        } else if (sscanf(line, "hx711 %d %d %d", &pin, &h10, &t10) == 3) {
++            /* hx711 <sck> <dout> <grams> — arm an HX711 load cell */
++            if (pin >= 0 && pin < s->num_gpios &&
++                h10 >= 0 && h10 < s->num_gpios) {
++                s->hx_sck = pin;
++                s->hx_dt = h10;
++                s->hx_cnt = 0;
++                s->hx_val = (int32_t)((int64_t)t10 * 838860 / 1000000);
++                s->gpio_ext_set |= 1ULL << h10;
++                s->gpio_ext &= ~(1ULL << h10);   /* DOUT low = data ready */
++                esp32_gpio_refresh(s);
++                qemu_chr_fe_printf(&s->pin_chr, "hx711 %d %d %d\n",
++                                   pin, h10, t10);
++            }
+         } else if (sscanf(line, "ir %d %x", &pin, &ircode) == 2) {
+             /* ir <pin> <code_hex> — phát khung NEC trên chân đầu thu */
+             if (pin >= 0 && pin < s->num_gpios) {
+@@ -592,6 +779,13 @@ static void esp32_gpio_reset_hold(Object *obj, ResetType type)
+     s->dht_step = -1;
+     s->dht_low_ns = -1;
+     timer_del(s->dht_tmr);
++    s->ds_pin = -1;
++    s->ds_state = DS18_IDLE;
++    s->ds_low_ns = -1;
++    s->ds_rd_ns = -1;
++    timer_del(s->ds_tmr);
++    s->hx_sck = -1;
++    s->hx_cnt = 0;
+     for (int i = 0; i < ESP_GPIO_MAX_PINS; i++) {
+         qemu_set_irq(s->pin_out[i], 0);
+     }
+@@ -620,5 +814,9 @@ static void esp32_gpio_realize(DeviceState *dev, Error **errp)
+     s->dht_pin = -1;
+     s->dht_step = -1;
+     s->dht_tmr = timer_new_ns(QEMU_CLOCK_VIRTUAL, esp32_gpio_dht_cb, s);
++    s->ds_pin = -1;
++    s->ds_state = DS18_IDLE;
++    s->ds_tmr = timer_new_ns(QEMU_CLOCK_VIRTUAL, esp32_gpio_ds18_cb, s);
++    s->hx_sck = -1;
+ }
+ 
+diff --git a/include/hw/ssi/dntu_spi_slaves.h b/include/hw/ssi/dntu_spi_slaves.h
+index 37758c2..0a1b2c3 100644
+--- a/include/hw/ssi/dntu_spi_slaves.h
++++ b/include/hw/ssi/dntu_spi_slaves.h
+@@ -12,5 +13,7 @@
+ #define TYPE_DNTU_MAX7219 "dntu.max7219"
+ #define TYPE_DNTU_RC522   "dntu.rc522"
++#define TYPE_DNTU_PCD8544 "dntu.pcd8544"
++#define TYPE_DNTU_ST7735  "dntu.st7735"
+ 
+ /* Handle a pin-socket command routed to SPI slaves ("rfid ...") */
+ void dntu_spi_command(Esp32GpioState *evbus, const char *line);
+diff --git a/hw/ssi/dntu_spi_slaves.c b/hw/ssi/dntu_spi_slaves.c
+index b2ecac6..4a2c1d9 100644
+--- a/hw/ssi/dntu_spi_slaves.c
++++ b/hw/ssi/dntu_spi_slaves.c
+@@ -396,10 +397,306 @@ static const TypeInfo dntu_rc522_info = {
+     .class_init = rc522_class_init,
+ };
+ 
++/* ================= dntu.pcd8544 =================
++ * Nokia 5110 display: 84x48 pixels, 6 banks of 84 column bytes.
++ * D/C gpio-in selects command vs data.  Emits "pcd <id> <hex>" per frame. */
++#define PCD8544_FB 504
++
++struct DntuPcd8544State {
++    SSIPeripheral parent_obj;
++    Esp32GpioState *evbus;
++    int id;
++    bool cs;
++    int dc;
++    int func;
++    int x, y;
++    uint8_t fb[PCD8544_FB];
++    bool dirty;
++};
++OBJECT_DECLARE_SIMPLE_TYPE(DntuPcd8544State, DNTU_PCD8544)
++
++static void pcd8544_emit(DntuPcd8544State *s)
++{
++    if (!s->evbus ||
++        !qemu_chr_fe_backend_connected(&s->evbus->pin_chr)) {
++        return;
++    }
++    char *line = g_malloc(PCD8544_FB * 2 + 32);
++    int n = snprintf(line, 24, "pcd %d ", s->id);
++    for (int i = 0; i < PCD8544_FB; i++) {
++        n += snprintf(line + n, 3, "%02x", s->fb[i]);
++    }
++    line[n++] = '\n';
++    qemu_chr_fe_write_all(&s->evbus->pin_chr, (uint8_t *)line, n);
++    g_free(line);
++}
++
++static void pcd8544_cs(void *opaque, int n, int level)
++{
++    DntuPcd8544State *s = DNTU_PCD8544(opaque);
++
++    s->cs = !level;
++    if (!s->cs && s->dirty) {
++        s->dirty = false;
++        pcd8544_emit(s);
++    }
++}
++
++static void pcd8544_dc(void *opaque, int n, int level)
++{
++    DNTU_PCD8544(opaque)->dc = level;
++}
++
++static uint32_t pcd8544_transfer(SSIPeripheral *dev, uint32_t val)
++{
++    DntuPcd8544State *s = DNTU_PCD8544(dev);
++    uint8_t b = val & 0xff;
++
++    if (!s->cs) {
++        return 0;
++    }
++    if (!s->dc) {
++        if ((b & 0xfc) == 0x20) {
++            s->func = b;                    /* function set (H/V bits) */
++        } else if (!(s->func & 1)) {
++            /* basic instruction set only (H=0); extended cmds (Vop/bias/TC)
++             * are ignored — they must not corrupt X/Y addressing. */
++            if ((b & 0xc0) == 0x40) {
++                s->y = b & 0x07;            /* Y address 0..5 */
++            } else if (b & 0x80) {
++                s->x = b & 0x7f;            /* X address 0..83 */
++            }
++        }
++        return 0;
++    }
++    if (s->x < 84 && s->y < 6) {
++        s->fb[s->y * 84 + s->x] = b;
++    }
++    s->dirty = true;
++    if (s->func & 2) {                      /* V=1: vertical addressing */
++        s->y = (s->y + 1) % 6;
++        if (!s->y) {
++            s->x++;
++        }
++    } else if (++s->x >= 84) {
++        s->x = 0;
++        s->y = (s->y + 1) % 6;
++    }
++    return 0;
++}
++
++static void pcd8544_init(Object *obj)
++{
++    DntuPcd8544State *s = DNTU_PCD8544(obj);
++
++    qdev_init_gpio_in_named(DEVICE(obj), pcd8544_cs, SSI_GPIO_CS, 1);
++    qdev_init_gpio_in_named(DEVICE(obj), pcd8544_dc, "dc", 1);
++    s->func = 0x20;
++}
++
++static Property pcd8544_properties[] = {
++    DEFINE_PROP_LINK("evbus", DntuPcd8544State, evbus,
++                     TYPE_ESP32_GPIO, Esp32GpioState *),
++    DEFINE_PROP_INT32("id", DntuPcd8544State, id, 0),
++    DEFINE_PROP_END_OF_LIST(),
++};
++
++static void pcd8544_realize(SSIPeripheral *dev, Error **errp)
++{
++}
++
++static void pcd8544_class_init(ObjectClass *klass, void *data)
++{
++    SSIPeripheralClass *k = SSI_PERIPHERAL_CLASS(klass);
++    DeviceClass *dc = DEVICE_CLASS(klass);
++
++    k->transfer_raw = pcd8544_transfer;
++    k->realize = pcd8544_realize;
++    device_class_set_props(dc, pcd8544_properties);
++}
++
++static const TypeInfo dntu_pcd8544_info = {
++    .name = TYPE_DNTU_PCD8544,
++    .parent = TYPE_SSI_PERIPHERAL,
++    .instance_size = sizeof(DntuPcd8544State),
++    .instance_init = pcd8544_init,
++    .class_init = pcd8544_class_init,
++};
++
++/* ================= dntu.st7735 / dntu.ili9341 =================
++ * RGB565 SPI TFT.  Same init register family (CASET/RASET/RAMWR); the two
++ * type names only differ in panel geometry (128x160 vs 240x320).
++ * D/C gpio-in; window via CASET/RASET.  Emits "tft <id> <hex>" per frame. */
++struct DntuSt7735State {
++    SSIPeripheral parent_obj;
++    Esp32GpioState *evbus;
++    int id;
++    bool cs;
++    int dc;
++    int w, h;
++    uint8_t *fb;
++    int xs, ys, xe, ye, cx, cy;
++    uint8_t cmd, pxhi;
++    int pxn;
++    bool in_ramwr, dirty;
++};
++OBJECT_DECLARE_SIMPLE_TYPE(DntuSt7735State, DNTU_ST7735)
++
++static void st7735_emit(DntuSt7735State *s)
++{
++    if (!s->evbus ||
++        !qemu_chr_fe_backend_connected(&s->evbus->pin_chr)) {
++        return;
++    }
++    int total = s->w * s->h * 4 + 32;
++    char *line = g_malloc(total);
++    int n = snprintf(line, 24, "tft %d ", s->id);
++    for (int i = 0; i < s->w * s->h * 2; i++) {
++        n += snprintf(line + n, 3, "%02x", s->fb[i]);
++    }
++    line[n++] = '\n';
++    qemu_chr_fe_write_all(&s->evbus->pin_chr, (uint8_t *)line, n);
++    g_free(line);
++}
++
++static void st7735_cs(void *opaque, int n, int level)
++{
++    DntuSt7735State *s = DNTU_ST7735(opaque);
++
++    s->cs = !level;
++    if (!s->cs && s->dirty) {
++        s->dirty = false;
++        st7735_emit(s);
++    }
++}
++
++static void st7735_dc(void *opaque, int n, int level)
++{
++    DntuSt7735State *s = DNTU_ST7735(opaque);
++
++    s->dc = level;
++    s->pxn = 0;
++}
++
++static uint32_t st7735_transfer(SSIPeripheral *dev, uint32_t val)
++{
++    DntuSt7735State *s = DNTU_ST7735(dev);
++    uint8_t b = val & 0xff;
++
++    if (!s->cs) {
++        return 0;
++    }
++    if (!s->dc) {                            /* command byte */
++        s->cmd = b;
++        s->in_ramwr = (b == 0x2c);
++        if (s->in_ramwr) {
++            s->cx = s->xs;
++            s->cy = s->ys;
++            s->pxn = 0;
++        }
++        return 0;
++    }
++    if (s->in_ramwr) {                       /* pixel stream, 16-bit RGB565 */
++        if (s->pxn == 0) {
++            s->pxhi = b;
++            s->pxn = 1;
++        } else {
++            s->pxn = 0;
++            if (s->cx < s->w && s->cy < s->h) {
++                int off = (s->cy * s->w + s->cx) * 2;
++                s->fb[off] = s->pxhi;
++                s->fb[off + 1] = b;
++                s->dirty = true;
++            }
++            if (++s->cx > s->xe) {
++                s->cx = s->xs;
++                if (++s->cy > s->ye) {
++                    s->cy = s->ys;
++                }
++            }
++        }
++        return 0;
++    }
++    switch (s->cmd) {                        /* command parameter bytes */
++    case 0x2a:                               /* CASET: xs xe (16-bit each) */
++        if (s->pxn < 2) s->xs = (s->xs << 8) | b;
++        else s->xe = (s->xe << 8) | b;
++        if (++s->pxn == 4) { s->pxn = 0; s->cx = s->xs; }
++        break;
++    case 0x2b:                               /* RASET: ys ye */
++        if (s->pxn < 2) s->ys = (s->ys << 8) | b;
++        else s->ye = (s->ye << 8) | b;
++        if (++s->pxn == 4) { s->pxn = 0; s->cy = s->ys; }
++        break;
++    default:
++        break;                               /* other params ignored */
++    }
++    return 0;
++}
++
++static void st7735_init(Object *obj)
++{
++    DntuSt7735State *s = DNTU_ST7735(obj);
++    const char *tn = object_get_typename(obj);
++
++    /* same register family; only panel geometry differs */
++    if (strstr(tn, "ili9341")) {
++        s->w = 240;
++        s->h = 320;
++    } else {
++        s->w = 128;
++        s->h = 160;
++    }
++    s->fb = g_malloc0(s->w * s->h * 2);
++    qdev_init_gpio_in_named(DEVICE(obj), st7735_cs, SSI_GPIO_CS, 1);
++    qdev_init_gpio_in_named(DEVICE(obj), st7735_dc, "dc", 1);
++    s->xe = s->w - 1;
++    s->ye = s->h - 1;
++}
++
++static Property st7735_properties[] = {
++    DEFINE_PROP_LINK("evbus", DntuSt7735State, evbus,
++                     TYPE_ESP32_GPIO, Esp32GpioState *),
++    DEFINE_PROP_INT32("id", DntuSt7735State, id, 0),
++    DEFINE_PROP_END_OF_LIST(),
++};
++
++static void st7735_realize(SSIPeripheral *dev, Error **errp)
++{
++}
++
++static void st7735_class_init(ObjectClass *klass, void *data)
++{
++    SSIPeripheralClass *k = SSI_PERIPHERAL_CLASS(klass);
++    DeviceClass *dc = DEVICE_CLASS(klass);
++
++    k->transfer_raw = st7735_transfer;
++    k->realize = st7735_realize;
++    device_class_set_props(dc, st7735_properties);
++}
++
++static const TypeInfo dntu_st7735_info = {
++    .name = TYPE_DNTU_ST7735,
++    .parent = TYPE_SSI_PERIPHERAL,
++    .instance_size = sizeof(DntuSt7735State),
++    .instance_init = st7735_init,
++    .class_init = st7735_class_init,
++};
++
++#define TYPE_DNTU_ILI9341 "dntu.ili9341"
++/* child of dntu.st7735 — same class/instance init; dims chosen by typename */
++static const TypeInfo dntu_ili9341_info = {
++    .name = TYPE_DNTU_ILI9341,
++    .parent = TYPE_DNTU_ST7735,
++};
++
+ static void dntu_spi_register_types(void)
+ {
+     type_register_static(&dntu_max7219_info);
+     type_register_static(&dntu_rc522_info);
++    type_register_static(&dntu_pcd8544_info);
++    type_register_static(&dntu_st7735_info);
++    type_register_static(&dntu_ili9341_info);
+ }
+ 
+ type_init(dntu_spi_register_types)
+diff --git a/hw/xtensa/esp32.c b/hw/xtensa/esp32.c
+index a36d1a2..c10a1b2 100644
+--- a/hw/xtensa/esp32.c
++++ b/hw/xtensa/esp32.c
+@@ -514,8 +515,8 @@ static void esp32_soc_realize(DeviceState *dev, Error **errp)
+         char **tok = g_strsplit(s->spidev, ";", 0);
+         for (int k = 0; tok[k]; k++) {
+             char type[64];
+-            int bus, cs, irqn = -1;
+-            int n = sscanf(tok[k], "%63[^:]:%d:%d:%d", type, &bus, &cs, &irqn);
++            int bus, cs, irqn = -1, dcgpio = -1;
++            int n = sscanf(tok[k], "%63[^:]:%d:%d:%d:%d", type, &bus, &cs, &irqn, &dcgpio);
+             if (n < 3 || bus < 0 || bus >= ESP32_SPI_COUNT) {
+                 continue;
+             }
+@@ -532,6 +538,11 @@ static void esp32_soc_realize(DeviceState *dev, Error **errp)
+             if (n == 4 && irqn >= 0) {
+                 qdev_connect_gpio_out_named(d, "irq", 0,
+                     qdev_get_gpio_in_named(DEVICE(&s->gpio), "devin", irqn));
+             }
++            if (n == 5 && dcgpio >= 0) {
++                /* display D/C pin: board gpio drives the slave's "dc" line */
++                qdev_connect_gpio_out_named(DEVICE(&s->gpio), "pin", dcgpio,
++                    qdev_get_gpio_in_named(d, "dc", 0));
++            }
+         }
+         g_strfreev(tok);
+     }

@@ -12,7 +12,8 @@ namespace TeamWorkspace.Modules.Work;
 
 public sealed record WsItemDto(Guid Id, int Sequence, string Key, string Title, Guid ProjectId, string ProjectName, string ProjectColor,
     string StateName, string StateColor, string StateGroup, string? KindName, string Priority,
-    DateOnly? StartDate, DateOnly? DueDate, bool IsDraft, List<ItemUser> Assignees, DateTimeOffset UpdatedAt);
+    DateOnly? StartDate, DateOnly? DueDate, bool IsDraft, List<ItemUser> Assignees, DateTimeOffset UpdatedAt,
+    DateTimeOffset CreatedAt = default, DateTimeOffset? CompletedAt = null);
 public sealed record WorkspaceViewRequest(string? Name = null, string? FiltersJson = null, string? DisplayJson = null, bool? IsShared = null);
 
 public sealed partial class WorkModule
@@ -173,7 +174,7 @@ public sealed partial class WorkModule
                 i.KindId is not null && kinds.TryGetValue(i.KindId.Value, out var k) ? k.Name : null,
                 i.Priority.ToString(), i.StartDate, i.DueDate, i.IsDraft,
                 assignees.Where(a => a.ItemId == i.Id && users.ContainsKey(a.UserId)).Select(a => new ItemUser(a.UserId, users[a.UserId].DisplayName, users[a.UserId].AvatarUrl)).ToList(),
-                i.UpdatedAt);
+                i.UpdatedAt, i.CreatedAt, i.CompletedAt);
         }).ToList();
     }
 }

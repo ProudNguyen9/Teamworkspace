@@ -35,8 +35,6 @@ builder.Services.AddSingleton<IConnectionMultiplexer>(_ =>
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(o =>
     {
-        var sp = builder.Services.BuildServiceProvider();
-        o.TokenValidationParameters = sp.GetRequiredService<TokenService>().ValidationParameters();
         // SignalR websocket không gửi được header — nhận token qua query string cho /hubs
         o.Events = new Microsoft.AspNetCore.Authentication.JwtBearer.JwtBearerEvents
         {
@@ -49,6 +47,8 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             },
         };
     });
+builder.Services.AddOptions<Microsoft.AspNetCore.Authentication.JwtBearer.JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
+    .Configure<TokenService>((o, ts) => o.TokenValidationParameters = ts.ValidationParameters());
 builder.Services.AddAuthorization();
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.NumberHandling = JsonNumberHandling.Strict);
 builder.Services.AddOpenApi();

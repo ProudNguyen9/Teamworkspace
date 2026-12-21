@@ -1,0 +1,33 @@
+stages: [build, test]
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+backend:
+  stage: build
+  image: mcr.microsoft.com/dotnet/sdk:10.0
+  script:
+    - cd backend
+    - dotnet restore
+    - dotnet build --no-restore -c Release
+    # Test tích hợp cần SQL Server LocalDB (Windows) nên CI chỉ chạy nhóm unit test không cần database.
+    - dotnet test tests/TeamWorkspace.Tests --no-build -c Release --filter "FullyQualifiedName~UnitTests"
+  cache:
+    key: nuget
+    paths: [.nuget/]
+  variables:
+    NUGET_PACKAGES: $CI_PROJECT_DIR/.nuget
+
+frontend:
+  stage: build
+  image: node:22
+  script:
+    - cd frontend
+    - npm ci
+    - npm run build
+  cache:
+    key:
+      files: [frontend/package-lock.json]
+    paths: [frontend/node_modules/]

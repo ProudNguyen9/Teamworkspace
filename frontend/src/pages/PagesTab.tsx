@@ -3,7 +3,7 @@ import { tw } from '../api'
 import { useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { ChevronLeft, FileText, History, Link2, Lock, LockOpen, Plus, Share2, Star, Trash2 } from 'lucide-react'
-import { Avatar, Drawer, Dropdown, EmptyState, MenuItem, toast, cx } from '../components/ui'
+import { Avatar, PresenceStack, Drawer, Dropdown, EmptyState, MenuItem, toast, cx } from '../components/ui'
 import { timeAgo } from '../lib/utils'
 import type { PageMeta } from '../lib/types'
 import { useAuth } from '../stores/auth'
@@ -58,7 +58,7 @@ export function PagesTab({ slug, pid }: { slug: string; pid: string }) {
         {tree.map(({ page: p, depth }) => (
           <div key={p.id} className="group relative" style={{ paddingLeft: depth * 14 }}>
             <button onClick={() => setActiveId(p.id)}
-              className={cx('nav-item w-full', activeId === p.id && 'active')}>
+              className={cx('nav-item w-full justify-start text-left', activeId === p.id && 'active')}>
               <FileText size={14} className="shrink-0" /><span className="min-w-0 flex-1 truncate">{p.title}</span>
             </button>
             <button title="Thêm trang con" onClick={() => create(p.id)}
@@ -118,8 +118,8 @@ function PageEditor({ slug, pid, pageId, onDeleted }: { slug: string; pid: strin
   }
 
   return (
-    <div className="mx-auto max-w-3xl px-4 py-6 sm:px-8">
-      <div className="flex items-center gap-2">
+    <div className={editing ? '' : 'mx-auto max-w-3xl px-4 py-6 sm:px-8'}>
+      <div className={cx('flex items-center gap-2', editing && 'px-4 pb-2 pt-5 sm:px-8')}>
         <input className="no-focus-ring flex-1 bg-transparent font-display text-2xl font-bold text-1 outline-none disabled:opacity-60" defaultValue={page.title} key={page.id + page.title}
           disabled={page.isLocked}
           onBlur={e => saveTitle(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
@@ -143,18 +143,22 @@ function PageEditor({ slug, pid, pageId, onDeleted }: { slug: string; pid: strin
           <Trash2 size={15} />
         </button>
       </div>
-      <div className="mb-3 flex items-center gap-2 text-[11px] text-3">
-        <span>Cập nhật {timeAgo(page.updatedAt)}{page.isLocked ? ' · Đã khóa (chỉ đọc)' : ''}</span>
+      <div className={cx('mb-3 flex items-center gap-2 text-[11px] text-3', editing && 'px-4 sm:px-8')}>
+        <span>Cập nhật {timeAgo(page.updatedAt)}</span>
         {activeEditor && <span className="rounded-full bg-mint-500/10 px-2 py-0.5 text-[10px] font-semibold text-mint-700 dark:text-mint-300">{activeEditor} đang soạn trực tiếp</span>}
         {presence.length > 0 && (
-          <span className="ml-auto flex items-center gap-1.5 rounded-full border border-app px-2 py-0.5">
-            <span className="flex -space-x-1">{presence.slice(0, 4).map(u => <Avatar key={u.userId} name={u.displayName} src={u.avatarUrl} size={16} />)}</span>
-            <span className="text-[10px] font-medium text-2">{presence.length} đang xem</span>
-          </span>
+          <span className="ml-auto"><PresenceStack users={presence} me={me?.id} size={22} /></span>
         )}
       </div>
+      {page.isLocked && (
+        <div className="mb-3 flex items-center gap-3 rounded-md border border-dntu-200 bg-dntu-50 px-3 py-2 text-[13px] text-dntu-700 dark:border-dntu-800 dark:bg-dntu-950 dark:text-dntu-200">
+          <Lock size={14} className="shrink-0" />
+          <span className="min-w-0 flex-1">Trang đang khóa, chỉ đọc. Mở khóa để chỉnh sửa nội dung.</span>
+          <button className="btn btn-outline btn-sm shrink-0 bg-surface" onClick={async () => { await tw.patchApiV1WorkspacesSlugProjectsPidPagesPgid(slug, pid, pageId, { isLocked: false }); refetch(); toast.ok('Đã mở khóa, bấm vào nội dung để soạn.') }}><LockOpen size={13} /> Mở khóa</button>
+        </div>
+      )}
       {!editing ? (
-        <div className={cx('rich-text min-h-40 rounded-lg text-2', !page.isLocked && 'cursor-text')} onClick={() => { if (!page.isLocked) setEditing(true) }}
+        <div className={cx('rich-text min-h-40 rounded-lg text-2', !page.isLocked && 'cursor-text')} onClick={() => { if (page.isLocked) toast.err('Trang đang khóa, hãy mở khóa trước khi sửa.'); else setEditing(true) }}
           dangerouslySetInnerHTML={{ __html: page.contentHtml || '<p style="color:var(--tw-text-3)">Nhấn để viết nội dung…</p>' }} />
       ) : (
         <CollaborativePageEditor key={page.id} slug={slug} pid={pid} page={page} onDone={() => { setEditing(false); refetch() }} />
@@ -196,41 +200,81 @@ function SharePageMenu({ slug, pid, pageId, shareId, onChanged }: { slug: string
   )
 }
 
+type PageVersion = { id: string; html: string; createdAt: string; savedByName?: string | null; savedByAvatar?: string | null }
+
+function dayLabel(iso: string) {
+  const d = new Date(iso), t = new Date()
+  const key = (x: Date) => x.getFullYear() * 400 + x.getMonth() * 32 + x.getDate()
+  const diff = key(t) - key(d)
+  if (diff === 0) return 'Hôm nay'
+  if (new Date(t.getTime() - 864e5).toDateString() === d.toDateString()) return 'Hôm qua'
+  return d.toLocaleDateString('vi-VN', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' })
+}
+
 function PageHistory({ slug, pid, pageId, onRestore }: { slug: string; pid: string; pageId: string; onRestore: (html: string) => Promise<void> }) {
   const [open, setOpen] = useState(false)
-  const [preview, setPreview] = useState<{ id: string; html: string; createdAt: string } | null>(null)
+  const [preview, setPreview] = useState<PageVersion | null>(null)
   const { data } = useQuery({
     queryKey: ['page-versions', pageId],
-    queryFn: () => tw.getApiV1WorkspacesSlugProjectsPidPagesPgidVersions(slug, pid, pageId),
+    queryFn: () => tw.getApiV1WorkspacesSlugProjectsPidPagesPgidVersions(slug, pid, pageId) as Promise<PageVersion[]>,
     enabled: open,
+    refetchOnMount: 'always',
   })
+  const groups = useMemo(() => {
+    const out: { label: string; rows: PageVersion[] }[] = []
+    for (const v of data ?? []) {
+      const label = dayLabel(v.createdAt)
+      const last = out[out.length - 1]
+      if (last?.label === label) last.rows.push(v)
+      else out.push({ label, rows: [v] })
+    }
+    return out
+  }, [data])
+  const time = (iso: string) => new Date(iso).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
   return (
     <>
-      <button className="btn btn-ghost btn-sm px-1.5 text-3" title="Lịch sử phiên bản" onClick={() => setOpen(true)}><History size={15} /></button>
+      <button className="btn btn-ghost btn-sm px-1.5 text-3" title="Lịch sử chỉnh sửa" onClick={() => setOpen(true)}><History size={15} /></button>
       {open && (
-        <Drawer width={460} onClose={() => { setOpen(false); setPreview(null) }}
+        <Drawer width={440} onClose={() => { setOpen(false); setPreview(null) }}
           eyebrow={<><History size={13} /> Trang wiki</>}
-          title={preview ? `Bản lưu ${timeAgo(preview.createdAt)}` : 'Lịch sử phiên bản'}
+          title={preview ? `Bản lúc ${time(preview.createdAt)} · ${dayLabel(preview.createdAt)}` : 'Lịch sử chỉnh sửa'}
           actions={preview && <button className="btn btn-primary btn-sm mt-1" onClick={async () => { await onRestore(preview.html); setOpen(false); setPreview(null); toast.ok('Đã khôi phục phiên bản cũ.') }}>Khôi phục bản này</button>}>
           {preview ? (
             <div className="px-5 py-4">
               <button className="mb-3 inline-flex items-center gap-1 text-[13px] text-2 hover:text-1" onClick={() => setPreview(null)}><ChevronLeft size={14} /> Tất cả phiên bản</button>
+              <div className="mb-3 flex items-center gap-2 text-[12.5px] text-2">
+                <Avatar name={preview.savedByName ?? '?'} src={preview.savedByAvatar} size={20} />
+                <span className="font-medium text-1">{preview.savedByName ?? 'Không rõ'}</span>
+                <span className="text-3">· {timeAgo(preview.createdAt)}</span>
+              </div>
               <div className="rich-text rounded-md border border-app px-4 py-3 text-[14px] text-1" dangerouslySetInnerHTML={{ __html: preview.html }} />
             </div>
           ) : (
-            <div className="relative px-5 py-4">
-              {!!data?.length && <span className="absolute bottom-6 left-[31px] top-6 w-px bg-(--tw-border)" aria-hidden />}
-              <div className="space-y-0.5">
-                {(data ?? []).map((v, i) => (
-                  <button key={v.id} onClick={() => setPreview(v)}
-                    className="relative flex w-full items-center gap-3 rounded-md px-2 py-2.5 text-left transition-colors hover:bg-app">
-                    <span className={cx('z-[1] h-2.5 w-2.5 shrink-0 rounded-full ring-4 ring-(--tw-surface)', i === 0 ? 'bg-mint-600' : 'bg-ink-300 dark:bg-ink-600')} />
-                    <span className="flex-1 text-[13.5px] text-1">{i === 0 ? 'Bản lưu gần nhất' : `Bản lưu #${data!.length - i}`}</span>
-                    <span className="text-[12px] text-3">{timeAgo(v.createdAt)}</span>
-                  </button>
-                ))}
-              </div>
-              {!data?.length && <p className="py-6 text-center text-[13px] text-3">Chưa có phiên bản nào — bản lưu xuất hiện sau mỗi lần sửa nội dung.</p>}
+            <div className="px-5 py-3">
+              {groups.map((g, gi) => (
+                <section key={g.label} className="mb-3">
+                  <h4 className="sticky top-0 z-[2] bg-(--tw-surface) py-1.5 text-[11px] font-semibold uppercase tracking-wide text-3">{g.label}</h4>
+                  <div className="relative">
+                    <span className="absolute bottom-3 left-[11px] top-3 w-px bg-(--tw-border)" aria-hidden />
+                    {g.rows.map((v, i) => {
+                      const current = gi === 0 && i === 0
+                      return (
+                        <button key={v.id} onClick={() => setPreview(v)} className="relative flex w-full items-center gap-3 rounded-md py-2 pr-2 text-left transition-colors hover:bg-app">
+                          <span className="relative z-[1] rounded-full ring-4 ring-(--tw-surface)"><Avatar name={v.savedByName ?? '?'} src={v.savedByAvatar} size={22} /></span>
+                          <span className="min-w-0 flex-1">
+                            <span className="flex items-center gap-1.5">
+                              <span className="truncate text-[13.5px] font-medium text-1">{v.savedByName ?? 'Không rõ'}</span>
+                              {current && <span className="shrink-0 rounded-[3px] bg-mint-100 px-1.5 text-[10.5px] font-semibold text-mint-700 dark:bg-mint-500/15 dark:text-mint-100">Gần nhất</span>}
+                            </span>
+                            <span className="block text-[12px] text-3">{time(v.createdAt)} · {timeAgo(v.createdAt)}</span>
+                          </span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                </section>
+              ))}
+              {!data?.length && <p className="py-6 text-center text-[13px] text-3">Chưa có phiên bản nào — hệ thống tự lưu mốc mỗi vài phút khi có chỉnh sửa, hoặc bạn bấm "Lưu phiên bản".</p>}
             </div>
           )}
         </Drawer>

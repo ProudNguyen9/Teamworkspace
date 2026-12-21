@@ -1,0 +1,745 @@
+diff --git a/include/hw/gpio/esp32_gpio.h b/include/hw/gpio/esp32_gpio.h
+index ce57a4b..d5f1a00 100644
+--- a/include/hw/gpio/esp32_gpio.h
++++ b/include/hw/gpio/esp32_gpio.h
+@@ -117,6 +117,36 @@
+     int32_t hx_val;         /* 24-bit conversion value */
+     int hx_cnt;
+ 
++    /* DS1302 RTC: 3-wire (CE/IO/CLK) — edge-driven slave */
++    int rt_clk;             /* -1 = disabled */
++    int rt_io;
++    int rt_ce;
++    int rt_bits;            /* bits received in current frame */
++    uint8_t rt_cmd;
++    int rt_tx;              /* bits sent during a read frame */
++    bool rt_rd;             /* current frame is a register read */
++    uint8_t rt_wbyte;
++    uint8_t rt_regs[8];     /* SEC MIN HR DATE MON DOW YEAR WP (BCD) */
++
++    /* NEO-6M GPS: NMEA stream bit-banged onto a pin at 9600 8N1 */
++    QEMUTimer *gp_tmr;
++    int gp_pin;             /* -1 = disabled */
++    uint8_t gp_buf[160];
++    int gp_len;             /* bytes in gp_buf */
++    int gp_pos;             /* bit position within stream (10 bits/byte) */
++    int gp_idle;            /* idle bits between sentences */
++
++    /* HC-05 Bluetooth: UART bridge — RX decode on master TX pin + TX bit-bang */
++    QEMUTimer *bt_tmr;
++    int bt_rxpin;           /* master->module (we decode), -1 = disabled */
++    int bt_txpin;           /* module->master (we drive) */
++    int bt_rbits;           /* uart rx decode: bit counter, -1 = idle */
++    uint8_t bt_racc;
++    uint8_t bt_line[64];    /* accumulated AT command line */
++    int bt_llen;
++    uint8_t bt_tbuf[96];    /* pending TX bytes */
++    int bt_tlen, bt_tpos;
++
+     /* Peer devices for pin-socket command routing (set by the SoC) */
+     DeviceState *adc_dev;   /* esp32.sar-adc */
+ 
+diff --git a/hw/gpio/esp32_gpio.c b/hw/gpio/esp32_gpio.c
+index dc5ee6d..aa110bb 100644
+--- a/hw/gpio/esp32_gpio.c
++++ b/hw/gpio/esp32_gpio.c
+@@ -30,6 +30,8 @@
+ static int esp32_gpio_ds18_level(Esp32GpioState *s);
+ static void esp32_gpio_ds18_edge(Esp32GpioState *s, int dir, int64_t now);
+ static void esp32_gpio_hx_edge(Esp32GpioState *s, int dir);
++static void esp32_gpio_rt_edge(Esp32GpioState *s, int pin, int dir);
++static void esp32_gpio_bt_edge(Esp32GpioState *s, int dir);
+ 
+ /* Effective output level of a pin = (out & enable) for driven pins */
+ static uint64_t esp32_gpio_effective(Esp32GpioState *s)
+@@ -290,6 +292,191 @@
+     esp32_gpio_refresh(s);             /* emit the DOUT transition now */
+ }
+ 
++/* ======================= DNTU aux wired-protocol slaves ==================== */
++
++/* Drive an input pin from the slave side (open/ext override). */
++static void aux_drive(Esp32GpioState *s, int pin, int lvl)
++{
++    uint64_t b = 1ULL << pin;
++
++    s->gpio_ext_set |= b;
++    s->gpio_ext = (s->gpio_ext & ~b) | ((uint64_t)(lvl & 1) << pin);
++    esp32_gpio_refresh(s);
++}
++
++static void aux_release(Esp32GpioState *s, int pin)
++{
++    s->gpio_ext_set &= ~(1ULL << pin);
++    esp32_gpio_refresh(s);
++}
++
++/* ---- DS1302 RTC: CE frames the transaction; bits shift on CLK rising;
++ * for register reads the slave outputs data on CLK falling edges. */
++static int rt_addr_to_idx(int cmd)
++{
++    int a = (cmd >> 1) & 0x1f;
++
++    return a <= 7 ? a : -1;             /* clock regs only (no burst, no RAM) */
++}
++
++static void esp32_gpio_rt_edge(Esp32GpioState *s, int pin, int dir)
++{
++    int64_t b;
++
++    if (pin == s->rt_ce) {
++        if (dir) {                      /* CE high: frame starts */
++            s->rt_bits = 0;
++            s->rt_cmd = 0;
++            s->rt_tx = 0;
++            s->rt_rd = false;
++        } else {                        /* CE low: abort + release IO */
++            s->rt_bits = -1;
++            aux_release(s, s->rt_io);
++        }
++        return;
++    }
++    if (s->rt_bits < 0) {
++        return;                         /* CE low */
++    }
++    if (!dir) {                         /* CLK fall: present read data bit */
++        if (s->rt_rd && s->rt_tx < 8) {
++            int idx = rt_addr_to_idx(s->rt_cmd);
++            int bit = idx >= 0 ? (s->rt_regs[idx] >> s->rt_tx) & 1 : 1;
++
++            aux_drive(s, s->rt_io, bit);
++            s->rt_tx++;
++            if (s->rt_tx == 8) {
++                aux_release(s, s->rt_io);
++            }
++        }
++        return;
++    }
++    /* CLK rise: master presents a bit (cmd then optional write data) */
++    if (s->rt_bits >= 16) {
++        return;
++    }
++    b = (esp32_gpio_input(s) >> s->rt_io) & 1;
++    if (s->rt_bits < 8) {
++        s->rt_cmd |= b << s->rt_bits;
++        s->rt_bits++;
++        if (s->rt_bits == 8) {
++            s->rt_rd = (s->rt_cmd & 1) != 0;
++            if (!s->rt_rd) {
++                s->rt_wbyte = 0;
++            }
++        }
++    } else if (!s->rt_rd) {
++        s->rt_wbyte |= b << (s->rt_bits - 8);
++        s->rt_bits++;
++        if (s->rt_bits == 16) {
++            int idx = rt_addr_to_idx(s->rt_cmd);
++
++            if (idx >= 0) {
++                s->rt_regs[idx] = s->rt_wbyte;
++            }
++        }
++    }
++}
++
++/* ---- GPS NEO-6M: NMEA sentence bits onto pin at 9600 8N1 (104166ns/bit) --- */
++#define GPS_BIT_NS 104166
++
++static int gps_bit_at(Esp32GpioState *s, int pos)
++{
++    int byte = pos / 10, bit = pos % 10;
++
++    if (byte >= s->gp_len) {
++        return 1;
++    }
++    if (bit == 0) {
++        return 0;                       /* start */
++    }
++    if (bit == 9) {
++        return 1;                       /* stop */
++    }
++    return (s->gp_buf[byte] >> (bit - 1)) & 1;
++}
++
++static void esp32_gpio_gps_cb(void *opaque)
++{
++    Esp32GpioState *s = ESP32_GPIO(opaque);
++    int lvl;
++
++    if (s->gp_pin < 0) {
++        return;
++    }
++    if (s->gp_pos < s->gp_len * 10) {
++        lvl = gps_bit_at(s, s->gp_pos++);
++        aux_drive(s, s->gp_pin, lvl);
++    } else if (s->gp_idle > 0) {        /* idle gap between sentence bursts */
++        s->gp_idle--;
++        aux_drive(s, s->gp_pin, 1);
++    } else {                            /* hết gap → lặp lại burst */
++        s->gp_pos = 0;
++        s->gp_idle = 9600;              /* ~1s idle giữa các burst */
++        aux_drive(s, s->gp_pin, gps_bit_at(s, s->gp_pos++));
++    }
++    timer_mod(s->gp_tmr, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + GPS_BIT_NS);
++}
++
++/* ---- HC-05: decode master->module bytes on bt_rxpin; reply on bt_txpin ---- */
++#define BT_BIT_NS 104166                /* 9600 baud */
++
++static void esp32_gpio_bt_cb(void *opaque)
++{
++    Esp32GpioState *s = ESP32_GPIO(opaque);
++    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++
++    if (s->bt_rbits >= 0) {             /* RX decode: sample next bit */
++        int bit = (esp32_gpio_input(s) >> s->bt_rxpin) & 1;
++
++        if (s->bt_rbits < 8) {
++            s->bt_racc |= bit << s->bt_rbits;
++            s->bt_rbits++;
++            timer_mod(s->bt_tmr, now + BT_BIT_NS);
++            return;
++        }
++        s->bt_rbits = -1;               /* stop bit reached */
++        if (s->bt_racc == '\n') {
++            /* complete AT line -> answer */
++            s->bt_tlen = snprintf((char *)s->bt_tbuf,
++                                  sizeof(s->bt_tbuf), "OK\r\n");
++            s->bt_tpos = 0;
++            s->bt_llen = 0;
++            timer_mod(s->bt_tmr, now + BT_BIT_NS * 3);
++            return;
++        }
++        if (s->bt_llen < (int)sizeof(s->bt_line)) {
++            s->bt_line[s->bt_llen++] = s->bt_racc;
++        }
++        return;
++    }
++    if (s->bt_tpos < s->bt_tlen * 10) { /* TX bit-bang pending response */
++        int byte = s->bt_tpos / 10, bit = s->bt_tpos % 10;
++        int lvl = bit == 0 ? 0 : bit == 9 ? 1
++                                          : (s->bt_tbuf[byte] >> (bit - 1)) & 1;
++
++        aux_drive(s, s->bt_txpin, lvl);
++        s->bt_tpos++;
++        timer_mod(s->bt_tmr, now + BT_BIT_NS);
++        if (s->bt_tpos == s->bt_tlen * 10) {
++            aux_drive(s, s->bt_txpin, 1);
++        }
++    }
++}
++
++static void esp32_gpio_bt_edge(Esp32GpioState *s, int dir)
++{
++    if (dir || s->bt_rbits >= 0) {
++        return;
++    }
++    /* falling edge = start bit -> sample at 1.5 bit times */
++    s->bt_racc = 0;
++    s->bt_rbits = 0;
++    timer_mod(s->bt_tmr,
++              qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + BT_BIT_NS * 3 / 2);
++}
++
+ /* Live interrupt status: latched edges OR active level-type sources (INT_ENA-gated) */
+ static uint64_t esp32_gpio_int_effective(Esp32GpioState *s)
+ {
+@@ -298,6 +540,12 @@
+         if (pin == s->hx_sck && s->hx_sck >= 0) {
+             esp32_gpio_hx_edge(s, dir);
+         }
++        if (pin == s->bt_rxpin && s->bt_rxpin >= 0) {
++            esp32_gpio_bt_edge(s, dir);
++        }
++        if ((pin == s->rt_clk || pin == s->rt_ce) && s->rt_clk >= 0) {
++            esp32_gpio_rt_edge(s, pin, dir);
++        }
+         if (!((s->gpio_enable >> pin) & 1) &&
+             qemu_chr_fe_backend_connected(&s->pin_chr)) {
+             qemu_chr_fe_printf(&s->pin_chr, "ipin %d %d\n", pin, dir);
+@@ -426,6 +684,54 @@
+                 qemu_chr_fe_printf(&s->pin_chr, "hx711 %d %d %d\n",
+                                    pin, h10, t10);
+             }
++        } else if (!strncmp(line, "ds1302 ", 7)) {
++            /* ds1302 <clk> <io> <ce> <yr> <mo> <dy> <hr> <mi> <ss> */
++            int a1, a2, a3, a4, a5, a6;
++
++            if (sscanf(line, "ds1302 %d %d %d %d %d %d %d %d %d",
++                       &pin, &h10, &t10, &a1, &a2, &a3, &a4, &a5, &a6) == 9 &&
++                pin >= 0 && pin < s->num_gpios &&
++                h10 >= 0 && h10 < s->num_gpios &&
++                t10 >= 0 && t10 < s->num_gpios) {
++                int vals[8] = { a6, a5, a4, a3, a2, 1, a1, 0 };
++
++                s->rt_clk = pin;
++                s->rt_io = h10;
++                s->rt_ce = t10;
++                s->rt_bits = -1;
++                for (int i = 0; i < 8; i++) {
++                    s->rt_regs[i] = ((vals[i] / 10) << 4) | (vals[i] % 10);
++                }
++                qemu_chr_fe_printf(&s->pin_chr, "ds1302 %d %d %d\n",
++                                   pin, h10, t10);
++            }
++        } else if (sscanf(line, "gps %d", &pin) == 1) {
++            /* gps <pin> — stream canned NMEA at 9600 on the pin */
++            if (pin >= 0 && pin < s->num_gpios) {
++                s->gp_pin = pin;
++                s->gp_len = snprintf((char *)s->gp_buf, sizeof(s->gp_buf),
++                    "$GNRMC,083559.00,A,1040.3374,N,10640.1431,E,0.5,147.1,181226,,,A*5F\r\n"
++                    "$GNGGA,083559.00,1040.3374,N,10640.1431,E,1,08,1.0,32.5,M,,M,,*50\r\n");
++                s->gp_pos = 0;
++                s->gp_idle = 9600;      /* ~1s gap before the next burst */
++                aux_drive(s, pin, 1);
++                timer_mod(s->gp_tmr, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
++                          GPS_BIT_NS);
++                qemu_chr_fe_printf(&s->pin_chr, "gps %d\n", pin);
++            }
++        } else if (sscanf(line, "hc05 %d %d", &pin, &h10) == 2) {
++            /* hc05 <rx_pin> <tx_pin> — AT command echo module */
++            if (pin >= 0 && pin < s->num_gpios &&
++                h10 >= 0 && h10 < s->num_gpios) {
++                s->bt_rxpin = pin;
++                s->bt_txpin = h10;
++                s->bt_rbits = -1;
++                s->bt_llen = 0;
++                s->bt_tlen = 0;
++                s->bt_tpos = 0;
++                aux_drive(s, h10, 1);   /* TXD idle high */
++                qemu_chr_fe_printf(&s->pin_chr, "hc05 %d %d\n", pin, h10);
++            }
+         } else if (sscanf(line, "ir %d %x", &pin, &ircode) == 2) {
+             /* ir <pin> <code_hex> — phát khung NEC trên chân đầu thu */
+             if (pin >= 0 && pin < s->num_gpios) {
+@@ -786,6 +1097,17 @@
+     timer_del(s->ds_tmr);
+     s->hx_sck = -1;
+     s->hx_cnt = 0;
++    s->rt_clk = -1;
++    s->rt_bits = -1;
++    s->gp_pin = -1;
++    s->gp_pos = 0;
++    s->gp_idle = 0;
++    timer_del(s->gp_tmr);
++    s->bt_rxpin = -1;
++    s->bt_rbits = -1;
++    s->bt_tlen = 0;
++    s->bt_tpos = 0;
++    timer_del(s->bt_tmr);
+     for (int i = 0; i < ESP_GPIO_MAX_PINS; i++) {
+         qemu_set_irq(s->pin_out[i], 0);
+     }
+@@ -817,5 +1141,11 @@
+     s->ds_state = DS18_IDLE;
+     s->ds_tmr = timer_new_ns(QEMU_CLOCK_VIRTUAL, esp32_gpio_ds18_cb, s);
+     s->hx_sck = -1;
++    s->rt_clk = -1;
++    s->gp_pin = -1;
++    s->gp_tmr = timer_new_ns(QEMU_CLOCK_VIRTUAL, esp32_gpio_gps_cb, s);
++    s->bt_rxpin = -1;
++    s->bt_rbits = -1;
++    s->bt_tmr = timer_new_ns(QEMU_CLOCK_VIRTUAL, esp32_gpio_bt_cb, s);
+ }
+ 
+diff --git a/include/hw/ssi/dntu_spi_slaves.h b/include/hw/ssi/dntu_spi_slaves.h
+index 37758c2..0a1b2c3 100644
+--- a/include/hw/ssi/dntu_spi_slaves.h
++++ b/include/hw/ssi/dntu_spi_slaves.h
+@@ -14,6 +14,7 @@
+ #define TYPE_DNTU_RC522   "dntu.rc522"
+ #define TYPE_DNTU_PCD8544 "dntu.pcd8544"
+ #define TYPE_DNTU_ST7735  "dntu.st7735"
++#define TYPE_DNTU_MICROSD "dntu.microsd"
+ 
+ /* Handle a pin-socket command routed to SPI slaves ("rfid ...") */
+ void dntu_spi_command(Esp32GpioState *evbus, const char *line);
+diff --git a/hw/ssi/dntu_spi_slaves.c b/hw/ssi/dntu_spi_slaves.c
+index b2ecac6..4a2c1d9 100644
+--- a/hw/ssi/dntu_spi_slaves.c
++++ b/hw/ssi/dntu_spi_slaves.c
+@@ -697,20 +697,384 @@
+     .class_init = st7735_class_init,
+ };
+ 
+ #define TYPE_DNTU_ILI9341 "dntu.ili9341"
+ /* child of dntu.st7735 — same class/instance init; dims chosen by typename */
+ static const TypeInfo dntu_ili9341_info = {
+     .name = TYPE_DNTU_ILI9341,
+     .parent = TYPE_DNTU_ST7735,
+ };
+ 
++/* ================= dntu.microsd =================
++ * SPI-mode SD card: command/response subset sufficient for SD.begin(),
++ * single-block read (CMD17) and write (CMD24, discarded). */
++struct DntuMicrosdState {
++    SSIPeripheral parent_obj;
++    Esp32GpioState *evbus;
++    int id;
++    bool cs, cs_seen;
++    int st;                 /* 0 idle, 1..5 arg/crc left, 6 wait FE, 7 wr data */
++    uint8_t cmd;
++    uint32_t arg;
++    uint8_t resp[520];
++    int rlen, rpos;
++    bool ready;
++};
++OBJECT_DECLARE_SIMPLE_TYPE(DntuMicrosdState, DNTU_MICROSD)
++
++static void microsd_push(DntuMicrosdState *s, uint8_t b)
++{
++    if (s->rlen < (int)sizeof(s->resp)) {
++        s->resp[s->rlen++] = b;
++    }
++}
++
++static void microsd_cmd_done(DntuMicrosdState *s)
++{
++    uint32_t a = s->arg;
++
++    s->rlen = s->rpos = 0;
++    switch (s->cmd) {
++    case 0:                                     /* GO_IDLE_STATE */
++        microsd_push(s, 0x01);
++        s->ready = false;
++        break;
++    case 8:                                     /* SEND_IF_COND */
++        microsd_push(s, 0x01);
++        microsd_push(s, 0x00);
++        microsd_push(s, 0x00);
++        microsd_push(s, (uint8_t)(a >> 8));
++        microsd_push(s, (uint8_t)a);
++        break;
++    case 55:                                    /* APP_CMD prefix */
++        microsd_push(s, s->ready ? 0x00 : 0x01);
++        break;
++    case 41:                                    /* ACMD41: init done */
++        microsd_push(s, 0x00);
++        s->ready = true;
++        break;
++    case 58:                                    /* READ_OCR */
++        microsd_push(s, 0x00);
++        microsd_push(s, 0xc0);
++        microsd_push(s, 0xff);
++        microsd_push(s, 0x80);
++        microsd_push(s, 0x00);
++        break;
++    case 16:                                    /* SET_BLOCKLEN */
++        microsd_push(s, 0x00);
++        break;
++    case 17:                                    /* READ_SINGLE_BLOCK */
++        microsd_push(s, 0x00);
++        microsd_push(s, 0xfe);
++        for (int i = 0; i < 512; i++) {
++            microsd_push(s, (uint8_t)(i ^ (a >> 9)));
++        }
++        microsd_push(s, 0xff);
++        microsd_push(s, 0xff);
++        break;
++    case 24:                                    /* WRITE_BLOCK */
++        microsd_push(s, 0x00);
++        s->st = 6;                              /* wait for data token 0xFE */
++        break;
++    default:
++        microsd_push(s, 0x05);                  /* illegal command */
++        break;
++    }
++    if (s->st != 6) {
++        s->st = 0;
++    }
++}
++
++static uint32_t microsd_transfer(SSIPeripheral *dev, uint32_t val)
++{
++    DntuMicrosdState *s = DNTU_MICROSD(dev);
++    uint8_t b = val & 0xff;
++
++    if (!s->cs) {
++        return 0;                           /* MISO thả nổi — ssi OR tất cả slave */
++    }
++    if (s->rpos < s->rlen) {                    /* shifting out response */
++        return s->resp[s->rpos++];
++    }
++    switch (s->st) {
++    case 0:
++        if (b == 0xff) {
++            return 0xff;                        /* idle clocks */
++        }
++        s->cmd = b & 0x3f;
++        s->arg = 0;
++        s->st = 1;
++        s->rpos = s->rlen = 0;
++        return 0xff;
++    case 1: case 2: case 3: case 4:
++        s->arg = (s->arg << 8) | b;
++        s->st++;
++        return 0xff;
++    case 5:                                     /* crc -> resp từ byte kế */
++        microsd_cmd_done(s);
++        return 0xff;
++    case 6:                                     /* wait write data token */
++        if (b == 0xfe) {
++            s->st = 7;
++            s->arg = 514;                       /* 512 data + 2 crc */
++        }
++        return 0xff;
++    case 7:
++        if (--s->arg == 0) {
++            s->st = 0;
++            return 0x05;                        /* data accepted */
++        }
++        return 0xff;
++    default:
++        s->st = 0;
++        return 0xff;
++    }
++}
++
++static void microsd_cs(void *opaque, int n, int level)
++{
++    DntuMicrosdState *s = DNTU_MICROSD(opaque);
++
++    if (level) {
++        s->cs_seen = true;              /* pin chưa lái cao → chưa select */
++    }
++    s->cs = s->cs_seen && !level;
++    if (s->cs) {
++        s->st = 0;
++        s->rpos = s->rlen = 0;
++    }
++}
++
++static void microsd_init(Object *obj)
++{
++    qdev_init_gpio_in_named(DEVICE(obj), microsd_cs, SSI_GPIO_CS, 1);
++}
++
++static void microsd_realize(SSIPeripheral *dev, Error **errp)
++{
++}
++
++static Property microsd_properties[] = {
++    DEFINE_PROP_LINK("evbus", DntuMicrosdState, evbus,
++                     TYPE_ESP32_GPIO, Esp32GpioState *),
++    DEFINE_PROP_INT32("id", DntuMicrosdState, id, 0),
++    DEFINE_PROP_END_OF_LIST(),
++};
++
++static void microsd_class_init(ObjectClass *klass, void *data)
++{
++    SSIPeripheralClass *k = SSI_PERIPHERAL_CLASS(klass);
++    DeviceClass *dc = DEVICE_CLASS(klass);
++
++    k->transfer_raw = microsd_transfer;
++    k->realize = microsd_realize;
++    device_class_set_props(dc, microsd_properties);
++}
++
++static const TypeInfo dntu_microsd_info = {
++    .name = TYPE_DNTU_MICROSD,
++    .parent = TYPE_SSI_PERIPHERAL,
++    .instance_size = sizeof(DntuMicrosdState),
++    .instance_init = microsd_init,
++    .class_init = microsd_class_init,
++};
++
++#define TYPE_DNTU_EPD29 "dntu.epd29"
++/* ================= dntu.epd29 =================
++ * E-paper 2.9" (SSD1680), 128×296 mono, RAM 16 byte-col × 296 rows.
++ * dc: gpio-in "dc" (0=cmd,1=data). Framebuffer emit khi nhả CS. */
++#define EPD_W 16
++#define EPD_H 296
++struct DntuEpd29State {
++    SSIPeripheral parent_obj;
++    Esp32GpioState *evbus;
++    int id;
++    bool cs, dc, dirty, cs_seen;
++    int argn;               /* số byte tham số còn lại của lệnh đang nhận */
++    uint8_t cur_cmd;
++    uint8_t av[8];
++    int avn;
++    uint8_t fb[EPD_W * EPD_H];
++    int cx, cy;             /* RAM counters */
++    int xe;                 /* RAM x end (col) */
++    bool wram;              /* đang trong chuỗi ghi RAM (0x24) */
++};
++OBJECT_DECLARE_SIMPLE_TYPE(DntuEpd29State, DNTU_EPD29)
++
++static int epd_arg_count(uint8_t cmd)
++{
++    switch (cmd) {
++    case 0x01: return 3;                    /* driver output control */
++    case 0x11: return 1;                    /* data entry mode */
++    case 0x44: return 2;                    /* RAM x window */
++    case 0x45: return 4;                    /* RAM y window */
++    case 0x4e: return 1;                    /* RAM x counter */
++    case 0x4f: return 2;                    /* RAM y counter */
++    case 0x21: return 2;                    /* update control 1 */
++    case 0x22: return 1;                    /* update control 2 */
++    case 0x3c: return 1;                    /* border waveform */
++    case 0x18: return 1;                    /* temp sensor */
++    case 0x2c: return 1;                    /* vcom */
++    case 0x37: return 10;                   /* wave form */
++    case 0x32: return 153;                  /* LUT */
++    case 0x3f: return 1;                    /* LUT end */
++    case 0x03: return 1;                    /* gate driving voltage */
++    case 0x0c: return 2;                    /* booster soft start */
++    case 0x10: return 1;                    /* deep sleep */
++    case 0x24: case 0x26: return 0;         /* RAM write — data theo sau */
++    case 0x20: case 0x04: case 0x12:
++    case 0xff: return 0;                    /* activate / power on / sw reset */
++    default: return 0;
++    }
++}
++
++static void epd_apply_cmd(DntuEpd29State *s)
++{
++    switch (s->cur_cmd) {
++    case 0x44:                              /* RAM x window (byte cols) */
++        s->xe = s->av[1] < EPD_W ? s->av[1] : EPD_W - 1;
++        break;
++    case 0x4e:
++        s->cx = s->av[0] < EPD_W ? s->av[0] : EPD_W - 1;
++        break;
++    case 0x4f:
++        s->cy = (s->av[0] | (s->av[1] << 8)) % EPD_H;
++        break;
++    case 0x45:                              /* RAM y window — bỏ qua */
++    default:
++        break;
++    }
++}
++
++static void epd_emit(DntuEpd29State *s)
++{
++    if (!s->evbus ||
++        !qemu_chr_fe_backend_connected(&s->evbus->pin_chr)) {
++        return;
++    }
++    char *line = g_malloc(EPD_W * EPD_H * 2 + 24);
++    int n = snprintf(line, 24, "epd %d ", s->id);
++
++    for (int i = 0; i < EPD_W * EPD_H; i++) {
++        n += snprintf(line + n, 3, "%02x", s->fb[i]);
++    }
++    line[n++] = '\n';
++    qemu_chr_fe_write_all(&s->evbus->pin_chr, (uint8_t *)line, n);
++    g_free(line);
++}
++
++static uint32_t epd_transfer(SSIPeripheral *dev, uint32_t val)
++{
++    DntuEpd29State *s = DNTU_EPD29(dev);
++    uint8_t b = val & 0xff;
++
++    /* Display write-only: MISO luôn 0 — ssi OR tất cả slave, không đè ai. */
++    if (!s->cs) {
++        return 0;
++    }
++    if (!s->dc) {                           /* command byte */
++        s->cur_cmd = b;
++        s->argn = epd_arg_count(b);
++        s->avn = 0;
++        s->wram = (b == 0x24 || b == 0x26);
++        if (b == 0x12) {                    /* sw reset */
++            memset(s->fb, 0xff, sizeof(s->fb));
++            s->cx = s->cy = 0;
++            s->xe = EPD_W - 1;
++        }
++        return 0;
++    }
++    /* data byte */
++    if (s->wram && s->argn <= 0) {
++        if (s->cx >= 0 && s->cx < EPD_W && s->cy >= 0 && s->cy < EPD_H) {
++            s->fb[s->cy * EPD_W + s->cx] = b;
++            s->dirty = true;
++        }
++        if (++s->cx > s->xe) {
++            s->cx = 0;
++            s->cy = (s->cy + 1) % EPD_H;
++        }
++        return 0;
++    }
++    if (s->argn > 0) {
++        if (s->avn < (int)sizeof(s->av)) {
++            s->av[s->avn++] = b;
++        }
++        if (--s->argn == 0) {
++            epd_apply_cmd(s);
++        }
++    }
++    return 0;
++}
++
++static void epd_cs(void *opaque, int n, int level)
++{
++    DntuEpd29State *s = DNTU_EPD29(opaque);
++
++    if (level) {
++        if (s->cs && s->dirty) {
++            s->dirty = false;
++            epd_emit(s);                /* nhả CS sau khi ghi → đẩy frame */
++        }
++        s->cs_seen = true;
++    }
++    s->cs = s->cs_seen && !level;
++}
++
++static void epd_dc(void *opaque, int n, int level)
++{
++    DntuEpd29State *s = DNTU_EPD29(opaque);
++
++    s->dc = !!level;
++}
++
++static void epd_init(Object *obj)
++{
++    qdev_init_gpio_in_named(DEVICE(obj), epd_cs, SSI_GPIO_CS, 1);
++    qdev_init_gpio_in_named(DEVICE(obj), epd_dc, "dc", 1);
++}
++
++static void epd_realize(SSIPeripheral *dev, Error **errp)
++{
++    DntuEpd29State *s = DNTU_EPD29(dev);
++
++    memset(s->fb, 0xff, sizeof(s->fb));     /* giấy trắng */
++    s->xe = EPD_W - 1;
++}
++
++static Property epd_properties[] = {
++    DEFINE_PROP_LINK("evbus", DntuEpd29State, evbus,
++                     TYPE_ESP32_GPIO, Esp32GpioState *),
++    DEFINE_PROP_INT32("id", DntuEpd29State, id, 0),
++    DEFINE_PROP_END_OF_LIST(),
++};
++
++static void epd_class_init(ObjectClass *klass, void *data)
++{
++    SSIPeripheralClass *k = SSI_PERIPHERAL_CLASS(klass);
++    DeviceClass *dc = DEVICE_CLASS(klass);
++
++    k->transfer_raw = epd_transfer;
++    k->realize = epd_realize;
++    device_class_set_props(dc, epd_properties);
++}
++
++static const TypeInfo dntu_epd29_info = {
++    .name = TYPE_DNTU_EPD29,
++    .parent = TYPE_SSI_PERIPHERAL,
++    .instance_size = sizeof(DntuEpd29State),
++    .instance_init = epd_init,
++    .class_init = epd_class_init,
++};
++
+ static void dntu_spi_register_types(void)
+ {
+     type_register_static(&dntu_max7219_info);
+     type_register_static(&dntu_rc522_info);
+     type_register_static(&dntu_pcd8544_info);
+     type_register_static(&dntu_st7735_info);
+     type_register_static(&dntu_ili9341_info);
++    type_register_static(&dntu_microsd_info);
++    type_register_static(&dntu_epd29_info);
+ }
+ 
+ type_init(dntu_spi_register_types)

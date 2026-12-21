@@ -56,7 +56,10 @@ RUN git init qemu && cd qemu \
  && git checkout FETCH_HEAD
 COPY emulator/gpio-pinsocket.patch /src/qemu/gpio-pinsocket.patch
 COPY emulator/iotlab-periph.patch /src/qemu/iotlab-periph.patch
-RUN cd qemu && git apply gpio-pinsocket.patch && git apply iotlab-periph.patch
+COPY emulator/iotlab-wired.patch /src/qemu/iotlab-wired.patch
+COPY emulator/iotlab-aux.patch /src/qemu/iotlab-aux.patch
+RUN cd qemu && git apply gpio-pinsocket.patch && git apply iotlab-periph.patch \
+ && git apply iotlab-wired.patch && git apply iotlab-aux.patch
 WORKDIR /src/qemu
 # BuildKit cache mount: ninja objects sống sót qua các lần build -> patch
 # iteration chỉ biên dịch lại file thay đổi.

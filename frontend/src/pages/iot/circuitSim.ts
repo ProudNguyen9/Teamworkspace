@@ -35,8 +35,13 @@ function num(p: CircuitPart, k: string, d: number): number {
 }
 
 /** Tập cạnh dẫn từ linh kiện — trả về [edge...] với a,b là netKey. */
-export function buildEdges(doc: CircuitDoc, nets: Map<string, Net>): ElemEdge[] {
+export function buildEdges(doc: CircuitDoc, nets: Map<string, Net>, pinStates: Record<number, number> = {}): ElemEdge[] {
   const nk = (ref: CircuitPin) => netOf(nets, ref)?.key ?? `${ref.part}:${ref.pin}`
+  const coilOn = (ref: CircuitPin) => {
+    const g = netOf(nets, ref)?.gpios?.[0]
+    return g != null && pinStates[g] === 1
+  }
+  const sw = (part: string, a: string, b: string, on: boolean) => out.push({ part, a, b, g: on ? 1 / 0.05 : 0, kind: 'sw' })
   const out: ElemEdge[] = []
   for (const p of doc.parts) {
     switch (p.type) {
@@ -79,6 +84,95 @@ export function buildEdges(doc: CircuitDoc, nets: Map<string, Net>): ElemEdge[] 
       }
       case 'capacitor':
         break // DC hở mạch
+      case 'slide-pot': {
+        // giống pot: prop value 0-100
+        const r = num(p, 'ohms', 10000), pos = Math.min(0.98, Math.max(0.02, Number(p.props?.value ?? 50) / 100))
+        const w = nk({ part: p.id, pin: 'W' })
+        out.push({ part: `${p.id}:a`, a: nk({ part: p.id, pin: '1' }), b: w, g: 1 / (r * pos), kind: 'pot' })
+        out.push({ part: `${p.id}:b`, a: w, b: nk({ part: p.id, pin: '3' }), g: 1 / (r * (1 - pos)), kind: 'pot' })
+        break
+      }
+      case 'slide-switch': {
+        const pos = Number(p.props?.pos ?? 0) // 0=C-L, 1=hở, 2=C-R
+        if (pos !== 1) sw(p.id, nk({ part: p.id, pin: 'C' }), nk({ part: p.id, pin: pos === 0 ? 'L' : 'R' }), true)
+        break
+      }
+      case 'dip4': case 'dip8': {
+        const n = p.type === 'dip4' ? 4 : 8, mask = Number(p.props?.sw ?? 0)
+        for (let i = 0; i < n; i++)
+          sw(`${p.id}:${i + 1}`, nk({ part: p.id, pin: `${i + 1}A` }), nk({ part: p.id, pin: `${i + 1}B` }), !!((mask >> i) & 1))
+        break
+      }
+      case 'reed':
+        sw(p.id, nk({ part: p.id, pin: '1' }), nk({ part: p.id, pin: '2' }), !!p.props?.on)
+        break
+      case 'ir-led':
+        out.push({ part: p.id, a: nk({ part: p.id, pin: 'A' }), b: nk({ part: p.id, pin: 'K' }), g: 1 / RON_LED, kind: 'led', vf: 1.3 })
+        break
+      case 'led-bar':
+        for (let i = 1; i <= 10; i++)
+          out.push({ part: `${p.id}:${i}`, a: nk({ part: p.id, pin: `A${i}` }), b: nk({ part: p.id, pin: `K${i}` }), g: 1 / RON_LED, kind: 'led', vf: VF_LED })
+        break
+      case 'flex': { // trở uốn ~10k phẳng → ~30k uốn hết
+        const r = 10000 * (1 + Math.min(100, Math.max(0, Number(p.props?.bend ?? 0))) / 50)
+        out.push({ part: p.id, a: nk({ part: p.id, pin: '1' }), b: nk({ part: p.id, pin: 'SIG' }), g: 1 / r, kind: 'r' })
+        break
+      }
+      case 'force': { // FSR: không lực ~1MΩ, lực mạnh ~vài trăm Ω
+        const r = Math.max(600, 1e6 / (1 + Math.max(0, Number(p.props?.force ?? 0)) * 20))
+        out.push({ part: p.id, a: nk({ part: p.id, pin: '1' }), b: nk({ part: p.id, pin: 'SIG' }), g: 1 / r, kind: 'r' })
+        break
+      }
+      case 'fan': case 'pump': case 'vibro': case 'solenoid': case 'speaker': {
+        const r = p.type === 'fan' ? 33 : p.type === 'pump' ? 30 : p.type === 'vibro' ? 60 : p.type === 'solenoid' ? 15 : 8
+        out.push({ part: p.id, a: nk({ part: p.id, pin: '+' }), b: nk({ part: p.id, pin: '−' }), g: 1 / r, kind: 'r' })
+        break
+      }
+      case 'dc-motor':
+        out.push({ part: p.id, a: nk({ part: p.id, pin: 'IN1' }), b: nk({ part: p.id, pin: 'IN2' }), g: 1 / 10, kind: 'r' })
+        break
+      case 'nema17':
+        out.push({ part: `${p.id}:A`, a: nk({ part: p.id, pin: 'AP' }), b: nk({ part: p.id, pin: 'AM' }), g: 1 / 40, kind: 'r' })
+        out.push({ part: `${p.id}:B`, a: nk({ part: p.id, pin: 'BP' }), b: nk({ part: p.id, pin: 'BM' }), g: 1 / 40, kind: 'r' })
+        break
+      case 'relay': {
+        const on = coilOn({ part: p.id, pin: 'IN' })
+        const c = nk({ part: p.id, pin: 'COM' })
+        sw(`${p.id}:no`, c, nk({ part: p.id, pin: 'NO' }), on)
+        sw(`${p.id}:nc`, c, nk({ part: p.id, pin: 'NC' }), !on)
+        break
+      }
+      case 'relay-2': case 'relay-4': {
+        const n = p.type === 'relay-2' ? 2 : 4
+        for (let i = 1; i <= n; i++) {
+          const on = coilOn({ part: p.id, pin: `IN${i}` })
+          const c = nk({ part: p.id, pin: `C${i}` })
+          sw(`${p.id}:no${i}`, c, nk({ part: p.id, pin: `NO${i}` }), on)
+          sw(`${p.id}:nc${i}`, c, nk({ part: p.id, pin: `NC${i}` }), !on)
+        }
+        break
+      }
+      // Module giao thức: tải quiescent VCC→GND (vài mA) để solver thấy dòng nuôi.
+      case 'ws2812': case 'led-ring': case 'led-matrix-ws': {
+        const n = p.type === 'led-ring' ? 12 : p.type === 'led-matrix-ws' ? 64 : Math.max(1, Number(p.props?.leds ?? 8))
+        const r = Math.max(20, 5 / (0.001 + n * 0.02)) // ~1mA nền + 20mA/LED giả định
+        out.push({ part: p.id, a: nk({ part: p.id, pin: 'VCC' }), b: nk({ part: p.id, pin: 'GND' }), g: 1 / r, kind: 'r' })
+        break
+      }
+      case 'tm1637': case 'hx711': case 'nokia5110': case 'st7735': case 'ili9341':
+      case 'ds1302': case 'gps-neo6m': case 'hc05': case 'microsd': {
+        const r = p.type === 'nokia5110' ? 1000 : p.type === 'st7735' ? 160 : p.type === 'ili9341' ? 130
+          : p.type === 'tm1637' ? 120 : p.type === 'gps-neo6m' ? 110 : p.type === 'hc05' ? 125
+          : p.type === 'microsd' ? 100 : p.type === 'ds1302' ? 4000 : 5000
+        out.push({ part: p.id, a: nk({ part: p.id, pin: 'VCC' }), b: nk({ part: p.id, pin: 'GND' }), g: 1 / r, kind: 'r' })
+        break
+      }
+      case 'ds18b20': {
+        out.push({ part: p.id, a: nk({ part: p.id, pin: 'VDD' }), b: nk({ part: p.id, pin: 'GND' }), g: 1 / 3300, kind: 'r' })
+        // trở kéo lên 4.7k VDD→DQ (datasheet) — giả lập trong solver để thấy dòng bus
+        out.push({ part: `${p.id}:pu`, a: nk({ part: p.id, pin: 'VDD' }), b: nk({ part: p.id, pin: 'DAT' }), g: 1 / 4700, kind: 'r' })
+        break
+      }
       case 'transistor-npn': case 'transistor-pnp': {
         // C-E là công tắc — trạng thái quyết định ở pass 2 (xem dưới)
         const ceG = 0 // ban đầu tắt
@@ -96,19 +190,34 @@ export function buildEdges(doc: CircuitDoc, nets: Map<string, Net>): ElemEdge[] 
 
 interface SrcMap { [netKey: string]: number }
 
+const BOARD_TYPES = new Set(['esp32-devkit', 'arduino-uno', 'arduino-nano'])
+/** Áp nguồn rời theo loại linh kiện — pin '+' của pin/khay/pin mặt trời/buck. */
+const SRC_PIN_V: Record<string, (p: CircuitPart, pinId: string) => number | null> = {
+  'bat9v': (_p, id) => id === 'VP' ? 9 : null,
+  'holder-aa': (_p, id) => id === 'VP' ? 6 : null,
+  'solar': (_p, id) => id === 'VP' ? 5 : null,
+  'buck2596': (p, id) => id === 'OUTP' ? num(p, 'vout', 5) : null,
+}
+
 function sources(doc: CircuitDoc, nets: Map<string, Net>, pinStates: Record<number, number>): SrcMap {
   const src: SrcMap = {}
   for (const net of nets.values()) {
     if (net.gnd) src[net.key] = 0
     for (const pinRef of net.pins) {
       const part = doc.parts.find(p => p.id === pinRef.part)
-      if (part?.type !== 'esp32-devkit') continue
-      if (pinRef.pin === '3V3') src[net.key] = 3.3
-      else if (pinRef.pin === 'VIN') src[net.key] = 5
-      else {
-        const gpio = partDef0(part).pins.find(q => q.id === pinRef.pin)?.gpio
-        if (gpio != null && pinStates[gpio] != null) src[net.key] = pinStates[gpio] ? 3.3 : 0
+      if (!part) continue
+      if (BOARD_TYPES.has(part.type)) {
+        if (pinRef.pin === '3V3') src[net.key] = 3.3
+        else if (pinRef.pin === 'VIN' || pinRef.pin === '5V') src[net.key] = 5
+        else {
+          const gpio = partDef0(part).pins.find(q => q.id === pinRef.pin)?.gpio
+          if (gpio != null && pinStates[gpio] != null)
+            src[net.key] = pinStates[gpio] ? (part.type === 'esp32-devkit' ? 3.3 : 5) : 0
+        }
+        continue
       }
+      const sv = SRC_PIN_V[part.type]?.(part, pinRef.pin)
+      if (sv != null) src[net.key] = sv
     }
   }
   return src
@@ -159,7 +268,7 @@ export function solveCircuit(doc: CircuitDoc, pinStates: Record<number, number>,
   const nets = buildNets(doc)
   const src = sources(doc, nets, pinStates)
   if (extraSrc) for (const [k, val] of extraSrc) src[k] = val
-  let edges = buildEdges(doc, nets)
+  let edges = buildEdges(doc, nets, pinStates)
 
   // pass 1 (transistor tắt) → transistor nào mở → pass 2
   const on = transistorStates(doc, nets, solveNets(edges, src))

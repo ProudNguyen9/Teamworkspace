@@ -215,10 +215,10 @@ public sealed partial class SimManager(DockerCli docker, IHubContext<IotSimHub> 
                 s.HttpPort = httpPort;
 
             // QEMU mất ~1s để mở socket — thử kết nối lặp
-            s.PinTcp = await ConnectRetryAsync(pinPort, ct);
-            s.SerialTcp = await ConnectRetryAsync(serPort, ct);
-            s.PinWriter = new StreamWriter(s.PinTcp.GetStream(), Encoding.ASCII) { AutoFlush = true, NewLine = "\n" };
-            s.SerialWriter = new StreamWriter(s.SerialTcp.GetStream(), Encoding.ASCII) { AutoFlush = true };
+            var pinTcp = await ConnectRetryAsync(pinPort, ct) ?? throw ApiException.BadRequest("Không kết nối được cổng pin."); s.PinTcp = pinTcp;
+            var serTcp = await ConnectRetryAsync(serPort, ct) ?? throw ApiException.BadRequest("Không kết nối được cổng serial."); s.SerialTcp = serTcp;
+            s.PinWriter = new StreamWriter(pinTcp.GetStream(), Encoding.ASCII) { AutoFlush = true, NewLine = "\n" };
+            s.SerialWriter = new StreamWriter(serTcp.GetStream(), Encoding.ASCII) { AutoFlush = true };
             // MQTT broker chạy trong container (mosquitto, cổng 1883 -> publish ngẫu nhiên)
             if (ports.TryGetValue(1883, out var mqttPort))
             {
@@ -302,7 +302,7 @@ public sealed partial class SimManager(DockerCli docker, IHubContext<IotSimHub> 
             {
                 var p = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
                 if (p.Length >= 3 && p[0] == "pin" && int.TryParse(p[1], out var n) && int.TryParse(p[2], out var v))
-                    await Push(s, "pin", new { p = n, v });
+                    await Push(s, "pin", new { p = n, v, ts = p.Length >= 4 && long.TryParse(p[3], out var ts) ? ts : (long?)null });
                 else if (p.Length >= 6 && p[0] == "state")
                     await Push(s, "state", new { raw = line });
                 else if (p.Length >= 2)

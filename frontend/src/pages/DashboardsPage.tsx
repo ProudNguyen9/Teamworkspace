@@ -1,28 +1,34 @@
-import { useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import ReactGridLayout, { useContainerWidth, type Layout } from 'react-grid-layout'
+import 'react-grid-layout/css/styles.css'
+import 'react-resizable/css/styles.css'
 import { tw } from '../api'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useParams, Link } from 'react-router-dom'
-import { Check, Grid2x2, Lock, Plus, Share2, Trash2, X } from 'lucide-react'
-import { EmptyState, Field, Modal, ModalFooter, Spinner, toast, cx } from '../components/ui'
+import { useParams } from 'react-router-dom'
+import { Check, FolderKanban, Grid2x2, Gauge, Lock, Pencil, Plus, RefreshCw, Share2, Trash2 } from 'lucide-react'
+import { Dropdown, EmptyState, Field, Modal, ModalFooter, SelectChip, Spinner, toast, cx } from '../components/ui'
 import { timeAgo } from '../lib/utils'
 import { useAuth } from '../stores/auth'
 import type { Dashboard } from '../lib/types'
+import { COLS, KPI_METRICS, ROW, WIDGET_TYPES, WidgetCard, typeOf, type ProjectLite, type Widget } from './dashboardWidgets'
 
-interface Widget { i: string; type: string; title?: string; projectId?: string; stateGroup?: string }
-interface Layout { widgets: Widget[] }
-
-const WIDGET_TYPES = [
-  { type: 'stat', label: 'Thẻ số liệu', desc: 'Tổng/xong/đang làm theo bộ lọc' },
-  { type: 'progress', label: 'Tiến độ project', desc: 'Thanh tiến độ của một project' },
-  { type: 'priority', label: 'Phân bố ưu tiên', desc: 'Số việc theo mức ưu tiên' },
-  { type: 'overdue', label: 'Việc quá hạn', desc: 'Liệt kê công việc trễ hạn' },
-]
-
-function parseLayout(json: string): Layout {
-  try { const l = JSON.parse(json || '{}'); return { widgets: Array.isArray(l.widgets) ? l.widgets : [] } } catch { return { widgets: [] } }
+/** đọc bố cục; widget chưa có tọa độ (dữ liệu cũ) được xếp tự động theo hàng 3 cột */
+function parseWidgets(json: string): Widget[] {
+  let raw: Widget[] = [], v = 1
+  try { const l = JSON.parse(json || '{}'); raw = Array.isArray(l.widgets) ? l.widgets : []; v = l.v ?? 1 } catch { raw = [] }
+  /* v1 dùng hàng cao 52px; v2 dùng hàng 26px nên quy đổi cho bố cục cũ */
+  const up = (n: number) => (v >= 2 ? n : Math.round((n * 66) / 40))
+  return raw.map((w, n) => {
+    const t = typeOf(w.type)
+    const hasPos = w.x != null && w.y != null && w.w != null && w.h != null
+    return hasPos
+      ? { ...w, y: up(w.y!), h: Math.max(t.minH, up(w.h!)) }
+      : { ...w, w: w.w ?? t.w, h: w.h ?? t.h, x: w.x ?? (n * 4) % COLS, y: w.y ?? Math.floor((n * 4) / COLS) * 8 }
+  })
 }
+const toLayout = (ws: Widget[]): Layout => ws.map(w => ({ i: w.i, x: w.x ?? 0, y: w.y ?? 0, w: w.w ?? 4, h: w.h ?? 3, minW: typeOf(w.type).minW, minH: typeOf(w.type).minH }))
 
-/** Dashboard tùy chỉnh (F57) — canvas widget số liệu do người dùng cấu hình. */
+/** Dashboard tùy chỉnh (F57) — canvas widget số liệu, kéo thả và đổi cỡ bằng lưới 12 cột. */
 export function DashboardsPage() {
   const { slug = '' } = useParams()
   const qc = useQueryClient()
@@ -32,25 +38,26 @@ export function DashboardsPage() {
   const [open, setOpen] = useState(false)
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
-  const [expanded, setExpanded] = useState<string | null>(null)
+  const [activeId, setActiveId] = useState<string | null>(null)
   const refresh = () => qc.invalidateQueries({ queryKey: ['dashboards', slug] })
+  const active = items?.find(d => d.id === activeId) ?? items?.[0] ?? null
 
   async function create() {
     if (!name.trim() || busy) return
     setBusy(true)
     try {
-      const d = await tw.postApiV1WorkspacesSlugDashboards(slug, { name: name.trim(), layoutJson: JSON.stringify({ widgets: [] }) })
-      setName(''); setOpen(false); refresh(); setExpanded(d); toast.ok('Đã tạo dashboard — thêm widget để bắt đầu.')
+      const d = await tw.postApiV1WorkspacesSlugDashboards(slug, { name: name.trim(), layoutJson: JSON.stringify({ v: 2, widgets: [] }) })
+      setName(''); setOpen(false); await refresh(); setActiveId(d); toast.ok('Đã tạo dashboard — bấm "Chỉnh sửa bố cục" để thêm widget.')
     } catch { toast.err('Không tạo được dashboard.') }
     finally { setBusy(false) }
   }
 
   return (
-    <div className="mx-auto max-w-4xl overflow-y-auto p-4 sm:p-6">
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+    <div className="mx-auto w-full max-w-[1480px] px-4 pb-14 pt-5 sm:px-6 lg:px-8">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="w-full sm:w-auto">
           <h1 className="flex items-center gap-2 font-display text-xl font-bold text-1"><Grid2x2 size={20} className="text-dntu-600" /> Dashboards</h1>
-          <p className="mt-0.5 text-[13px] text-3">Bảng số liệu tự thiết kế — gom thẻ thống kê từ nhiều project.</p>
+          <p className="mt-0.5 text-[13px] text-3">Theo dõi tiến độ, khối lượng và rủi ro của công việc trên các project.</p>
         </div>
         <button className="btn btn-primary btn-sm" onClick={() => setOpen(true)}><Plus size={14} /> Dashboard mới</button>
       </div>
@@ -58,20 +65,27 @@ export function DashboardsPage() {
       {isLoading && <div className="flex justify-center py-16"><Spinner size={24} /></div>}
       {!isLoading && !items?.length && (
         <div className="card"><EmptyState artwork="empty" title="Chưa có dashboard nào"
-          hint="Tạo dashboard và thêm widget để theo dõi số liệu cách riêng của bạn."
+          hint="Tạo dashboard rồi thêm widget để theo dõi số liệu theo cách riêng của bạn."
           action={<button className="btn btn-primary btn-sm" onClick={() => setOpen(true)}><Plus size={14} /> Tạo dashboard</button>} /></div>
       )}
 
-      <div className="space-y-3">
-        {items?.map(d => (
-          <DashboardCard key={d.id} slug={slug} d={d} expanded={expanded === d.id} meId={me?.id ?? ''}
-            onToggle={() => setExpanded(e => e === d.id ? null : d.id)}
-            projects={projects ?? []} onDone={refresh} />
-        ))}
-      </div>
+      {!!items?.length && (
+        <div role="tablist" className="mb-3 flex items-center gap-5 overflow-x-auto border-b border-app">
+          {items.map(d => (
+            <button key={d.id} type="button" role="tab" aria-selected={active?.id === d.id} onClick={() => setActiveId(d.id)}
+              className={cx('inline-flex shrink-0 items-center gap-1.5 border-b-2 pb-2 pt-1 text-[13px] font-medium transition-colors',
+                active?.id === d.id ? 'border-dntu-600 text-1' : 'border-transparent text-3 hover:text-1')}>
+              {d.name}
+              {d.isShared ? <Share2 size={11} className="text-mint-600" /> : <Lock size={11} className="text-3" />}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {active && <DashboardView key={active.id} slug={slug} d={active} meId={me?.id ?? ''} projects={projects ?? []} onDone={refresh} />}
 
       <Modal open={open} onClose={() => setOpen(false)} title="Dashboard mới" description="Đặt tên rồi thêm widget sau.">
-        <Field label="Tên dashboard"><input className="input" value={name} onChange={e => setName(e.target.value)} placeholder="Ví dụ: Tổng quan đồ án nhóm 7" autoFocus /></Field>
+        <Field label="Tên dashboard"><input className="input" value={name} onChange={e => setName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') void create() }} placeholder="Ví dụ: Tổng quan đồ án nhóm 7" autoFocus /></Field>
         <ModalFooter>
           <button className="btn btn-outline" onClick={() => setOpen(false)}>Hủy</button>
           <button className="btn btn-primary" disabled={busy || name.trim().length < 2} onClick={create}><Check size={14} /> Tạo</button>
@@ -81,141 +95,164 @@ export function DashboardsPage() {
   )
 }
 
-function DashboardCard({ slug, d, expanded, onToggle, projects, onDone, meId }: {
-  slug: string; d: Dashboard; expanded: boolean; onToggle: () => void
-  projects: { id: string; name: string; color: string }[]; onDone: () => void; meId: string
+function DashboardView({ slug, d, meId, projects, onDone }: {
+  slug: string; d: Dashboard; meId: string; projects: ProjectLite[]; onDone: () => void
 }) {
-  const layout = parseLayout(d.layoutJson)
   const isOwner = d.ownerId === meId
+  const [editMode, setEditMode] = useState(false)
+  const editing = isOwner && editMode
+  const [widgets, setWidgets] = useState<Widget[]>(() => parseWidgets(d.layoutJson))
   const [shared, setShared] = useState(d.isShared)
+  const [scope, setScope] = useState('')
+  const qc = useQueryClient()
+  const [spin, setSpin] = useState(false)
+  const [cfg, setCfg] = useState<{ widget: Widget | null; type: string } | null>(null)
+  const { width, containerRef, mounted } = useContainerWidth()
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const latest = useRef(widgets)
+  latest.current = widgets
 
-  async function saveLayout(widgets: Widget[]) {
-    try {
-      await tw.patchApiV1WorkspacesSlugDashboardsDid(slug, d.id, { layoutJson: JSON.stringify({ widgets }) })
-      onDone()
-    } catch { toast.err('Không lưu được bố cục — chỉ chủ dashboard mới sửa được.') }
+  useEffect(() => () => clearTimeout(saveTimer.current), [])
+
+  async function persist(next: Widget[]) {
+    try { await tw.patchApiV1WorkspacesSlugDashboardsDid(slug, d.id, { layoutJson: JSON.stringify({ v: 2, widgets: next }) }); onDone() }
+    catch { toast.err('Không lưu được bố cục — chỉ chủ dashboard mới sửa được.') }
+  }
+  function commit(next: Widget[], delay = 0) {
+    setWidgets(next)
+    clearTimeout(saveTimer.current)
+    saveTimer.current = setTimeout(() => void persist(next), delay)
   }
 
+  function onLayoutChange(layout: Layout) {
+    if (!editing) return
+    const cur = latest.current
+    let changed = false
+    const next = cur.map(w => {
+      const l = layout.find(x => x.i === w.i)
+      if (!l) return w
+      if (l.x === w.x && l.y === w.y && l.w === w.w && l.h === w.h) return w
+      changed = true
+      return { ...w, x: l.x, y: l.y, w: l.w, h: l.h }
+    })
+    if (changed) commit(next, 500)
+  }
+
+  function saveWidget(patch: { title?: string; projectId?: string; metric?: string }, type: string, existing: Widget | null) {
+    if (existing) { commit(widgets.map(w => w.i === existing.i ? { ...w, ...patch } : w)); return }
+    const t = typeOf(type)
+    const colBottom = (x: number) => widgets.filter(w => (w.x ?? 0) < x + t.w && (w.x ?? 0) + (w.w ?? 0) > x).reduce((m, w) => Math.max(m, (w.y ?? 0) + (w.h ?? 0)), 0)
+    const xs = Array.from({ length: COLS - t.w + 1 }, (_, k) => k).filter(k => k % 4 === 0)
+    const x = xs.reduce((best, k) => (colBottom(k) < colBottom(best) ? k : best), xs[0] ?? 0)
+    commit([...widgets, { i: `w${Date.now()}`, type, ...patch, x, y: colBottom(x), w: t.w, h: t.h }])
+  }
+
+  const layout = useMemo(() => toLayout(widgets), [widgets])
+
   return (
-    <div className="card">
-      <div className="flex items-center gap-3 px-4 py-3">
-        <button className="min-w-0 flex-1 text-left" onClick={onToggle}>
-          <div className="flex items-center gap-2">
-            <span className="truncate text-[14px] font-semibold text-1">{d.name}</span>
-            {shared ? <Share2 size={12} className="shrink-0 text-mint-600" /> : <Lock size={12} className="shrink-0 text-3" />}
-          </div>
-          <div className="mt-0.5 text-[12px] text-3">{d.ownerName} · {layout.widgets.length} widget · cập nhật {timeAgo(d.updatedAt)}</div>
+    <div>
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <div className="min-w-0 flex-1 text-[12.5px] text-3">{editing
+          ? <span className="font-medium text-dntu-700 dark:text-dntu-300">Đang chỉnh sửa bố cục — kéo thanh tiêu đề để di chuyển, kéo cạnh hoặc góc để đổi kích thước. Tự động lưu.</span>
+          : <>{d.ownerName} · {widgets.length} widget · cập nhật {timeAgo(d.updatedAt)}</>}</div>
+        <SelectChip outline icon={<FolderKanban size={14} />} label="Project" value={scope} onChange={setScope} allLabel="Tất cả project" width={230} title="Lọc toàn bộ dashboard theo project"
+          options={projects.map(p => ({ value: p.id, label: p.name, icon: <span className="h-2 w-2 rounded-[2px]" style={{ background: p.color }} /> }))} />
+        <button type="button" className="btn btn-outline btn-sm" title="Tải lại số liệu" onClick={async () => { setSpin(true); await qc.invalidateQueries({ queryKey: ['widget-items', slug] }); setTimeout(() => setSpin(false), 600) }}>
+          <RefreshCw size={13} className={spin ? 'animate-spin' : ''} /> Làm mới
         </button>
-        {isOwner && (<>
-          <button className="text-xs text-3 hover:text-1" onClick={async () => {
+        {isOwner && editing && (
+          <Dropdown width={300} align="right" maxHeight={460} trigger={<button type="button" className="btn btn-outline btn-sm"><Plus size={13} /> Thêm widget</button>}>
+            {close => (
+              <div>
+                {(['kpi', 'chart', 'list'] as const).map(g => (
+                  <div key={g}>
+                    <div className="px-2.5 pb-0.5 pt-2 text-[10.5px] font-semibold uppercase tracking-wide text-3">{g === 'kpi' ? 'Chỉ số' : g === 'chart' ? 'Biểu đồ' : 'Danh sách'}</div>
+                    {WIDGET_TYPES.filter(t => t.group === g).map(t => (
+                      <button key={t.type} type="button" className="flex w-full items-start gap-2.5 rounded-[5px] px-2.5 py-1.5 text-left transition-colors hover:bg-dntu-50 dark:hover:bg-dntu-950" onClick={() => { close(); setCfg({ widget: null, type: t.type }) }}>
+                        <t.Icon size={16} className="mt-0.5 shrink-0 text-3" />
+                        <span className="min-w-0"><span className="block text-[13px] font-medium text-1">{t.label}</span><span className="block text-[11.5px] text-3">{t.desc}</span></span>
+                      </button>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            )}
+          </Dropdown>
+        )}
+        {isOwner && (
+          <button type="button" className={cx('btn btn-sm', editing ? 'btn-primary' : 'btn-outline')} onClick={() => setEditMode(e => !e)}>
+            {editing ? <><Check size={13} /> Hoàn tất</> : <><Pencil size={13} /> Chỉnh sửa bố cục</>}
+          </button>
+        )}
+        {isOwner && !editing && (<>
+          <button type="button" className="btn btn-outline btn-sm" onClick={async () => {
             try { await tw.patchApiV1WorkspacesSlugDashboardsDid(slug, d.id, { isShared: !shared }); setShared(!shared); onDone(); toast.ok(!shared ? 'Dashboard đã chia sẻ với workspace.' : 'Dashboard đã chuyển riêng tư.') }
             catch { toast.err('Chỉ chủ dashboard mới đổi được chia sẻ.') }
-          }}>{shared ? 'Hủy chia sẻ' : 'Chia sẻ'}</button>
-          <button className="text-3 hover:text-dntu-600" onClick={async () => {
+          }}>{shared ? <><Lock size={13} /> Hủy chia sẻ</> : <><Share2 size={13} /> Chia sẻ</>}</button>
+          <button type="button" className="inline-flex h-8 w-8 items-center justify-center rounded-md text-3 transition-colors hover:bg-dntu-50 hover:text-dntu-600 dark:hover:bg-dntu-950" title="Xóa dashboard" onClick={async () => {
+            if (!window.confirm(`Xóa dashboard "${d.name}"?`)) return
             try { await tw.deleteApiV1WorkspacesSlugDashboardsDid(slug, d.id); onDone(); toast.ok('Đã xóa dashboard.') }
             catch { toast.err('Chỉ chủ dashboard mới xóa được.') }
           }}><Trash2 size={14} /></button>
         </>)}
       </div>
 
-      {expanded && (
-        <div className="border-t border-app p-4">
-          {isOwner && <WidgetPalette widgets={layout.widgets} projects={projects} save={saveLayout} />}
-          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {layout.widgets.map((w, idx) => (
-              <WidgetCell key={w.i} slug={slug} w={w} projects={projects} onRemove={isOwner ? () => saveLayout(layout.widgets.filter((_, i2) => i2 !== idx)) : undefined} />
-            ))}
-          </div>
-          {!layout.widgets.length && <EmptyState artwork="empty" title="Dashboard trống" hint="Chọn loại widget ở trên để thêm thẻ số liệu." />}
-        </div>
-      )}
-    </div>
-  )
-}
 
-function WidgetPalette({ widgets, projects, save }: {
-  widgets: Widget[]
-  projects: { id: string; name: string; color: string }[]; save: (w: Widget[]) => Promise<void>
-}) {
-  const [type, setType] = useState('stat')
-  const [projectId, setProjectId] = useState('')
-  const [title, setTitle] = useState('')
-  return (
-    <div className="flex flex-wrap items-center gap-2 rounded-lg bg-app p-2.5">
-      <span className="text-[12px] font-medium text-2">Thêm widget:</span>
-      <select className="input w-auto py-1 text-xs" value={type} onChange={e => setType(e.target.value)}>
-        {WIDGET_TYPES.map(w => <option key={w.type} value={w.type} title={w.desc}>{w.label}</option>)}
-      </select>
-      <select className="input w-auto py-1 text-xs" value={projectId} onChange={e => setProjectId(e.target.value)}>
-        <option value="">Toàn workspace</option>
-        {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-      </select>
-      <input className="input w-36 py-1 text-xs" placeholder="Tiêu đề (tùy chọn)" value={title} onChange={e => setTitle(e.target.value)} />
-      <button className="btn btn-outline btn-sm" onClick={() => {
-        save([...widgets, { i: `w${Date.now()}`, type, title: title.trim() || undefined, projectId: projectId || undefined }])
-        setTitle('')
-      }}><Plus size={12} /> Thêm</button>
-    </div>
-  )
-}
-
-function WidgetCell({ slug, w, projects, onRemove }: {
-  slug: string; w: Widget; projects: { id: string; name: string; color: string }[]; onRemove?: () => void
-}) {
-  const { data } = useQuery({
-    queryKey: ['widget', slug, w.type, w.projectId],
-    queryFn: () => tw.getApiV1WorkspacesSlugItems(slug, { ...(w.projectId ? { projectId: w.projectId } : {}), pageSize: 200 }),
-  })
-  const items = (data as any)?.items ?? []
-  const total = items.length
-  const done = items.filter((i: any) => i.stateGroup === 'Completed').length
-  const started = items.filter((i: any) => i.stateGroup === 'Started').length
-  const overdue = items.filter((i: any) => i.dueDate && new Date(i.dueDate) < new Date() && i.stateGroup !== 'Completed' && i.stateGroup !== 'Cancelled')
-  const pname = w.projectId ? projects.find(p => p.id === w.projectId)?.name ?? 'Project' : 'Toàn workspace'
-  const label = w.title ?? `${WIDGET_TYPES.find(t => t.type === w.type)?.label ?? 'Widget'} — ${pname}`
-
-  return (
-    <div className="card relative p-3.5">
-      {onRemove && <button className="absolute right-2 top-2 text-3 hover:text-dntu-600" onClick={onRemove}><X size={13} /></button>}
-      <div className="mb-2 truncate pr-5 text-[11.5px] font-medium uppercase tracking-wide text-3">{label}</div>
-      {w.type === 'stat' && (
-        <div className="grid grid-cols-3 gap-2 text-center">
-          <div><div className="font-display text-2xl font-bold text-1">{total}</div><div className="text-[10.5px] text-3">Tổng</div></div>
-          <div><div className="font-display text-2xl font-bold text-amber-600">{started}</div><div className="text-[10.5px] text-3">Đang làm</div></div>
-          <div><div className="font-display text-2xl font-bold text-mint-600">{done}</div><div className="text-[10.5px] text-3">Xong</div></div>
-        </div>
-      )}
-      {w.type === 'progress' && (
-        <div>
-          <div className="mb-1 flex justify-between text-[12px]"><span className="text-3">{done}/{total} việc</span><span className="font-semibold text-1">{total ? Math.round(done / total * 100) : 0}%</span></div>
-          <div className="h-2 overflow-hidden rounded-full bg-ink-200 dark:bg-ink-700"><div className="h-full bg-mint-500" style={{ width: `${total ? done / total * 100 : 0}%` }} /></div>
-        </div>
-      )}
-      {w.type === 'priority' && (
-        <div className="space-y-1">
-          {[['urgent', 'Khẩn cấp', 'bg-dntu-600'], ['high', 'Cao', 'bg-amber-500'], ['medium', 'Trung bình', 'bg-gold-400'], ['low', 'Thấp', 'bg-ink-300'], ['none', 'Không', 'bg-ink-200 dark:bg-ink-700']].map(([v, l, c]) => {
-            const n = items.filter((i: any) => i.priority === v).length
-            return (
-              <div key={v} className="flex items-center gap-2 text-[12px]">
-                <span className="w-16 text-3">{l}</span>
-                <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-ink-100 dark:bg-ink-800"><div className={cx('h-full', c)} style={{ width: `${total ? n / total * 100 : 0}%` }} /></div>
-                <span className="w-6 text-right tabular-nums text-2">{n}</span>
+      <div ref={containerRef} className={cx('dash-canvas rounded-lg', editing && 'is-editing')}>
+        {mounted && widgets.length > 0 && (
+          <ReactGridLayout width={width} layout={layout} onLayoutChange={onLayoutChange}
+            gridConfig={{ cols: COLS, rowHeight: ROW, margin: [14, 14], containerPadding: [0, 0], maxRows: Infinity }}
+            dragConfig={{ enabled: editing, handle: '.dash-handle', bounded: false, threshold: 3 }}
+            resizeConfig={{ enabled: editing, handles: ['se', 'sw', 'ne', 'nw', 'e', 'w', 'n', 's'] }}>
+            {widgets.map(w => (
+              <div key={w.i}>
+                <WidgetCard slug={slug} w={w} projects={projects} scopeProject={scope} editing={editing}
+                  onEdit={() => setCfg({ widget: w, type: w.type })}
+                  onRemove={() => commit(widgets.filter(x => x.i !== w.i))} />
               </div>
-            )
-          })}
-        </div>
-      )}
-      {w.type === 'overdue' && (
-        <div>
-          {overdue.slice(0, 4).map((i: any) => (
-            <Link key={i.id} to={`/${slug}/projects/${i.projectId}/items/${i.id}`} className="block truncate py-0.5 text-[12.5px] text-1 hover:text-dntu-600">
-              <span className="font-mono text-[11px] text-3">{i.key}</span> {i.title}
-            </Link>
-          ))}
-          {!overdue.length && <div className="py-2 text-center text-[12px] text-mint-600">Không có việc quá hạn</div>}
-          {overdue.length > 4 && <div className="pt-1 text-[11px] text-3">+{overdue.length - 4} việc khác</div>}
-        </div>
-      )}
+            ))}
+          </ReactGridLayout>
+        )}
+        {!widgets.length && (
+          <div className="card">
+            <EmptyState artwork="empty" title="Dashboard trống"
+              hint={isOwner ? 'Bấm Chỉnh sửa bố cục, rồi Thêm widget để bắt đầu.' : 'Chủ dashboard chưa thêm widget nào.'} />
+          </div>
+        )}
+      </div>
+
+      <WidgetModal cfg={cfg} projects={projects} onClose={() => setCfg(null)} onSave={(patch) => { if (cfg) saveWidget(patch, cfg.type, cfg.widget); setCfg(null) }} />
     </div>
+  )
+}
+
+function WidgetModal({ cfg, projects, onClose, onSave }: {
+  cfg: { widget: Widget | null; type: string } | null; projects: ProjectLite[]; onClose: () => void
+  onSave: (patch: { title?: string; projectId?: string; metric?: string }) => void
+}) {
+  const [title, setTitle] = useState('')
+  const [projectId, setProjectId] = useState('')
+  const [metric, setMetric] = useState('total')
+  useEffect(() => { if (cfg) { setTitle(cfg.widget?.title ?? ''); setProjectId(cfg.widget?.projectId ?? ''); setMetric(cfg.widget?.metric ?? 'total') } }, [cfg])
+  const t = typeOf(cfg?.type ?? 'stat')
+  return (
+    <Modal open={!!cfg} onClose={onClose} size="sm" title={cfg?.widget ? `Cấu hình ${t.label.toLowerCase()}` : `Thêm ${t.label.toLowerCase()}`} description={t.desc}>
+      <div className="space-y-3">
+        {cfg?.type === 'kpi' && (
+          <Field label="Chỉ số">
+            <SelectChip compact outline icon={<Gauge size={14} />} label="Chỉ số" value={metric} onChange={setMetric} width={260} options={KPI_METRICS} />
+          </Field>
+        )}
+        <Field label="Dữ liệu từ">
+          <SelectChip compact outline icon={<Grid2x2 size={14} />} label="Dữ liệu" value={projectId} onChange={setProjectId} width={260}
+            options={[{ value: '', label: 'Toàn workspace' }, ...projects.map(p => ({ value: p.id, label: p.name, icon: <span className="h-2 w-2 rounded-[2px]" style={{ background: p.color }} /> }))]} />
+        </Field>
+        <Field label="Tiêu đề" optional><input className="input" value={title} onChange={e => setTitle(e.target.value)} placeholder={cfg?.type === 'kpi' ? (KPI_METRICS.find(m => m.value === metric)?.label ?? t.label) : t.label} /></Field>
+      </div>
+      <ModalFooter>
+        <button className="btn btn-outline" onClick={onClose}>Hủy</button>
+        <button className="btn btn-primary" onClick={() => onSave({ title: title.trim() || undefined, projectId: projectId || undefined, ...(cfg?.type === 'kpi' ? { metric } : {}) })}><Check size={14} /> {cfg?.widget ? 'Lưu' : 'Thêm'}</button>
+      </ModalFooter>
+    </Modal>
   )
 }

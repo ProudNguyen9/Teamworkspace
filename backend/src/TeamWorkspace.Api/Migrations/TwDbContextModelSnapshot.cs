@@ -1306,8 +1306,17 @@ namespace TeamWorkspace.Api.Migrations
                     b.Property<Guid>("ItemId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("nvarchar(512)");
+
                     b.Property<string>("Provider")
                         .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("nvarchar(512)");
+
+                    b.Property<string>("Status")
                         .HasMaxLength(512)
                         .HasColumnType("nvarchar(512)");
 
@@ -1857,6 +1866,11 @@ namespace TeamWorkspace.Api.Migrations
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("RepoUrl")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("nvarchar(512)");
+
+                    b.Property<string>("WebhookSecret")
                         .IsRequired()
                         .HasMaxLength(512)
                         .HasColumnType("nvarchar(512)");

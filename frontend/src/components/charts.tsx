@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { cx } from '../lib/utils'
 
 /**
@@ -122,61 +122,76 @@ export function ColumnChart({ data, height = 172, colWidth = 44, color = 'var(--
 
 // ---------- Radar (đa giác cân bằng — ưu tiên, phân bổ) ----------
 
-export function Radar({ data, size = 240, rings = 3, color = 'var(--color-dntu-600)', maxValue }: {
+export function Radar({ data, size = 300, rings = 4, color = 'var(--color-dntu-600)', maxValue = 100, unit = '' }: {
   data: { label: string; value: number }[]
   size?: number
   rings?: number
   color?: string
   maxValue?: number
+  unit?: string
 }) {
+  const [hover, setHover] = useState<number | null>(null)
   const n = data.length
   const cx = size / 2
   const cy = size / 2
-  const R = size / 2 - 36 // chừa chỗ cho nhãn trục
-  const max = Math.max(1, maxValue ?? Math.max(1, ...data.map(d => d.value)))
+  const R = size / 2 - 40 // chừa chỗ cho nhãn trục
+  const max = Math.max(1, maxValue)
   const angle = (i: number) => -Math.PI / 2 + (i * 2 * Math.PI) / n
   const at = (i: number, r: number) => [cx + r * Math.cos(angle(i)), cy + r * Math.sin(angle(i))] as const
-
   const ringPoints = (frac: number) => data.map((_, i) => at(i, R * frac).join(',')).join(' ')
-  const valuePoints = data.map((d, i) => at(i, Math.max(0.03, d.value / max) * R))
+  const valuePoints = data.map((d, i) => at(i, Math.max(0.02, Math.min(1, d.value / max)) * R))
 
   if (n < 3) return null
 
   return (
-    <svg viewBox={`0 0 ${size} ${size}`} width={size} height={size} className="mx-auto block">
-      {/* lưới đa giác đồng tâm */}
+    <svg viewBox={`-60 0 ${size + 120} ${size}`} className="mx-auto block h-auto w-full" style={{ maxWidth: size + 120 }} onMouseLeave={() => setHover(null)}>
       {Array.from({ length: rings }, (_, i) => i + 1).map(i => (
-        <polygon key={i} points={ringPoints(i / rings)} fill="none"
-          stroke="var(--tw-border)" strokeWidth={1} opacity={i === rings ? 0.9 : 0.45} />
+        <polygon key={i} points={ringPoints(i / rings)} fill={i % 2 ? 'var(--color-dntu-50)' : 'none'} fillOpacity={i % 2 ? 0.55 : 0}
+          stroke="var(--tw-border)" strokeWidth={1} />
       ))}
-      {/* trục từ tâm ra đỉnh */}
+      {Array.from({ length: rings }, (_, i) => i + 1).map(i => (
+        <text key={'t' + i} x={cx + 4} y={cy - (R * i) / rings + 3} fontSize={9} fill="var(--tw-text-3)">{Math.round((max * i) / rings)}</text>
+      ))}
       {data.map((_, i) => {
         const [x, y] = at(i, R)
-        return <line key={i} x1={cx} y1={cy} x2={x} y2={y} stroke="var(--tw-border)" strokeWidth={1} opacity={0.45} />
+        return <line key={i} x1={cx} y1={cy} x2={x} y2={y} stroke="var(--tw-border)" strokeWidth={1} />
       })}
-      {/* vùng dữ liệu */}
-      <polygon points={valuePoints.map(p => p.join(',')).join(' ')}
-        fill={color} fillOpacity={0.14} stroke={color} strokeWidth={1.6} strokeLinejoin="round" />
-      {data.map((d, i) => {
+      <polygon points={valuePoints.map(p => p.join(',')).join(' ')} fill={color} fillOpacity={0.18} stroke={color} strokeWidth={2.2} strokeLinejoin="round" />
+      {data.map((_, i) => {
         const [x, y] = valuePoints[i]
+        const [hx, hy] = at(i, R + 10)
         return (
-          <circle key={i} cx={x} cy={y} r={2.6} fill="var(--tw-surface)" stroke={color} strokeWidth={1.6}>
-            <title>{d.label}: {d.value}</title>
-          </circle>
+          <g key={i} onMouseEnter={() => setHover(i)}>
+            <circle cx={hx} cy={hy} r={24} fill="transparent" />
+            <circle cx={x} cy={y} r={hover === i ? 6 : 4} fill="var(--tw-surface)" stroke={color} strokeWidth={2.2} className="transition-all" />
+          </g>
         )
       })}
-      {/* nhãn trục */}
       {data.map((d, i) => {
-        const [x, y] = at(i, R + 18)
+        const [x, y] = at(i, R + 20)
         const c = Math.cos(angle(i))
+        const s = Math.sin(angle(i))
         return (
-          <text key={i} x={x} y={y + 3.5}
+          <text key={i} x={x} y={y + (s > 0.5 ? 6 : s < -0.5 ? -2 : 3.5)}
             textAnchor={c > 0.35 ? 'start' : c < -0.35 ? 'end' : 'middle'}
-            fontSize={10.5} fontWeight={600} fill="var(--tw-text-3)">
+            fontSize={11.5} fontWeight={hover === i ? 700 : 600} fill={hover === i ? 'var(--tw-text-1)' : 'var(--tw-text-2)'}>
             {d.label}
           </text>
         )
       })}
+      {hover != null && (() => {
+        const [x, y] = valuePoints[hover]
+        const w = 86, h = 38
+        const left = Math.min(Math.max(4, x - w / 2), size - w - 4)
+        const top = y - h - 12 < 4 ? y + 12 : y - h - 12
+        return (
+          <g pointerEvents="none">
+            <rect x={left} y={top} width={w} height={h} rx={5} fill="var(--tw-surface)" stroke="var(--tw-border)" />
+            <text x={left + w / 2} y={top + 15} textAnchor="middle" fontSize={10.5} fill="var(--tw-text-2)">{data[hover].label}</text>
+            <text x={left + w / 2} y={top + 30} textAnchor="middle" fontSize={13} fontWeight={700} fill="var(--tw-text-1)">{Math.round(data[hover].value)}{unit}</text>
+          </g>
+        )
+      })()}
     </svg>
   )
 }

@@ -20,6 +20,15 @@ export function fmtDate(iso?: string | null): string {
   return new Date(iso.length <= 10 ? iso + 'T00:00:00' : iso).toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' })
 }
 
+/** ngày trong nhật ký có thể là dd/MM/yyyy (dữ liệu cũ) hoặc yyyy-MM-dd; không hợp lệ thì trả nguyên văn */
+export function fmtActivityDate(v?: string | null): string {
+  if (!v) return ''
+  const vn = v.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/)
+  if (vn) return `${vn[1].padStart(2, '0')}/${vn[2].padStart(2, '0')}/${vn[3]}`
+  const d = new Date(v.length <= 10 ? v + 'T00:00:00' : v)
+  return Number.isNaN(+d) ? v : d.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' })
+}
+
 export function initials(name: string): string {
   const parts = name.trim().split(/\s+/)
   return (parts.length === 1 ? parts[0].slice(0, 2) : parts[0][0] + parts[parts.length - 1][0]).toUpperCase()

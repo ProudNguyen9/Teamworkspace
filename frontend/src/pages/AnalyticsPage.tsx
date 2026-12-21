@@ -1,16 +1,16 @@
 import { useQuery } from '@tanstack/react-query'
-import { BarChart3, CheckCircle2, Clock3, Layers, RefreshCw, Zap } from 'lucide-react'
+import { BarChart3, CheckCircle2, Clock3, Layers, RefreshCw, Zap, type LucideIcon } from 'lucide-react'
 import { useParams } from 'react-router-dom'
-import type { ReactNode } from 'react'
 import { tw } from '../api'
 import type { AnalyticsResult, WorkspaceAnalyticsResponse } from '../api/generated'
 import { priorityMeta } from '../lib/utils'
 import { Avatar, EmptyState } from '../components/ui'
-import { ChartCard, ColumnChart, Donut, Gauge, HBar } from '../components/charts'
+import { ChartCard, ColumnChart, Donut, HBar, Radar } from '../components/charts'
 
 type Analytics = AnalyticsResult & Partial<Pick<WorkspaceAnalyticsResponse, 'totalProjects' | 'members' | 'perProject'>>
 
 const PRIORITY_ORDER = ['Urgent', 'High', 'Medium', 'Low', 'None']
+const clamp = (n: number) => Math.max(0, Math.min(100, n))
 
 export function AnalyticsPage() {
   const { slug = '', pid = '' } = useParams()
@@ -32,20 +32,39 @@ export function AnalyticsPage() {
     )
   }
 
-  const pct = data.totalItems ? Math.round((data.completed / data.totalItems) * 100) : 0
+  const total = data.totalItems
+  const open = Math.max(0, total - data.completed)
+  const pct = total ? Math.round((data.completed / total) * 100) : 0
   const priorities = [...data.byPriority].sort((a, b) => {
     const ia = PRIORITY_ORDER.indexOf(a.priority), ib = PRIORITY_ORDER.indexOf(b.priority)
     return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib)
   })
 
+  /* hồ sơ sức khỏe: các chỉ số đã chuẩn hóa 0–100 (càng cao càng tốt) */
+  const loads = data.workload.map(w => w.open)
+  const mean = loads.length ? loads.reduce((a, b) => a + b, 0) / loads.length : 0
+  const cv = mean ? Math.sqrt(loads.reduce((a, b) => a + (b - mean) ** 2, 0) / loads.length) / mean : 0
+  const hot = (priorities.find(p => p.priority === 'Urgent')?.count ?? 0) + (priorities.find(p => p.priority === 'High')?.count ?? 0)
+  const projRates = data.perProject?.filter(p => p.total > 0).map(p => p.rate) ?? []
+  const health: { label: string; value: number; hint: string }[] = [
+    { label: 'Hoàn thành', value: pct, hint: `${data.completed}/${total} công việc đã xong` },
+    { label: 'Đúng hạn', value: open ? clamp(100 - (data.overdue / open) * 100) : 100, hint: data.overdue ? `${data.overdue} việc đang trễ hạn` : 'không có việc trễ' },
+    { label: 'Cân bằng tải', value: loads.length ? clamp(100 - cv * 100) : 0, hint: loads.length ? `${loads.length} người đang có việc` : 'chưa phân công' },
+    { label: 'Kiểm soát ưu tiên', value: total ? clamp(100 - (hot / total) * 100) : 100, hint: `${hot} việc cao hoặc khẩn` },
+    ...(projRates.length ? [{ label: 'Tiến độ project', value: clamp(projRates.reduce((a, b) => a + b, 0) / projRates.length), hint: `trung bình ${projRates.length} project` }] : []),
+    { label: 'Nhịp sprint', value: data.velocity.length > 1 ? clamp((data.velocity[data.velocity.length - 1].done / Math.max(1, data.velocity.reduce((a, v) => a + v.done, 0) / data.velocity.length)) * 70) : data.activeSprints ? 70 : 0, hint: data.velocity.length > 1 ? 'so với vận tốc trung bình' : `${data.activeSprints} sprint đang chạy` },
+  ]
+  const score = Math.round(health.reduce((a, h) => a + h.value, 0) / health.length)
+  const tone = (v: number) => (v >= 75 ? '#00a57d' : v >= 50 ? '#f5a524' : '#e5484d')
+
   return (
-    <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
-      <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
+    <div className="mx-auto w-full max-w-[1180px] px-4 pb-14 pt-6 sm:px-6 lg:px-8">
+      <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="font-display flex items-center gap-2 text-xl font-bold text-1">
+          <h1 className="flex items-center gap-2 font-display text-xl font-bold text-1">
             <BarChart3 size={20} className="ink-accent" /> Phân tích
           </h1>
-          <p className="mt-1 text-[12.5px] text-3">
+          <p className="mt-0.5 text-[13px] text-3">
             {pid ? 'Số liệu tổng hợp của project' : `Số liệu tổng hợp toàn workspace${data.totalProjects != null ? ` · ${data.totalProjects} project` : ''}${data.members != null ? ` · ${data.members} thành viên` : ''}`}
           </p>
         </div>
@@ -54,48 +73,40 @@ export function AnalyticsPage() {
         </button>
       </div>
 
-      {/* 1 — tổng quan: 4 chỉ số cốt lõi */}
-      <div className="mb-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat icon={<Layers size={15} />} label="Tổng công việc" value={data.totalItems} color="#5d9cec"
-          hint={`${data.byState.length} trạng thái`} />
-        <Stat icon={<CheckCircle2 size={15} />} label="Hoàn thành" value={data.completed} color="#00a57d"
-          hint={`${pct}% tổng việc`} bar={pct} />
-        <Stat icon={<Clock3 size={15} />} label="Quá hạn" value={data.overdue} color="#e5484d"
-          hint={data.overdue ? 'cần xử lý ngay' : 'không có việc trễ'} />
-        <Stat icon={<Zap size={15} />} label="Sprint đang chạy" value={data.activeSprints} color="#ab1f24" />
+      {/* 1 — bốn chỉ số cốt lõi (kiểu thẻ project) */}
+      <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Stat Icon={Layers} label="Tổng công việc" value={total} color="#5d9cec" hint={`${open} đang mở`} bar={pct} />
+        <Stat Icon={CheckCircle2} label="Hoàn thành" value={data.completed} color="#00a57d" hint={`${pct}% tổng việc`} bar={pct} />
+        <Stat Icon={Clock3} label="Quá hạn" value={data.overdue} color="#ab1f24" hint={data.overdue ? 'cần xử lý ngay' : 'không có việc trễ'} bar={open ? Math.round((data.overdue / open) * 100) : 0} />
+        <Stat Icon={Zap} label="Sprint đang chạy" value={data.activeSprints} color="#f5a524" hint={data.velocity.length ? `${data.velocity.length} sprint đã đo` : 'chưa có sprint hoàn thành'} />
       </div>
 
-      {/* 2 — sức khỏe: cung tiến độ + tỉ lệ dẫn xuất (không lặp KPI) */}
-      {!!data.totalItems && (() => {
-        const urgentShare = Math.round(((priorities.find(p => p.priority === 'Urgent')?.count ?? 0) + (priorities.find(p => p.priority === 'High')?.count ?? 0)) / data.totalItems * 100)
-        const lateShare = Math.round(data.overdue / data.totalItems * 100)
-        const openPerMember = data.workload.length ? ((data.totalItems - data.completed) / data.workload.length).toFixed(1) : '—'
-        const healthMetrics: { label: string; value: string; hint: string; tone: string }[] = [
-          { label: 'Ưu tiên cao/khẩn', value: `${urgentShare}%`, hint: 'tỉ trọng trong tổng việc', tone: urgentShare > 40 ? '#e5484d' : '#e8833a' },
-          { label: 'Tỉ lệ quá hạn', value: `${lateShare}%`, hint: data.overdue ? `${data.overdue} việc cần xử lý` : 'không có việc trễ', tone: lateShare ? '#e5484d' : '#00a57d' },
-          { label: 'Việc mở / người', value: String(openPerMember), hint: data.workload.length ? `${data.workload.length} người có việc` : 'chưa phân công', tone: '#5d9cec' },
-        ]
-        return (
-          <div className="card mb-4 flex flex-col items-center gap-5 p-5 sm:flex-row sm:gap-8">
-            <div className="shrink-0">
-              <Gauge value={pct} label="hoàn thành" caption={`${data.completed}/${data.totalItems} công việc`} />
-            </div>
-            <div className="h-px w-full bg-app sm:h-16 sm:w-px" />
-            <div className="grid w-full flex-1 grid-cols-2 gap-x-8 gap-y-4 lg:grid-cols-3">
-              {healthMetrics.map(m => (
-                <div key={m.label} className="min-w-0">
-                  <div className="flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-wide text-3">
-                    <span className="h-1.5 w-1.5 rounded-full" style={{ background: m.tone }} />
-                    {m.label}
-                  </div>
-                  <div className="font-display mt-1 text-[20px] font-bold leading-none text-1">{m.value}</div>
-                  <div className="mt-1 text-[11px] text-3">{m.hint}</div>
-                </div>
-              ))}
+      {/* 2 — hồ sơ sức khỏe: biểu đồ radar + điểm từng chiều */}
+      {!!total && (
+        <ChartCard className="mb-4" title="Hồ sơ sức khỏe" caption="Các chiều đã chuẩn hóa 0–100, vùng càng rộng và đều thì workspace càng khỏe">
+          <div className="grid items-center gap-6 lg:grid-cols-[minmax(0,480px)_1fr]">
+            <Radar data={health} size={360} unit="%" />
+            <div>
+              <div className="mb-4 flex items-end gap-3 border-b border-app pb-4">
+                <span className="text-[44px] font-semibold leading-none tabular-nums" style={{ color: tone(score), fontVariantNumeric: "lining-nums tabular-nums" }}>{score}</span>
+                <div className="pb-1"><div className="text-[13.5px] font-semibold text-1">Điểm sức khỏe</div><div className="text-[12px] text-2">{score >= 75 ? 'Tốt' : score >= 50 ? 'Cần theo dõi' : 'Cần cải thiện'} · trung bình {health.length} chiều</div></div>
+              </div>
+              <ul className="space-y-3">
+                {health.map(h => (
+                  <li key={h.label}>
+                    <div className="mb-1 flex items-baseline gap-2 text-[12.5px]">
+                      <span className="font-semibold text-1">{h.label}</span>
+                      <span className="min-w-0 flex-1 truncate text-[11.5px] text-2">{h.hint}</span>
+                      <span className="font-semibold tabular-nums" style={{ color: tone(h.value) }}>{Math.round(h.value)}%</span>
+                    </div>
+                    <div className="h-1.5 overflow-hidden rounded-full bg-dntu-50 dark:bg-ink-800"><div className="h-full rounded-full" style={{ width: `${h.value}%`, background: tone(h.value) }} /></div>
+                  </li>
+                ))}
+              </ul>
             </div>
           </div>
-        )
-      })()}
+        </ChartCard>
+      )}
 
       {/* 3 — phân bổ: trạng thái & độ ưu tiên */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -105,17 +116,17 @@ export function AnalyticsPage() {
               <Donut
                 data={data.byState.map(s => ({ label: s.name, value: s.count, color: s.color }))}
                 center={<>
-                  <span className="font-display text-[26px] font-bold leading-none text-1">{data.totalItems}</span>
-                  <span className="mt-1 text-[10.5px] font-medium uppercase tracking-wide text-3">công việc</span>
+                  <span className="font-display text-[26px] font-bold leading-none text-1">{total}</span>
+                  <span className="mt-1 text-[11px] font-medium text-2">công việc</span>
                 </>}
               />
               <ul className="min-w-[180px] flex-1 space-y-2">
                 {data.byState.map((s, i) => (
-                  <li key={s.name + '-' + i} className="flex items-center gap-2.5 text-[12px]">
+                  <li key={s.name + '-' + i} className="flex items-center gap-2.5 text-[12.5px]">
                     <span className="h-2.5 w-2.5 shrink-0 rounded-[3px]" style={{ background: s.color }} />
-                    <span className="min-w-0 flex-1 truncate font-medium text-2">{s.name}</span>
+                    <span className="min-w-0 flex-1 truncate font-medium text-1">{s.name}</span>
                     <span className="font-semibold tabular-nums text-1">{s.count}</span>
-                    <span className="w-9 text-right tabular-nums text-3">{data.totalItems ? Math.round((s.count / data.totalItems) * 100) : 0}%</span>
+                    <span className="w-9 text-right tabular-nums text-2">{total ? Math.round((s.count / total) * 100) : 0}%</span>
                   </li>
                 ))}
               </ul>
@@ -123,7 +134,7 @@ export function AnalyticsPage() {
           )}
         </ChartCard>
 
-        <ChartCard title="Theo độ ưu tiên" caption="Số việc đang mở ở từng mức ưu tiên">
+        <ChartCard title="Theo độ ưu tiên" caption="Số việc ở từng mức ưu tiên">
           {!priorities.length ? <ChartEmpty text="Chưa có công việc nào." /> : (
             <HBar rows={priorities.map(p => ({
               key: p.priority,
@@ -149,7 +160,7 @@ export function AnalyticsPage() {
               key: w.name + '-' + i,
               label: w.name,
               value: w.open,
-              color: '#00a57d',
+              color: '#5d9cec',
               icon: <Avatar name={w.name} size={20} />,
             }))} />
           )}
@@ -158,76 +169,77 @@ export function AnalyticsPage() {
 
       {/* 5 — chi tiết: tiến độ từng project */}
       {!!data.perProject?.length && (
-        <div className="card mt-4 overflow-hidden">
-          <div className="flex items-baseline justify-between px-5 pt-4 pb-3">
+        <section className="mt-6">
+          <div className="mb-2.5 flex items-baseline justify-between">
             <h2 className="text-[14px] font-bold text-1">Tiến độ từng project</h2>
-            <span className="text-[11.5px] text-3">{data.totalProjects} project · {data.members} thành viên</span>
+            <span className="text-[12px] text-2">{data.totalProjects} project · {data.members} thành viên</span>
           </div>
-          <table className="w-full text-[12.5px]">
+          <div className="card overflow-hidden">
+          <table className="w-full text-[13px]">
             <thead>
-              <tr className="border-y border-app text-left text-[10.5px] font-semibold uppercase tracking-wide text-3">
-                <th className="px-5 py-2 font-semibold">Project</th>
-                <th className="px-3 py-2 font-semibold">Tiến độ</th>
-                <th className="w-24 px-3 py-2 text-right font-semibold">Hoàn thành</th>
-                <th className="w-16 px-5 py-2 text-right font-semibold">Tỉ lệ</th>
+              <tr className="border-y border-dntu-700 bg-dntu-600 text-left text-[11.5px] font-semibold uppercase tracking-wide text-white">
+                <th className="whitespace-nowrap px-5 py-1.5 font-semibold">Project</th>
+                <th className="whitespace-nowrap px-3 py-1.5 font-semibold">Tiến độ</th>
+                <th className="w-28 whitespace-nowrap px-3 py-1.5 text-right font-semibold">Hoàn thành</th>
+                <th className="w-20 whitespace-nowrap px-5 py-1.5 text-right font-semibold">Tỉ lệ</th>
               </tr>
             </thead>
             <tbody>
               {data.perProject.map(p => (
-                <tr key={p.id} className="border-b border-app last:border-0 hover:bg-app/60">
-                  <td className="px-5 py-2.5">
-                    <span className="flex min-w-0 items-center gap-2">
-                      <span className="flex h-5 w-8 shrink-0 items-center justify-center rounded font-mono text-[9px] font-bold text-white" style={{ background: p.color }}>{p.key}</span>
+                <tr key={p.id} className="border-b border-app transition-colors last:border-0 hover:bg-dntu-50 dark:hover:bg-dntu-950">
+                  <td className="px-5 py-3">
+                    <span className="flex min-w-0 items-center gap-2.5">
+                      <span className="h-2.5 w-2.5 shrink-0 rounded-[3px]" style={{ background: p.color }} />
                       <span className="truncate font-medium text-1">{p.name}</span>
+                      <span className="shrink-0 font-mono text-[11px] text-2">{p.key}</span>
                     </span>
                   </td>
-                  <td className="px-3 py-2.5">
-                    <div className="h-[7px] rounded-[3px] bg-ink-100 dark:bg-ink-800">
-                      <div className="h-full rounded-[3px]" style={{ width: `${p.rate}%`, background: p.color }} />
+                  <td className="px-3 py-3">
+                    <div className="h-2 overflow-hidden rounded-full bg-dntu-50 dark:bg-ink-800">
+                      <div className="h-full rounded-full" style={{ width: `${p.rate}%`, background: p.color }} />
                     </div>
                   </td>
-                  <td className="px-3 py-2.5 text-right tabular-nums text-2">{p.done}/{p.total}</td>
-                  <td className="px-5 py-2.5 text-right font-semibold tabular-nums text-1">{p.rate}%</td>
+                  <td className="px-3 py-3 text-right tabular-nums text-2">{p.done}/{p.total}</td>
+                  <td className="px-5 py-3 text-right font-semibold tabular-nums text-1">{p.rate}%</td>
                 </tr>
               ))}
             </tbody>
           </table>
+          </div>
+        </section>
+      )}
+    </div>
+  )
+}
+
+// ---------- Thẻ KPI: dựng theo kiểu thẻ project ----------
+
+function Stat({ Icon, label, value, hint, color, bar }: {
+  Icon: LucideIcon; label: string; value: number; hint?: string; color: string; bar?: number
+}) {
+  return (
+    <div className="flex flex-col rounded-[4px] border bg-surface px-4 py-3.5 shadow-[0_1px_2px_rgb(14_16_19/0.05)]" style={{ borderColor: `color-mix(in srgb, ${color} 55%, transparent)` }}>
+      <div className="flex items-center gap-2">
+        <Icon size={16} strokeWidth={1.75} className="shrink-0" style={{ color }} />
+        <h3 className="min-w-0 flex-1 truncate text-[13.5px] font-semibold text-1">{label}</h3>
+      </div>
+      <div className="mt-3 flex items-baseline gap-2">
+        <span className="text-[30px] font-semibold leading-none tracking-tight tabular-nums text-1" style={{ fontVariantNumeric: 'lining-nums tabular-nums', color: label === 'Quá hạn' && value ? color : undefined }}>{value}</span>
+        {hint && <span className="min-w-0 truncate text-[12px] text-2">{hint}</span>}
+      </div>
+      {bar != null && (
+        <div className="mt-3 flex items-center gap-2.5">
+          <div className="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-ink-100 dark:bg-ink-800"><div className="h-full rounded-full transition-all" style={{ width: `${bar}%`, background: color }} /></div>
+          <span className="shrink-0 text-[11px] font-semibold tabular-nums text-1">{bar}%</span>
         </div>
       )}
     </div>
   )
 }
 
-// ---------- Thẻ KPI ----------
-
-function Stat({ icon, label, value, hint, color, bar }: {
-  icon: ReactNode; label: string; value: ReactNode; hint?: string; color: string; bar?: number
-}) {
-  return (
-    <div className="card flex items-start gap-3 p-4">
-      <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md"
-        style={{ background: `color-mix(in srgb, ${color} 12%, transparent)`, color }}>
-        {icon}
-      </span>
-      <div className="min-w-0">
-        <div className="text-[10.5px] font-semibold uppercase tracking-wide text-3">{label}</div>
-        <div className="font-display mt-1 text-[22px] font-bold leading-none text-1">{value}</div>
-        {bar != null ? (
-          <div className="mt-2 flex items-center gap-2">
-            <div className="h-[5px] w-16 rounded-full bg-ink-100 dark:bg-ink-800">
-              <div className="h-full rounded-full" style={{ width: `${bar}%`, background: color }} />
-            </div>
-            <span className="text-[11px] text-3">{hint}</span>
-          </div>
-        ) : hint ? <div className="mt-1.5 text-[11px] text-3">{hint}</div> : null}
-      </div>
-    </div>
-  )
-}
-
 function ChartEmpty({ text }: { text: string }) {
   return (
-    <div className="flex flex-1 items-center justify-center rounded-md border border-dashed border-app px-4 py-10 text-[12px] text-3">
+    <div className="flex flex-1 items-center justify-center rounded-md border border-dashed border-app px-4 py-10 text-[12.5px] text-2">
       {text}
     </div>
   )
@@ -237,21 +249,13 @@ function ChartEmpty({ text }: { text: string }) {
 
 function AnalyticsSkeleton() {
   return (
-    <div className="mx-auto max-w-5xl animate-pulse px-4 py-8 sm:px-6">
+    <div className="mx-auto max-w-[1180px] animate-pulse px-4 py-8 sm:px-6">
       <div className="mb-6 space-y-2">
         <div className="h-6 w-32 rounded bg-ink-100 dark:bg-ink-800" />
         <div className="h-3.5 w-56 rounded bg-ink-100 dark:bg-ink-800" />
       </div>
-      <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {[0, 1, 2, 3].map(i => (
-          <div key={i} className="card flex items-start gap-3 p-4">
-            <div className="h-8 w-8 rounded-md bg-ink-100 dark:bg-ink-800" />
-            <div className="flex-1 space-y-2 pt-0.5">
-              <div className="h-2.5 w-20 rounded bg-ink-100 dark:bg-ink-800" />
-              <div className="h-5 w-12 rounded bg-ink-100 dark:bg-ink-800" />
-            </div>
-          </div>
-        ))}
+      <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {[0, 1, 2, 3].map(i => <div key={i} className="card h-[104px]" />)}
       </div>
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {[0, 1, 2, 3].map(i => (

@@ -1,13 +1,13 @@
 // Tùy chỉnh điều hướng sidebar — lưu theo từng user + workspace qua preferences API (key/value JSON).
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Activity, Archive, BarChart3, Compass, FolderKanban, Grid2x2, Inbox, Layers, ListChecks, PencilLine, StickyNote, Users, type LucideIcon } from 'lucide-react'
+import { Activity, Archive, BarChart3, Compass, Grid2x2, Inbox, Layers, ListChecks, PencilLine, StickyNote, Users, type LucideIcon } from 'lucide-react'
 import { tw } from '../api'
 import { toast } from '../components/ui'
 
 export interface NavEntry<K extends string> { key: K; label: string; path: string; icon: LucideIcon; hint: string }
 
 export type PersonalKey = 'myWork' | 'drafts' | 'stickies'
-export type WorkspaceKey = 'intake' | 'allItems' | 'initiatives' | 'teamspaces' | 'dashboards' | 'analytics' | 'activity' | 'members' | 'archives'
+export type WorkspaceKey = 'intake' | 'allItems' | 'initiatives' | 'dashboards' | 'analytics' | 'activity' | 'members' | 'archives'
 /** accordion: bấm tên project để xổ menu con trong sidebar · tabs: bấm là mở project, điều hướng bằng thanh tab trong trang */
 export type NavMode = 'accordion' | 'tabs'
 
@@ -21,7 +21,6 @@ export const WORKSPACE_ITEMS: NavEntry<WorkspaceKey>[] = [
   { key: 'intake', label: 'Hộp thư đến', path: '/intake', icon: Inbox, hint: 'Yêu cầu chờ duyệt từ mọi project' },
   { key: 'allItems', label: 'Công việc', path: '/items', icon: ListChecks, hint: 'Duyệt và lọc công việc trên mọi project' },
   { key: 'initiatives', label: 'Mục tiêu', path: '/initiatives', icon: Compass, hint: 'Mục tiêu chiến lược gom nhiều project' },
-  { key: 'teamspaces', label: 'Không gian nhóm', path: '/teamspaces', icon: FolderKanban, hint: 'Nhóm project theo khoa/lớp/nhóm' },
   { key: 'dashboards', label: 'Dashboards', path: '/dashboards', icon: Grid2x2, hint: 'Bảng số liệu tự thiết kế' },
   { key: 'analytics', label: 'Phân tích', path: '/analytics', icon: BarChart3, hint: 'Tiến độ, khối lượng việc toàn workspace' },
   { key: 'activity', label: 'Hoạt động', path: '/activity', icon: Activity, hint: 'Nhật ký thay đổi trên mọi project' },
@@ -44,7 +43,7 @@ export interface NavPrefs {
 export const NAV_DEFAULTS: NavPrefs = {
   personal: { myWork: true, drafts: true, stickies: true },
   personalOrder: PERSONAL_ITEMS.map(i => i.key),
-  pinned: { intake: true, allItems: true, initiatives: true, teamspaces: false, dashboards: false, analytics: true, activity: false, members: false, archives: false },
+  pinned: { intake: true, allItems: true, initiatives: true, dashboards: false, analytics: true, activity: false, members: false, archives: false },
   workspaceOrder: WORKSPACE_ITEMS.map(i => i.key),
   navMode: 'accordion',
   projectLimit: null,

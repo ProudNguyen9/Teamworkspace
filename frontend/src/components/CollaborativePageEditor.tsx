@@ -5,7 +5,7 @@ import { QuillBinding } from 'y-quill'
 import 'quill/dist/quill.snow.css'
 import { ApiError } from '../lib/api'
 import { tw } from '../api'
-import { requestPageSync, sendPageSync, sendPageUpdate, subscribeRealtime } from '../lib/realtime'
+import { requestPageSync, sendPageCursor, sendPageSync, sendPageUpdate, subscribeRealtime } from '../lib/realtime'
 import { cx } from './ui'
 
 function bytesToBase64(bytes: Uint8Array): string {
@@ -96,10 +96,13 @@ export function CollaborativePageEditor({ slug, pid, page, onDone }: {
       placeholder: 'Viết tài liệu, quy ước hoặc biên bản họp…',
       modules: {
         toolbar: [
-          [{ header: [false, 2, 3] }],
+          [{ header: [false, 1, 2, 3] }, { size: ['small', false, 'large', 'huge'] }],
           ['bold', 'italic', 'underline', 'strike'],
-          [{ list: 'ordered' }, { list: 'bullet' }],
+          [{ color: [] }, { background: [] }],
+          [{ align: [] }],
+          [{ list: 'ordered' }, { list: 'bullet' }, { list: 'check' }, { indent: '-1' }, { indent: '+1' }],
           ['blockquote', 'code-block', 'link'],
+          [{ script: 'sub' }, { script: 'super' }],
           ['clean'],
         ],
         history: { userOnly: true },
@@ -136,12 +139,93 @@ export function CollaborativePageEditor({ slug, pid, page, onDone }: {
     }
     doc.on('update', updateHandler)
 
+    // ----- con trỏ & vùng chọn của người khác (kiểu Google Docs) -----
+    const layer = document.createElement('div')
+    layer.className = 'collab-cursors'
+    quill.container.appendChild(layer)
+    const remotes = new Map<string, { name: string; color: string; anchor: Y.RelativePosition; head: Y.RelativePosition }>()
+    const toIndex = (rel: Y.RelativePosition): number | null => {
+      const a = Y.createAbsolutePositionFromRelativePosition(rel, doc)
+      return a && a.type === ytext ? a.index : null
+    }
+    let renderQueued = false
+    const renderCursors = () => {
+      renderQueued = false
+      layer.replaceChildren()
+      const max = quill.getLength() - 1
+      remotes.forEach(c => {
+        const ai = toIndex(c.anchor), hi = toIndex(c.head)
+        if (ai == null || hi == null) return
+        const head = Math.min(hi, max)
+        const from = Math.min(ai, hi), to = Math.min(Math.max(ai, hi), max)
+        if (to > from) {
+          for (const line of quill.getLines(from, to - from)) {
+            const start = quill.getIndex(line)
+            const s = Math.max(from, start), e = Math.min(to, start + line.length() - 1)
+            if (e <= s) continue
+            const b = quill.getBounds(s, e - s)
+            if (!b) continue
+            const el = document.createElement('div')
+            el.className = 'collab-sel'
+            el.style.cssText = `left:${b.left}px;top:${b.top}px;width:${b.width}px;height:${b.height}px;background:${c.color}`
+            layer.appendChild(el)
+          }
+        }
+        const b = quill.getBounds(head, 0)
+        if (!b) return
+        const caret = document.createElement('div')
+        caret.className = 'collab-caret'
+        caret.style.cssText = `left:${b.left}px;top:${b.top}px;height:${b.height}px;background:${c.color}`
+        const flag = document.createElement('span')
+        flag.className = 'collab-flag'
+        flag.style.background = c.color
+        flag.textContent = c.name
+        if (b.left > quill.container.clientWidth - 160) { flag.style.left = 'auto'; flag.style.right = '-1px'; flag.style.borderRadius = '3px 3px 0 3px' }
+        caret.appendChild(flag)
+        layer.appendChild(caret)
+      })
+    }
+    const scheduleRender = () => { if (!renderQueued) { renderQueued = true; requestAnimationFrame(renderCursors) } }
+
+    let cursorTimer: number | undefined
+    const pushCursor = () => {
+      window.clearTimeout(cursorTimer)
+      cursorTimer = window.setTimeout(() => {
+        if (!collaborationReady || cancelled) return
+        const range = quill.hasFocus() ? quill.getSelection() : null
+        if (!range) { void sendPageCursor(page.id, null, null); return }
+        const rel = (i: number) => JSON.stringify(Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(ytext, i)))
+        void sendPageCursor(page.id, rel(range.index), rel(range.index + range.length))
+      }, 60)
+    }
+    quill.on('selection-change', pushCursor)
+    quill.on('text-change', () => { pushCursor(); scheduleRender() })
+    window.addEventListener('resize', scheduleRender)
+
     const unsubscribe = subscribeRealtime((kind, payload) => {
+      if (payload?.pageId === page.id) {
+        if (kind === 'page-cursor') {
+          if (!payload.anchor || !payload.head) remotes.delete(payload.userId)
+          else {
+            try {
+              remotes.set(payload.userId, { name: payload.displayName, color: payload.color, anchor: Y.createRelativePositionFromJSON(JSON.parse(payload.anchor)), head: Y.createRelativePositionFromJSON(JSON.parse(payload.head)) })
+            } catch { /* bỏ cursor malformed */ }
+          }
+          scheduleRender()
+        } else if (kind === 'page-presence') {
+          const ids = new Set<string>((payload.users ?? []).map((u: { userId: string }) => u.userId))
+          let changed = false
+          remotes.forEach((_, id) => { if (!ids.has(id)) { remotes.delete(id); changed = true } })
+          if (changed) scheduleRender()
+          pushCursor()
+        }
+      }
       if (!collaborationReady || payload?.pageId !== page.id) return
       if ((kind === 'page-update' || kind === 'page-sync-response') && typeof payload.update === 'string') {
         try {
           Y.applyUpdate(doc, base64ToBytes(payload.update), 'remote')
           schedulePersist()
+          scheduleRender()
         } catch { /* bỏ update malformed */ }
       } else if (kind === 'page-sync-request' && typeof payload.stateVector === 'string') {
         try {
@@ -199,6 +283,9 @@ export function CollaborativePageEditor({ slug, pid, page, onDone }: {
 
     return () => {
       cancelled = true
+      window.clearTimeout(cursorTimer)
+      window.removeEventListener('resize', scheduleRender)
+      void sendPageCursor(page.id, null, null)
       syncTimers.forEach(t => window.clearTimeout(t))
       unsubscribe()
       doc.off('update', updateHandler)
@@ -221,9 +308,9 @@ export function CollaborativePageEditor({ slug, pid, page, onDone }: {
   }[saveState]
 
   return (
-    <div className="collab-editor rounded-xl border border-app bg-surface">
+    <div className="collab-editor">
       <div ref={hostRef} className="collab-editor-host" />
-      <div className="flex flex-wrap items-center gap-2 border-t border-app px-3 py-2">
+      <div className="collab-editor-bar flex flex-wrap items-center gap-2 px-3 py-1.5">
         <span className={cx('text-[11px] font-medium', saveState === 'error' ? 'text-dntu-600' : saveState === 'saved' ? 'text-mint-600' : 'text-3')}>{label}</span>
         <span className="ml-auto flex items-center gap-2">
           <button type="button" className="btn btn-outline btn-sm" onClick={async () => { await flushSave(true); }}>Lưu phiên bản</button>

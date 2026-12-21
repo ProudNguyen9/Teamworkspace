@@ -2,12 +2,12 @@ import { useState, type FormEvent, type ReactNode } from 'react'
 import { tw } from '../api'
 import { useQuery } from '@tanstack/react-query'
 import {
-  Archive, ArchiveRestore, Bell, BellOff, Boxes, CalendarClock, CalendarDays, Check, Download, Flag, Gauge, GitBranch, History, Layers,
-  Link2, ListTree, Package, Paperclip, Plus, Send, Shapes, ShieldCheck, SmilePlus, Tag, Timer, Trash2, UsersRound, X, Link as LinkIcon, CornerDownRight, Clock3, CircleUser,
+  Archive, ArchiveRestore, Bell, BellOff, Boxes, CalendarClock, CalendarDays, Check, Download, Flag, Gauge, GitBranch, GitCommitHorizontal, GitPullRequest, History, Layers,
+  Link2, ListTree, Package, Paperclip, Plus, Send, Shapes, ShieldCheck, SmilePlus, Tag, Timer, Trash2, UsersRound, X, Link as LinkIcon, CornerDownRight, Clock3, CircleUser, Copy, Ban, Hand, ArrowRightToLine, ArrowLeftToLine,
 } from 'lucide-react'
 import { useAuth } from '../stores/auth'
-import { Avatar, DateChip, Dropdown, MenuItem, PriorityBadge, PriorityIcon, StateIcon, toast, cx } from '../components/ui'
-import { fmtDate, priorityMeta, PRIORITIES, timeAgo } from '../lib/utils'
+import { Avatar, DateChip, Dropdown, MenuItem, PriorityBadge, PriorityIcon, SelectChip, StateIcon, toast, cx } from '../components/ui'
+import { fmtDate, fmtActivityDate, priorityMeta, PRIORITIES, timeAgo } from '../lib/utils'
 import { RichTextEditor } from '../components/RichTextEditor'
 import type { ItemDetail, State, MemberInfo, Comment, Activity } from '../lib/types'
 
@@ -91,17 +91,17 @@ export function ItemEditor({ slug, pid, item, onChanged, compact }: {
           <MenuItem key={p.value} label={p.label} icon={<PriorityIcon value={p.value} />} onClick={() => { close(); if (p.value !== item.priority) update({ priority: p.value }) }} />
         ))}
       </Dropdown>
-      <AssigneePicker item={item} members={members ?? []} update={update} />
-      <DateChip icon={<CalendarClock size={14} strokeWidth={1.75} />} placeholder="Ngày bắt đầu" value={item.startDate}
+      <AssigneePicker item={item} members={members ?? []} update={update} compact={compact} />
+      <DateChip icon={<CalendarClock size={14} strokeWidth={1.75} />} placeholder={compact ? '—' : 'Ngày bắt đầu'} value={item.startDate}
         onChange={v => update(v ? { startDate: v } : { clearStartDate: true })} />
-      <DateChip icon={<CalendarDays size={14} strokeWidth={1.75} />} placeholder="Hạn hoàn thành" value={item.dueDate}
+      <DateChip icon={<CalendarDays size={14} strokeWidth={1.75} />} placeholder={compact ? 'Hạn' : 'Hạn hoàn thành'} value={item.dueDate}
         onChange={v => update(v ? { dueDate: v } : { clearDueDate: true })} />
     </div>
   )
 
   /* ---------- thuộc tính phụ: cột phải dạng nhãn — giá trị ---------- */
   const secondaryProps = (
-    <div className="space-y-0.5">
+    <div className={compact ? 'grid grid-cols-2 gap-x-3' : 'space-y-0.5'}>
       <PropRow icon={<Tag size={15} />} label="Nhãn">
         <Dropdown width={220} trigger={
           <ValueBtn empty={!item.labels.length} placeholder="Thêm nhãn">
@@ -216,7 +216,7 @@ export function ItemEditor({ slug, pid, item, onChanged, compact }: {
   )
 
   const meta = (
-    <div className="space-y-1.5 text-[12.5px] text-3">
+    <div className={cx('text-[12.5px] text-3', compact ? 'flex flex-wrap gap-x-4 gap-y-1' : 'space-y-1.5')}>
       <div className="flex items-center gap-2"><CircleUser size={14} /> Tạo ngày {fmtDate(item.createdAt)}</div>
       <div className="flex items-center gap-2"><Clock3 size={14} /> Cập nhật {timeAgo(item.updatedAt)}</div>
       {item.completedAt && <div className="flex items-center gap-2 text-mint-700 dark:text-mint-100"><Check size={14} /> Hoàn thành ngày {fmtDate(item.completedAt)}</div>}
@@ -233,21 +233,33 @@ export function ItemEditor({ slug, pid, item, onChanged, compact }: {
     </div>
   )
 
-  const main = (
-    <div className={cx(compact ? 'px-5 py-4' : 'mx-auto w-full max-w-[820px] px-4 py-7 sm:px-6 lg:px-10')}>
-      <div className="flex items-center gap-2 text-[12.5px]">
-        {!compact && <span className="font-mono font-medium text-3">{item.key}</span>}
-        {item.isDraft && <span className="rounded bg-amber-50 px-1.5 py-px text-[11px] font-semibold text-amber-700 dark:bg-amber-500/15 dark:text-amber-200">Bản nháp</span>}
-        {item.archived && <span className="rounded bg-ink-100 px-1.5 py-px text-[11px] font-semibold text-2 dark:bg-ink-800">Đã lưu trữ</span>}
-        {compact && <div className="ml-auto">{actions}</div>}
-      </div>
+  const actionsIcon = (
+    <div className="flex shrink-0 items-center gap-1">
+      <IconAction title={item.subscribed ? 'Bỏ theo dõi' : 'Theo dõi'} onClick={toggleSubscribe}>{item.subscribed ? <BellOff size={15} /> : <Bell size={15} />}</IconAction>
+      <IconAction title="Sao chép liên kết" onClick={copyLink}><LinkIcon size={15} /></IconAction>
+      <IconAction title={item.archived ? 'Khôi phục' : 'Lưu trữ'} onClick={toggleArchive}>{item.archived ? <ArchiveRestore size={15} /> : <Archive size={15} />}</IconAction>
+    </div>
+  )
 
-      <textarea rows={1} className="mt-1.5 w-full resize-none overflow-hidden bg-transparent font-display text-[26px] font-semibold leading-tight text-1 outline-none no-focus-ring [field-sizing:content] placeholder:text-3"
+  const main = (
+    <div className={cx(compact ? 'px-5 py-3' : 'mx-auto w-full max-w-[820px] px-4 py-7 sm:px-6 lg:px-10')}>
+      {(!compact || item.isDraft || item.archived) && (
+        <div className="flex items-center gap-2 text-[12.5px]">
+          {!compact && <span className="font-mono font-medium text-3">{item.key}</span>}
+          {item.isDraft && <span className="rounded bg-amber-50 px-1.5 py-px text-[11px] font-semibold text-amber-700 dark:bg-amber-500/15 dark:text-amber-200">Bản nháp</span>}
+          {item.archived && <span className="rounded bg-ink-100 px-1.5 py-px text-[11px] font-semibold text-2 dark:bg-ink-800">Đã lưu trữ</span>}
+        </div>
+      )}
+
+      <div className={cx('flex items-start gap-3', !compact && 'block')}>
+      <textarea rows={1} className="mt-1.5 w-full min-w-0 flex-1 resize-none overflow-hidden bg-transparent font-display text-[26px] font-semibold leading-tight text-1 outline-none no-focus-ring [field-sizing:content] placeholder:text-3"
         defaultValue={item.title} key={item.id + item.title}
         onBlur={e => { const v = e.target.value.trim(); if (v && v !== item.title) update({ title: v }) }}
         onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); (e.target as HTMLTextAreaElement).blur() } }} />
+      {compact && <div className="pt-1.5">{actionsIcon}</div>}
+      </div>
 
-      <div className="mt-3 border-y border-app py-1.5">{primaryProps}</div>
+      <div className="mt-2 border-y border-app py-1">{primaryProps}</div>
 
       {item.isDraft && (
         <div className="mt-4 flex items-center justify-between rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100">
@@ -257,7 +269,7 @@ export function ItemEditor({ slug, pid, item, onChanged, compact }: {
       )}
 
       {/* mô tả */}
-      <div className="mt-5">
+      <div className="mt-3">
         {editingDesc ? (
           <RichTextEditor initialHtml={item.descriptionHtml} minHeight={160} saveLabel="Lưu mô tả"
             onCancel={() => setEditingDesc(false)}
@@ -273,10 +285,10 @@ export function ItemEditor({ slug, pid, item, onChanged, compact }: {
       </div>
 
       {/* reactions + thanh tác vụ */}
-      <div className="mt-4 flex flex-wrap items-center gap-2">
+      <div className="mt-2 flex flex-wrap items-center gap-2">
         <ItemReactions onToggle={async emoji => { await tw.postApiV1WorkspacesSlugProjectsPidItemsIidReactions(slug!, pid!, item.id, { emoji }) }} reactions={(item as any).reactions ?? []} onChanged={onChanged} />
       </div>
-      <div className="mt-4 inline-flex flex-wrap items-center divide-x divide-(--tw-border) rounded-md border border-app bg-surface">
+      <div className={cx('mt-3 inline-flex items-center divide-x divide-(--tw-border) rounded-md border border-app bg-surface', compact ? 'flex-nowrap [&_button_svg]:hidden' : 'flex-wrap')}>
         <ToolBtn active={panel === 'sub'} onClick={() => togglePanel('sub')}><ListTree size={14} /> Việc con</ToolBtn>
         <ToolBtn active={panel === 'relation'} onClick={() => togglePanel('relation')}><GitBranch size={14} /> Quan hệ</ToolBtn>
         <ToolBtn active={panel === 'link'} onClick={() => togglePanel('link')}><Link2 size={14} /> Liên kết</ToolBtn>
@@ -286,8 +298,8 @@ export function ItemEditor({ slug, pid, item, onChanged, compact }: {
         <ToolBtn active={panel === 'worklogs'} onClick={() => togglePanel('worklogs')}>
           <Timer size={14} /> Ghi giờ{!!item.worklogMinutes && <span className="ml-0.5 rounded-full bg-mint-100 px-1.5 text-[11px] font-semibold text-mint-700 dark:bg-mint-500/15">{(item.worklogMinutes / 60).toFixed(1).replace(/\.0$/, '')}h</span>}
         </ToolBtn>
-        <label className={cx('inline-flex h-8 cursor-pointer items-center gap-1.5 px-3 text-[13px] text-2 transition-colors hover:bg-app hover:text-1', uploading && 'pointer-events-none opacity-50')} title="Đính kèm file (tối đa 25MB)">
-          <Paperclip size={14} /> {uploading ? 'Đang tải…' : 'Đính kèm'}
+        <label className={cx('inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap px-2 text-[12.5px] text-2 transition-colors hover:bg-app hover:text-1', uploading && 'pointer-events-none opacity-50')} title="Đính kèm file (tối đa 25MB)">
+          <Paperclip size={14} />{uploading ? ' Đang tải…' : compact ? '' : ' Đính kèm'}
           <input type="file" className="hidden" onChange={upload} />
         </label>
       </div>
@@ -304,8 +316,9 @@ export function ItemEditor({ slug, pid, item, onChanged, compact }: {
         <div className="mt-3 flex flex-wrap items-center gap-1.5">
           {externalRefs.map(r => (
             <span key={r.id} className="chip group border border-app text-[12px] text-2" title={r.title || r.externalKey}>
-              <GitBranch size={11} className="text-3" />
+              {r.kind === 'pr' ? <GitPullRequest size={11} className={r.status === 'merged' ? 'text-violet-600' : r.status === 'closed' ? 'text-dntu-600' : 'text-mint-600'} /> : r.kind === 'commit' ? <GitCommitHorizontal size={11} className="text-3" /> : <GitBranch size={11} className="text-3" />}
               <a href={r.url} target="_blank" rel="noreferrer" className="hover:text-dntu-600">{r.provider} {r.externalKey}{r.title ? ` — ${r.title}` : ''}</a>
+              {r.kind === 'pr' && r.status && <span className="rounded-sm bg-ink-100 px-1 text-[10px] font-semibold uppercase text-2 dark:bg-ink-800">{r.status === 'merged' ? 'Đã merge' : r.status === 'closed' ? 'Đã đóng' : 'Đang mở'}</span>}
               <button className="opacity-0 transition-opacity group-hover:opacity-100 hover:text-dntu-600" title="Gỡ liên kết"
                 onClick={async () => { try { await tw.deleteApiV1WorkspacesSlugProjectsPidItemsIidExternalRefsRid(slug, pid, item.id, r.id); refetchRefs() } catch { toast.err('Không gỡ được liên kết.') } }}>
                 <X size={11} />
@@ -316,14 +329,14 @@ export function ItemEditor({ slug, pid, item, onChanged, compact }: {
       )}
 
       {/* thuộc tính phụ: peek luôn hiện; trang đầy đủ hiện inline ở màn <lg (màn rộng có cột riêng) */}
-      <div className={cx('mt-6 border-t border-app pt-4', !compact && 'lg:hidden')}>
+      <div className={cx('mt-4 border-t border-app pt-3', !compact && 'lg:hidden')}>
         {secondaryProps}
-        <div className="mt-4">{meta}</div>
+        <div className="mt-3">{meta}</div>
       </div>
 
       {/* bình luận / hoạt động */}
-      <div className="mt-8">
-        <div className="mb-4 flex gap-4 border-b border-app">
+      <div className="mt-5">
+        <div className="mb-3 flex gap-4 border-b border-app">
           {(['comments', 'activity'] as const).map(t => (
             <button key={t} onClick={() => setTab(t)}
               className={cx('-mb-px border-b-2 pb-2 text-[13.5px] font-medium transition-colors', tab === t ? 'border-dntu-600 text-1' : 'border-transparent text-3 hover:text-1')}>
@@ -333,7 +346,7 @@ export function ItemEditor({ slug, pid, item, onChanged, compact }: {
         </div>
         {tab === 'comments' ? <Comments slug={slug} pid={pid} itemId={item.id} meId={me?.id} meName={me?.displayName ?? ''} meAvatar={me?.avatarUrl} members={members ?? []} /> : (
           <>
-            <ActivityList slug={slug} pid={pid} itemId={item.id} />
+            <ActivityList slug={slug} pid={pid} itemId={item.id} states={states ?? []} members={members ?? []} />
             {!!versions?.length && (
               <details className="mt-4">
                 <summary className="flex cursor-pointer items-center gap-1.5 text-[12.5px] font-medium text-3 hover:text-1"><History size={13} /> {versions.length} phiên bản mô tả</summary>
@@ -386,7 +399,7 @@ function Chip({ children }: { children: ReactNode }) {
 }
 
 function ToolBtn({ active, onClick, children }: { active: boolean; onClick: () => void; children: ReactNode }) {
-  return <button type="button" onClick={onClick} className={cx('inline-flex h-8 items-center gap-1.5 px-3 text-[13px] transition-colors first:rounded-l-md hover:bg-app hover:text-1', active ? 'bg-app text-1' : 'text-2')}>{children}</button>
+  return <button type="button" onClick={onClick} className={cx('inline-flex h-8 items-center gap-1.5 whitespace-nowrap px-2 text-[12.5px] transition-colors first:rounded-l-md hover:bg-app hover:text-1', active ? 'bg-app text-1' : 'text-2')}>{children}</button>
 }
 
 function IconAction({ title, onClick, children }: { title: string; onClick: () => void; children: ReactNode }) {
@@ -395,7 +408,7 @@ function IconAction({ title, onClick, children }: { title: string; onClick: () =
 
 function PropRow({ icon, label, children }: { icon: ReactNode; label: string; children: ReactNode }) {
   return (
-    <div className="grid min-h-9 grid-cols-[112px_minmax(0,1fr)] items-center gap-2">
+    <div className="grid min-h-8 grid-cols-[104px_minmax(0,1fr)] items-center gap-1">
       <span className="flex items-center gap-2 px-2 text-[13px] text-3">{icon}<span className="truncate">{label}</span></span>
       <div className="min-w-0">{children}</div>
     </div>
@@ -422,7 +435,7 @@ function CheckDot({ active, color }: { active: boolean; color: string }) {
 }
 
 
-function AssigneePicker({ item, members, update }: { item: ItemDetail; members: MemberInfo[]; update: (b: Record<string, unknown>) => void }) {
+function AssigneePicker({ item, members, update, compact }: { item: ItemDetail; members: MemberInfo[]; update: (b: Record<string, unknown>) => void; compact?: boolean }) {
   const ids = item.assignees.map(a => a.id)
   return (
     <Dropdown width={240} trigger={
@@ -432,7 +445,7 @@ function AssigneePicker({ item, members, update }: { item: ItemDetail; members: 
             <span className="flex -space-x-1.5">{item.assignees.slice(0, 3).map(a => <span key={a.id} className="rounded-full ring-2 ring-(--tw-surface)"><Avatar name={a.displayName} src={a.avatarUrl} size={20} /></span>)}</span>
             <span className="max-w-[140px] truncate">{item.assignees.length === 1 ? item.assignees[0].displayName : `${item.assignees.length} người`}</span>
           </>
-        ) : <><UsersRound size={14} strokeWidth={1.75} className="text-3" /><span className="text-3">Người thực hiện</span></>}
+        ) : <><UsersRound size={14} strokeWidth={1.75} className="text-3" />{!compact && <span className="text-3">Người thực hiện</span>}</>}
       </Chip>}>
       {() => members.length ? members.map(m => {
         const active = ids.includes(m.userId)
@@ -682,9 +695,9 @@ function Comments({ slug, pid, itemId, meId, meName, meAvatar, members }: { slug
                     </button>
                   ))}
                   <span className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
-                    {['👍', '❤️', '🎉'].filter(e => !c.reactions.some(r => r.emoji === e)).map(e => (
-                      <button key={e} className="rounded px-1 text-[13px] hover:bg-app" onClick={() => react(c.id, e)}>{e}</button>
-                    ))}
+                    <Dropdown pill width={286} trigger={<button type="button" title="Thả cảm xúc" className="rounded p-1 text-3 hover:bg-app hover:text-1"><SmilePlus size={13} /></button>}>
+                      {close => <div className="flex items-center justify-between px-1">{EMOJIS.map(e => <button key={e} className="rounded-full p-1 text-[23px] leading-none transition-transform duration-150 hover:-translate-y-1 hover:scale-[1.35]" onClick={() => { close(); react(c.id, e) }}>{e}</button>)}</div>}
+                    </Dropdown>
                     <button className="ml-1 rounded px-1.5 py-0.5 text-[12px] font-medium text-3 hover:bg-app hover:text-1" onClick={() => { setReplyTo(c); setText('') }}>Trả lời</button>
                     {c.authorId === meId && (
                       <>
@@ -736,7 +749,7 @@ function Comments({ slug, pid, itemId, meId, meName, meAvatar, members }: { slug
   )
 }
 
-function ActivityList({ slug, pid, itemId }: { slug: string; pid: string; itemId: string }) {
+function ActivityList({ slug, pid, itemId, states, members }: { slug: string; pid: string; itemId: string; states: State[]; members: MemberInfo[] }) {
   const { data } = useQuery({ queryKey: ['activity', itemId], queryFn: () => tw.getApiV1WorkspacesSlugProjectsPidItemsIidActivity(slug, pid, itemId) })
   const label = (a: Activity) => {
     if (a.action === 'created') return 'đã tạo công việc'
@@ -752,17 +765,43 @@ function ActivityList({ slug, pid, itemId }: { slug: string; pid: string; itemId
     if (a.field === 'description') return 'đã sửa mô tả'
     return 'đã cập nhật'
   }
+  const dash = <span className="text-3">—</span>
+  const value = (field: string | null | undefined, v: string | null | undefined): ReactNode => {
+    if (field === 'state') { const st = states.find(x => x.id === v); return st ? <span className="inline-flex items-center gap-1.5"><StateIcon group={st.group} color={st.color} size={14} />{st.name}</span> : dash }
+    if (field === 'priority') return v && v !== 'None' ? <span className="inline-flex items-center gap-1.5"><PriorityIcon value={v} />{priorityMeta(v).label}</span> : dash
+    if (field === 'dueDate') return v && v !== 'set' ? fmtActivityDate(v) : dash
+    if (field === 'assignees') { const n = (v ?? '').split(',').filter(Boolean).map(id => members.find(m => m.userId === id)?.displayName ?? 'Thành viên'); return n.length ? n.join(', ') : dash }
+    return v ? <span className="truncate">{v}</span> : dash
+  }
+  const fieldName: Record<string, string> = { state: 'Trạng thái', priority: 'Ưu tiên', dueDate: 'Hạn', assignees: 'Phụ trách', sprint: 'Sprint', title: 'Tiêu đề' }
+  const dotColor = (a: Activity) => {
+    if (a.action === 'created') return '#AB1F24'
+    if (a.field === 'state') return states.find(x => x.id === a.newValue)?.color ?? '#8a93a5'
+    if (a.field === 'priority' && a.newValue) return priorityMeta(a.newValue).color
+    if (a.action === 'commented') return '#5d9cec'
+    return '#b4bac6'
+  }
+  const showChange = (a: Activity) => a.action !== 'created' && !!a.field && ['state', 'priority', 'dueDate', 'assignees', 'sprint', 'title'].includes(a.field) && (a.oldValue != null || a.newValue != null)
   return (
     <div className="relative">
-      {!!data?.length && <span className="absolute bottom-2 left-[11px] top-2 w-px bg-(--tw-border)" aria-hidden />}
-      <div className="space-y-3.5">
+      <div className="relative">
+        {!!data?.length && <span className="absolute bottom-3 left-[4px] top-3 w-px bg-ink-200 dark:bg-ink-700" aria-hidden />}
         {data?.map(a => (
-          <div key={a.id} className="relative flex items-center gap-3 text-[13.5px]">
-            <span className="z-[1] flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-app bg-surface">
-              <span className={cx('h-1.5 w-1.5 rounded-full', a.action === 'created' ? 'bg-dntu-600' : 'bg-ink-400')} />
-            </span>
-            <span className="min-w-0 flex-1 text-2"><b className="font-semibold text-1">{a.actorName}</b> {label(a)}</span>
-            <span className="shrink-0 text-[12px] text-3">{timeAgo(a.createdAt)}</span>
+          <div key={a.id} className="relative pb-4 pl-6 last:pb-0">
+            <span className="absolute left-0 top-[6px] h-[9px] w-[9px] rounded-full ring-[3px] ring-(--tw-surface)" style={{ background: dotColor(a) }} aria-hidden />
+            <div className="min-w-0">
+              <div className="flex items-baseline gap-2 text-[13.5px]">
+                <span className="min-w-0 flex-1 text-2"><b className="font-semibold text-1">{a.actorName}</b> {label(a)}</span>
+                <span className="shrink-0 text-[12px] text-3">{timeAgo(a.createdAt)}</span>
+              </div>
+              {showChange(a) && (
+                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-1">
+                  <span className="text-3">{fieldName[a.field ?? ''] ?? 'Giá trị'}</span>
+                  {a.oldValue ? <><span className="text-3 line-through decoration-ink-300">{value(a.field, a.oldValue)}</span><span className="text-3">→</span></> : null}
+                  <span className="font-medium">{value(a.field, a.newValue)}</span>
+                </div>
+              )}
+            </div>
           </div>
         ))}
       </div>
@@ -775,7 +814,7 @@ export { PriorityBadge }
 
 
 // ---------- reactions: chỉ hiện các emoji đã có + nút thêm ----------
-const EMOJIS = ['👍', '❤️', '🎉', '🚀', '👀']
+const EMOJIS = ['👍', '❤️', '😄', '😮', '😢', '🎉', '🔥']
 function ItemReactions({ onToggle, reactions, onChanged }: { onToggle: (emoji: string) => Promise<void>; reactions: { emoji: string; count: number; mine: boolean }[]; onChanged: () => Promise<void> | void }) {
   async function toggle(emoji: string) {
     await onToggle(emoji)
@@ -789,8 +828,8 @@ function ItemReactions({ onToggle, reactions, onChanged }: { onToggle: (emoji: s
           {r.emoji} <span className="text-[12px] tabular-nums text-2">{r.count}</span>
         </button>
       ))}
-      <Dropdown width={190} trigger={<button type="button" title="Thả cảm xúc" className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-app text-3 transition-colors hover:bg-app hover:text-1"><SmilePlus size={14} /></button>}>
-        {close => <div className="flex justify-between px-1">{EMOJIS.map(e => <button key={e} className="rounded-md p-1.5 text-[16px] hover:bg-dntu-50 dark:hover:bg-dntu-950" onClick={() => { close(); toggle(e) }}>{e}</button>)}</div>}
+      <Dropdown pill width={286} trigger={<button type="button" title="Thả cảm xúc" className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-app text-3 transition-colors hover:bg-app hover:text-1"><SmilePlus size={14} /></button>}>
+        {close => <div className="flex items-center justify-between px-1">{EMOJIS.map(e => <button key={e} className="rounded-full p-1 text-[23px] leading-none transition-transform duration-150 hover:-translate-y-1 hover:scale-[1.35]" onClick={() => { close(); toggle(e) }}>{e}</button>)}</div>}
       </Dropdown>
     </div>
   )
@@ -800,6 +839,10 @@ function ItemReactions({ onToggle, reactions, onChanged }: { onToggle: (emoji: s
 const REL_LABELS: Record<string, string> = {
   Relates: 'Liên quan tới', Duplicate: 'Trùng với', DuplicatedBy: 'Bị trùng bởi',
   BlockedBy: 'Bị chặn bởi', Blocking: 'Đang chặn', StartAfter: 'Bắt đầu sau', FinishBefore: 'Kết thúc trước',
+}
+const REL_ICONS: Record<string, ReactNode> = {
+  Relates: <Link2 size={14} color="#5d9cec" />, Duplicate: <Copy size={14} color="#8b5cf6" />, BlockedBy: <Ban size={14} color="#e5484d" />, Blocking: <Hand size={14} color="#e8833a" />,
+  StartAfter: <ArrowRightToLine size={14} color="#00a57d" />, FinishBefore: <ArrowLeftToLine size={14} color="#0e7490" />,
 }
 function Relations({ slug, pid, itemId, relations, onChanged, open, onClose }: { slug: string; pid: string; itemId: string; relations: any[]; onChanged: () => void; open: boolean; onClose: () => void }) {
   const [type, setType] = useState('Relates')
@@ -824,9 +867,8 @@ function Relations({ slug, pid, itemId, relations, onChanged, open, onClose }: {
         {open && (
           <div className="rounded-md border border-app p-2">
             <div className="flex gap-2">
-              <select className="input h-8 w-auto py-0 text-[13px]" value={type} onChange={e => setType(e.target.value)}>
-                {['Relates', 'Duplicate', 'BlockedBy', 'Blocking', 'StartAfter', 'FinishBefore'].map(t => <option key={t} value={t}>{REL_LABELS[t]}</option>)}
-              </select>
+              <SelectChip icon={REL_ICONS[type]} label="Quan hệ" compact outline width={170} value={type} onChange={setType}
+                options={['Relates', 'Duplicate', 'BlockedBy', 'Blocking', 'StartAfter', 'FinishBefore'].map(t => ({ value: t, label: REL_LABELS[t], icon: REL_ICONS[t] }))} />
               <input className="input h-8 py-0 text-[13px]" placeholder="Tìm công việc theo tên hoặc mã…" value={q} onChange={e => setQ(e.target.value)} autoFocus />
               <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setQ(''); onClose() }}>Hủy</button>
             </div>
@@ -990,10 +1032,8 @@ function ApprovalsPanel({ slug, pid, item, meId, members, onChanged, open, onClo
         {!approvals?.length && <p className="text-[12.5px] text-3">Chưa có yêu cầu phê duyệt nào.</p>}
       </div>
       <form onSubmit={request} className="mt-3 flex flex-wrap items-center gap-2">
-        <select className="input w-auto py-1.5 text-[12.5px]" value={approverId} onChange={e => setApproverId(e.target.value)}>
-          <option value="">— Mời thành viên duyệt —</option>
-          {members.filter(m => m.userId !== meId && (m.role === 'Lead' || m.role === 'Admin' || m.role === 'Owner')).map(m => <option key={m.userId} value={m.userId}>{m.displayName}{m.role === 'Lead' ? ' (trưởng nhóm)' : ''}</option>)}
-        </select>
+        <SelectChip icon={<ShieldCheck size={14} />} label="Mời thành viên duyệt" allLabel="Chưa chọn người duyệt" compact outline width={240} value={approverId} onChange={setApproverId}
+          options={members.filter(m => m.userId !== meId && (m.role === 'Lead' || m.role === 'Admin' || m.role === 'Owner')).map(m => ({ value: m.userId, label: m.displayName + (m.role === 'Lead' ? ' (trưởng nhóm)' : ''), icon: <Avatar name={m.displayName} src={m.avatarUrl} size={16} /> }))} />
         <input className="input min-w-[140px] flex-1 py-1.5 text-[12.5px]" placeholder="Ghi chú cho người duyệt (tùy chọn)" value={note} onChange={e => setNote(e.target.value)} />
         <button className="btn btn-outline btn-sm" disabled={!approverId || busy}><Send size={12} /> Gửi yêu cầu</button>
       </form>

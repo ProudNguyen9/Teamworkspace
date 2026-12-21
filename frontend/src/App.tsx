@@ -34,7 +34,6 @@ const ProjectsPage = lazy(() => import('./pages/ProjectsPage').then(m => ({ defa
 const StickiesPage = lazy(() => import('./pages/StickiesPage').then(m => ({ default: m.StickiesPage })))
 const WorkspaceItemsPage = lazy(() => import('./pages/WorkspaceItemsPage').then(m => ({ default: m.WorkspaceItemsPage })))
 const InitiativesPage = lazy(() => import('./pages/InitiativesPage').then(m => ({ default: m.InitiativesPage })))
-const TeamspacesPage = lazy(() => import('./pages/TeamspacesPage').then(m => ({ default: m.TeamspacesPage })))
 const DashboardsPage = lazy(() => import('./pages/DashboardsPage').then(m => ({ default: m.DashboardsPage })))
 const IotLabPage = lazy(() => import('./pages/iot/IotLabPage').then(m => ({ default: m.IotLabPage })))
 const IotSharedPage = lazy(() => import('./pages/iot/IotSharedPage').then(m => ({ default: m.IotSharedPage })))
@@ -95,8 +94,8 @@ export default function App() {
             <Route path="/admin" element={<AdminPage />} />
             <Route path="/invites" element={<InvitesPage />} />
             {/* IoT Lab mở full-page — không sidebar/shell, tự quản lý toolbar riêng */}
-            <Route path="/:slug/projects/:pid/iot" element={<IotLabPage />} />
             <Route element={<AppShell />}>
+              <Route path="/:slug/projects/:pid/iot" element={<IotLabPage />} />
               <Route path="/:slug" element={<WorkspaceHome />} />
               <Route path="/:slug/my-work" element={<MyWorkPage />} />
               <Route path="/:slug/analytics" element={<AnalyticsPage />} />
@@ -105,7 +104,6 @@ export default function App() {
               <Route path="/:slug/stickies" element={<StickiesPage />} />
               <Route path="/:slug/items" element={<WorkspaceItemsPage />} />
               <Route path="/:slug/initiatives" element={<InitiativesPage />} />
-              <Route path="/:slug/teamspaces" element={<TeamspacesPage />} />
               <Route path="/:slug/dashboards" element={<DashboardsPage />} />
               <Route path="/:slug/archives" element={<ArchivesPage />} />
               <Route path="/:slug/members" element={<MembersPage />} />

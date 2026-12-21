@@ -75,7 +75,7 @@ export function ProjectEditModal({ slug, project, onClose }: { slug: string; pro
         {/* 2 — nhận diện: màu rồi biểu tượng */}
         <div className="space-y-3 border-t border-app pt-4">
           <div className="flex items-center gap-4">
-            <span className="w-[88px] shrink-0 text-[13px] font-medium text-2">Màu nhận diện</span>
+            <span className="w-[108px] shrink-0 text-[13px] font-medium text-2">Màu nhận diện</span>
             <div className="flex flex-wrap gap-2">
               {COLORS.map(c => (
                 <button type="button" key={c} onClick={() => setColor(c)} aria-label={c}
@@ -102,7 +102,7 @@ export function ProjectEditModal({ slug, project, onClose }: { slug: string; pro
         {/* 3 — tính năng & quyền riêng tư */}
         <div className="space-y-3 border-t border-app pt-4">
           <div className="flex items-start gap-4">
-            <span className="w-[88px] shrink-0 pt-0.5 text-[13px] font-medium text-2">Tính năng</span>
+            <span className="w-[108px] shrink-0 pt-0.5 text-[13px] font-medium text-2">Tính năng</span>
             <div className="flex flex-wrap gap-x-5 gap-y-2">
               {FEATURES.map(f => (
                 <label key={f.key} className="flex cursor-pointer items-center gap-2 text-[13px] text-2">
@@ -113,10 +113,10 @@ export function ProjectEditModal({ slug, project, onClose }: { slug: string; pro
             </div>
           </div>
           <div className="flex items-start gap-4">
-            <span className="w-[88px] shrink-0 pt-0.5 text-[13px] font-medium text-2">Quyền xem</span>
+            <span className="w-[108px] shrink-0 pt-0.5 text-[13px] font-medium text-2">Quyền xem</span>
             <label className="flex cursor-pointer items-start gap-2.5">
               <input type="checkbox" checked={isPrivate} onChange={e => setIsPrivate(e.target.checked)} className="mt-0.5 h-4 w-4 accent-dntu-600" />
-              <span className="text-[13px] text-2"><b className="text-1">Riêng tư</b> — chỉ thành viên được thêm mới xem được, thay vì toàn bộ workspace.</span>
+              <span className="text-[13px] text-2"><b className="text-1">Riêng tư</b> — chỉ thành viên project xem được</span>
             </label>
           </div>
         </div>

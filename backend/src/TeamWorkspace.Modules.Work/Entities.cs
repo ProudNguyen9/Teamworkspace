@@ -358,6 +358,7 @@ public sealed class RepoConnection : Entity, ISoftDelete
     public RepoProvider Provider { get; set; } = RepoProvider.GitHub;
     public string RepoUrl { get; set; } = ""; // https://github.com/org/repo | https://gitlab.com/org/repo
     public string? AccessToken { get; set; }  // PAT — tùy chọn, repo public không cần
+    public string WebhookSecret { get; set; } = Hashes.RandomToken(24); // ký/xác thực webhook từ GitHub/GitLab
     public DateTimeOffset? LastSyncAt { get; set; }
     public DateTimeOffset? DeletedAt { get; set; }
 }
@@ -367,9 +368,11 @@ public sealed class ItemExternalRef : Entity
 {
     public Guid ItemId { get; set; }
     public string Provider { get; set; } = "github"; // github | gitlab
-    public string ExternalKey { get; set; } = "";    // owner/repo#12 hoặc project path + iid
+    public string ExternalKey { get; set; } = "";    // owner/repo#12 (issue) | owner/repo!12 (PR/MR) | owner/repo@abc1234 (commit)
     public string Url { get; set; } = "";
     public string Title { get; set; } = "";
+    public string Kind { get; set; } = "issue";      // issue | pr | commit
+    public string? Status { get; set; }              // open | merged | closed (PR/MR)
 }
 
 /// <summary>Liên kết biểu mẫu intake công khai — người ngoài workspace gửi yêu cầu không cần tài khoản.</summary>

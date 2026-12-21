@@ -18,7 +18,7 @@ public sealed record RepoConnectionRequest(string? Provider = null, string? Repo
 public sealed record RepoConnectionDto(Guid Id, string Provider, string RepoUrl, bool HasToken, DateTimeOffset? LastSyncAt, int LinkedItems, DateTimeOffset CreatedAt);
 public sealed record RepoImportResponse(int Imported, int Skipped);
 public sealed record ExternalRefRequest(string Provider, string ExternalKey, string Url, string? Title = null);
-public sealed record ExternalRefDto(Guid Id, string Provider, string ExternalKey, string Url, string Title);
+public sealed record ExternalRefDto(Guid Id, string Provider, string ExternalKey, string Url, string Title, string Kind, string? Status);
 public sealed record IntakeShareRequest(bool? Enabled = null, bool? RequireEmail = null, bool? AllowPriority = null);
 public sealed record IntakeShareDto(Guid Id, string Token, bool Enabled, bool RequireEmail, bool AllowPriority);
 public sealed record PublicIntakeFormDto(string ProjectName, string ProjectColor, string WorkspaceName, bool RequireEmail, bool AllowPriority);
@@ -206,6 +206,24 @@ public sealed partial class WorkModule
             return TypedResults.Created("", c.Id);
         });
 
+        // URL + secret để dán vào GitHub/GitLab (Settings → Webhooks) — chỉ admin project xem được
+        g.MapGet("/repos/{rid:guid}/webhook", async (string slug, Guid pid, Guid rid, HttpRequest req, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
+        {
+            var (_, p) = await ProjectAccess.RequireAdminAsync(db, slug, pid, me.RequiredUserId, ct);
+            var c = await db.Set<RepoConnection>().FirstOrDefaultAsync(x => x.Id == rid && x.ProjectId == p.Id, ct) ?? throw ApiException.NotFound();
+            if (string.IsNullOrEmpty(c.WebhookSecret)) { c.WebhookSecret = Hashes.RandomToken(24); await db.SaveChangesAsync(ct); }
+            return TypedResults.Ok(new GitWebhookInfoDto($"{req.Scheme}://{req.Host}/api/v1/integrations/git/{c.Id}", c.WebhookSecret));
+        });
+
+        g.MapPost("/repos/{rid:guid}/webhook/regenerate", async (string slug, Guid pid, Guid rid, HttpRequest req, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
+        {
+            var (_, p) = await ProjectAccess.RequireAdminAsync(db, slug, pid, me.RequiredUserId, ct);
+            var c = await db.Set<RepoConnection>().FirstOrDefaultAsync(x => x.Id == rid && x.ProjectId == p.Id, ct) ?? throw ApiException.NotFound();
+            c.WebhookSecret = Hashes.RandomToken(24);
+            await db.SaveChangesAsync(ct);
+            return TypedResults.Ok(new GitWebhookInfoDto($"{req.Scheme}://{req.Host}/api/v1/integrations/git/{c.Id}", c.WebhookSecret));
+        });
+
         g.MapDelete("/repos/{rid:guid}", async (string slug, Guid pid, Guid rid, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
         {
             var (_, p) = await ProjectAccess.RequireAdminAsync(db, slug, pid, me.RequiredUserId, ct);
@@ -278,7 +296,7 @@ public sealed partial class WorkModule
         {
             await ProjectAccess.RequireReadAsync(db, slug, pid, me.RequiredUserId, ct);
             return TypedResults.Ok(await db.Set<ItemExternalRef>().Where(x => x.ItemId == iid)
-                .Select(x => new ExternalRefDto(x.Id, x.Provider, x.ExternalKey, x.Url, x.Title)).ToListAsync(ct));
+                .OrderBy(x => x.CreatedAt).Select(x => new ExternalRefDto(x.Id, x.Provider, x.ExternalKey, x.Url, x.Title, x.Kind, x.Status)).ToListAsync(ct));
         });
 
         ig.MapPost("/", async (string slug, Guid pid, Guid iid, ExternalRefRequest r, ICurrentUser me, TwDbContext db, CancellationToken ct) =>
@@ -291,7 +309,7 @@ public sealed partial class WorkModule
             var x = new ItemExternalRef { ItemId = iid, Provider = r.Provider, ExternalKey = r.ExternalKey.Trim(), Url = r.Url.Trim(), Title = r.Title?.Trim() ?? r.ExternalKey.Trim() };
             db.Add(x);
             await db.SaveChangesAsync(ct);
-            return TypedResults.Created("", new ExternalRefDto(x.Id, x.Provider, x.ExternalKey, x.Url, x.Title));
+            return TypedResults.Created("", new ExternalRefDto(x.Id, x.Provider, x.ExternalKey, x.Url, x.Title, x.Kind, x.Status));
         });
 
         ig.MapDelete("/{rid:guid}", async (string slug, Guid pid, Guid iid, Guid rid, ICurrentUser me, TwDbContext db, CancellationToken ct) =>

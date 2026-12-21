@@ -163,7 +163,7 @@ export function WorkspaceItemsPage() {
 
       {/* bảng */}
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className={cx(GRID, 'sticky top-0 z-[1] hidden border-b border-app bg-app px-6 py-2 text-[11px] font-semibold uppercase tracking-wide text-3')}>
+        <div className={cx(GRID, 'sticky top-0 z-[1] hidden border-b border-dntu-700 bg-dntu-600 px-6 py-2 text-[11px] font-semibold uppercase tracking-wide text-white')}>
           <span>Mã</span><span>Tiêu đề</span><span>Project</span><span>Trạng thái</span><span>Ưu tiên</span><span>Phụ trách</span><span className="text-right">Hạn</span>
         </div>
 
@@ -189,7 +189,7 @@ export function WorkspaceItemsPage() {
           const pr = priorityMeta(i.priority)
           return (
             <Link key={i.id} to={`/${slug}/projects/${i.projectId}/items/${i.id}`}
-              className={cx(GRID, 'group block border-b border-app px-4 py-2.5 transition-colors hover:bg-ink-50 sm:px-6 md:h-11 md:py-0 dark:hover:bg-ink-800/40')}>
+              className={cx(GRID, 'group block border-b border-app px-4 py-2.5 transition-colors hover:bg-dntu-50 sm:px-6 md:h-11 md:py-0 dark:hover:bg-dntu-950')}>
               <span className="hidden font-mono text-[11.5px] text-3 md:block">{i.key}</span>
               <span className="flex min-w-0 items-center gap-2">
                 <span className="flex md:hidden"><StateIcon group={i.stateGroup} color={i.stateColor} size={14} /></span>

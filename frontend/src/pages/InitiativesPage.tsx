@@ -3,9 +3,9 @@ import { tw } from '../api'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useParams, Link } from 'react-router-dom'
 import { Archive, CalendarDays, Check, CircleCheck, CircleDashed, Clock, Plus, Trash2, UserRound, X } from 'lucide-react'
-import { Avatar, DateChip, EmptyState, Modal, ModalFooter, SelectChip, toast, cx } from '../components/ui'
+import { Avatar, DateChip, Dropdown, EmptyState, Modal, MenuItem, SelectChip, toast, cx } from '../components/ui'
 import { fmtDate } from '../lib/utils'
-import type { Initiative, ProjectProgress } from '../lib/types'
+import type { Initiative } from '../lib/types'
 
 const INITIATIVE_STATUS = {
   Planned: { label: 'Kế hoạch', color: '#8a93a5', Icon: CircleDashed },
@@ -117,20 +117,6 @@ function InitiativeCard({ slug, i, members, onPeek, onDone }: {
   )
 }
 
-function ProjectPicker({ className, projects, onPick, onClose }: { className?: string; projects: { id: string; name: string; key: string; color: string }[]; onPick: (id: string) => void; onClose: () => void }) {
-  if (!projects.length) return <div className={cx('flex items-center gap-2 text-[12.5px] text-3', className)}>Tất cả project đã được gắn. <button className="text-1 underline" onClick={onClose}>Đóng</button></div>
-  return (
-    <div className={cx('flex flex-wrap items-center gap-2', className)}>
-      {projects.map(p => (
-        <button key={p.id} className="chip border border-app text-[12px] text-2 hover:bg-app hover:text-1" onClick={() => onPick(p.id)}>
-          <span className="mr-1 inline-block h-2 w-2 rounded-full" style={{ background: p.color }} />{p.name}
-        </button>
-      ))}
-      <button className="text-3 hover:text-1" onClick={onClose}><X size={14} /></button>
-    </div>
-  )
-}
-
 function InitiativeSkeleton() {
   return (
     <div className="grid grid-cols-1 gap-3 lg:grid-cols-2 xl:grid-cols-3">
@@ -165,20 +151,14 @@ function InitiativeModal({ slug, initiative, open, onClose, members, projects, o
   const [status, setStatus] = useState('Planned')
   const [targetDate, setTargetDate] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [picking, setPicking] = useState(false)
 
   useEffect(() => {
     if (!open) return
     setName(initiative?.name ?? ''); setDesc(htmlToText(initiative?.descriptionHtml)); setDescDirty(false)
     setOwnerId(initiative?.ownerId ?? ''); setStatus(initiative?.status ?? 'Planned')
-    setTargetDate(initiative?.targetDate ? initiative.targetDate.slice(0, 10) : null); setPicking(false)
+    setTargetDate(initiative?.targetDate ? initiative.targetDate.slice(0, 10) : null)
   }, [open, initiative?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const { data: detail, refetch: refetchDetail } = useQuery({
-    queryKey: ['initiative', initiative?.id],
-    queryFn: () => tw.getApiV1WorkspacesSlugInitiativesIid(slug, initiative!.id),
-    enabled: open && edit,
-  })
   const linked = new Set(initiative?.projectIds ?? [])
 
   async function submit() {
@@ -209,84 +189,60 @@ function InitiativeModal({ slug, initiative, open, onClose, members, projects, o
     catch { toast.err('Không xóa được mục tiêu.') }
   }
 
+  async function setLinks(ids: string[]) {
+    if (!initiative) return
+    try { await tw.putApiV1WorkspacesSlugInitiativesIidProjects(slug, initiative.id, { projectIds: ids }); onDone() }
+    catch { toast.err('Không cập nhật được project.') }
+  }
+
   const st = statusOf(status)
-  const pct = initiative?.totalItems ? Math.round((initiative.doneItems / initiative.totalItems) * 100) : 0
   return (
-    <Modal open={open} onClose={onClose} size="lg" title={null}>
-      <div className="px-5 pb-3.5 pt-4">
-        <input className="no-focus-ring w-full bg-transparent font-display text-[22px] font-semibold leading-snug text-1 outline-none placeholder:text-ink-300 dark:placeholder:text-ink-600"
+    <Modal open={open} onClose={onClose} size="md" title={null}>
+      <div className="-mt-2.5">
+        <input className="no-focus-ring block w-full bg-transparent p-0 font-display text-[18px] font-semibold leading-tight text-1 outline-none placeholder:text-ink-300 dark:placeholder:text-ink-600"
           value={name} onChange={e => setName(e.target.value)} placeholder="Tên mục tiêu" autoFocus maxLength={200}
           onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void submit() } }} />
-        <textarea className="no-focus-ring mt-1 w-full resize-none bg-transparent text-[13.5px] leading-relaxed text-2 outline-none placeholder:text-3" rows={!desc ? 1 : desc.includes('\n') || desc.length > 80 ? 3 : 2}
+        <textarea className="no-focus-ring mt-0.5 block w-full resize-none bg-transparent text-[13px] leading-snug text-2 outline-none placeholder:text-3" rows={!desc ? 1 : desc.includes('\n') || desc.length > 80 ? 3 : 2}
           value={desc} onChange={e => { setDesc(e.target.value); setDescDirty(true) }} placeholder="Mô tả ngắn — kết quả kỳ vọng, phạm vi…" />
-        <div className="mt-4 grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-3">
-          <div>
-            <div className="mb-1 text-[12px] text-3">Trạng thái</div>
-            <SelectChip compact outline icon={<st.Icon size={14} style={{ color: st.color }} />} label="Trạng thái" value={status} onChange={setStatus} width={190}
-              options={Object.entries(INITIATIVE_STATUS).map(([v, x]) => ({ value: v, label: x.label, icon: <x.Icon size={14} style={{ color: x.color }} /> }))} />
-          </div>
-          <div>
-            <div className="mb-1 text-[12px] text-3">Người phụ trách</div>
-            <SelectChip compact outline icon={<UserRound size={14} />} label="Người phụ trách" value={ownerId} onChange={setOwnerId} width={230}
-              options={[{ value: '', label: 'Chưa gán', icon: <UserRound size={14} /> },
-                ...members.map(m => ({ value: m.userId, label: m.displayName, icon: <Avatar name={m.displayName} size={14} /> }))]} />
-          </div>
-          <div>
-            <div className="mb-1 text-[12px] text-3">Hạn hoàn thành</div>
-            <DateChip variant="outline" icon={<CalendarDays size={13} />} placeholder="Chọn ngày" value={targetDate} onChange={setTargetDate} />
-          </div>
+        <div className="mt-3 grid grid-cols-3 gap-2 [&>span]:flex [&>span]:w-full [&_button]:w-full [&_button>svg:last-child]:ml-auto [&_span.group>button]:justify-center [&_span.group>button>svg:last-child]:ml-0">
+          <SelectChip compact outline icon={<st.Icon size={14} style={{ color: st.color }} />} label="Trạng thái" value={status} onChange={setStatus} width={190}
+            options={Object.entries(INITIATIVE_STATUS).map(([v, x]) => ({ value: v, label: x.label, icon: <x.Icon size={14} style={{ color: x.color }} /> }))} />
+          <SelectChip compact outline icon={<UserRound size={14} />} label="Người phụ trách" value={ownerId} onChange={setOwnerId} width={230}
+            options={[{ value: '', label: 'Chưa gán', icon: <UserRound size={14} /> },
+              ...members.map(m => ({ value: m.userId, label: m.displayName, icon: <Avatar name={m.displayName} size={14} /> }))]} />
+          <DateChip variant="outline" icon={<CalendarDays size={13} />} placeholder="Hạn" value={targetDate} onChange={setTargetDate} />
         </div>
         {initiative && (
-          <div className="mt-4">
-            <div className="mb-1 flex items-center justify-between text-[12px] text-3">
-              <span>Tiến độ</span>
-              <span className="tabular-nums"><span className="font-medium text-1">{pct}%</span> · {initiative.doneItems}/{initiative.totalItems} việc</span>
-            </div>
-            <div className="h-1.5 overflow-hidden rounded-full bg-ink-100 dark:bg-ink-800">
-              <div className="h-full rounded-full transition-all" style={{ width: `${pct}%`, background: st.color }} />
-            </div>
+          <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-app pt-3">
+            {initiative.projectIds.map(id => {
+              const p = projects.find(x => x.id === id)
+              if (!p) return null
+              return (
+                <span key={id} className="inline-flex h-7 items-center gap-1.5 rounded-md bg-app pl-2 pr-1 text-[12.5px] text-1">
+                  <span className="h-2 w-2 shrink-0 rounded-[2px]" style={{ background: p.color }} />
+                  <Link to={`/${slug}/projects/${id}`} onClick={onClose} className="max-w-[160px] truncate hover:underline">{p.name}</Link>
+                  <button type="button" title="Gỡ khỏi mục tiêu" className="rounded p-0.5 text-3 hover:text-dntu-600" onClick={() => setLinks(initiative.projectIds.filter(x => x !== id))}><X size={12} /></button>
+                </span>
+              )
+            })}
+            <Dropdown width={230} trigger={<button type="button" className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[12.5px] text-3 transition-colors hover:bg-dntu-50 hover:text-dntu-700 dark:hover:bg-dntu-950"><Plus size={13} /> Project</button>}>
+              {close => {
+                const rest = projects.filter(p => !linked.has(p.id))
+                return rest.length
+                  ? rest.map(p => <MenuItem key={p.id} label={p.name} icon={<span className="h-2 w-2 rounded-[2px]" style={{ background: p.color }} />} onClick={() => { close(); void setLinks([...initiative.projectIds, p.id]) }} />)
+                  : <div className="px-2 py-1.5 text-[12.5px] text-3">Tất cả project đã được gắn.</div>
+              }}
+            </Dropdown>
           </div>
         )}
       </div>
 
-      {initiative && (
-        <div className="border-t border-app px-5 py-2.5">
-          <div className="flex h-7 items-center justify-between">
-            <span className="text-[13px] font-medium text-1">Project <span className="ml-1 font-normal tabular-nums text-3">{initiative.projectIds.length}</span></span>
-            {!picking && <button type="button" className="inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-[12.5px] font-medium text-dntu-600 hover:bg-dntu-50 dark:hover:bg-dntu-950" onClick={() => setPicking(true)}><Plus size={13} /> Gắn project</button>}
-          </div>
-          {picking && (
-            <ProjectPicker className="my-2" projects={projects.filter(p => !linked.has(p.id))}
-              onPick={async pid2 => { await tw.putApiV1WorkspacesSlugInitiativesIidProjects(slug, initiative.id, { projectIds: [...initiative.projectIds, pid2] }); setPicking(false); onDone(); refetchDetail() }}
-              onClose={() => setPicking(false)} />
-          )}
-          {!detail && <div className="mt-1 h-10 animate-pulse rounded-md bg-ink-100 dark:bg-ink-800" />}
-          {detail?.projects?.length ? (
-            <ul className="-mx-1.5 mt-1">
-              {detail.projects.map((p: ProjectProgress) => {
-                const pp = p.total ? Math.round((p.done / p.total) * 100) : 0
-                return (
-                  <li key={p.projectId}>
-                    <Link to={`/${slug}/projects/${p.projectId}`} onClick={onClose} className="flex items-center gap-2.5 rounded-md px-1.5 py-2 transition-colors hover:bg-app">
-                      <span className="h-2 w-2 shrink-0 rounded-[2px]" style={{ background: p.color }} />
-                      <span className="min-w-0 flex-1 truncate text-[13px] text-1">{p.name}</span>
-                      <span className="text-[12px] tabular-nums text-3">{p.done}/{p.total}</span>
-                      <span className="w-9 text-right text-[12px] tabular-nums text-2">{pp}%</span>
-                    </Link>
-                  </li>
-                )
-              })}
-            </ul>
-          ) : detail && !picking && <p className="text-[13px] text-3">Chưa gắn project nào.</p>}
-        </div>
-      )}
-
-      <ModalFooter left={edit ? (
-        <button type="button" className="inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-[12.5px] text-3 transition-colors hover:bg-dntu-50 hover:text-dntu-700 dark:hover:bg-dntu-950" onClick={remove}><Trash2 size={13} /> Xóa</button>
-      ) : undefined}>
-        <button type="button" className="btn btn-outline" onClick={onClose}>Hủy</button>
-        <button type="button" className="btn btn-primary" disabled={busy || name.trim().length < 2} onClick={submit}><Check size={14} /> {edit ? 'Lưu' : 'Tạo mục tiêu'}</button>
-      </ModalFooter>
+      <div className="-mx-5 -mb-5 mt-4 flex items-center gap-2 border-t border-app px-5 py-2">
+        {edit ? <button type="button" className="inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-[12.5px] text-3 transition-colors hover:bg-dntu-50 hover:text-dntu-700 dark:hover:bg-dntu-950" onClick={remove}><Trash2 size={13} /> Xóa</button> : null}
+        <span className="flex-1" />
+        <button type="button" className="btn btn-outline btn-sm" onClick={onClose}>Hủy</button>
+        <button type="button" className="btn btn-primary btn-sm" disabled={busy || name.trim().length < 2} onClick={submit}><Check size={14} /> {edit ? 'Lưu' : 'Tạo mục tiêu'}</button>
+      </div>
     </Modal>
   )
 }
