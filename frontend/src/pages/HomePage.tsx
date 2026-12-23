@@ -4,6 +4,8 @@ import { Link, useParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { CalendarDays, Check, ChevronDown, FileText, FolderKanban, Link2, Moon, Plus, Search, SquareCheckBig, StickyNote, Sun, Sunrise, Trash2, X } from 'lucide-react'
 import { useWorkspace } from '../stores/workspace'
+import { openProjectCreate } from '../stores/projectCreate'
+import { useAbility } from '../lib/ability'
 import { useAuth } from '../stores/auth'
 import { Avatar, Dropdown, Field, MenuItem, Modal, ModalFooter, PriorityIcon, toast } from '../components/ui'
 import { FeedbackArt } from '../components/FeedbackArt'
@@ -17,6 +19,7 @@ export function WorkspaceHome() {
   const { slug = '' } = useParams()
   const { me } = useAuth()
   const { projects, current } = useWorkspace()
+  const canCreateProject = useAbility().can('create', 'Project')
   const qclient = useQueryClient()
   const [stickyOpen, setStickyOpen] = useState(false)
   const [linkOpen, setLinkOpen] = useState(false)
@@ -39,9 +42,9 @@ export function WorkspaceHome() {
     : hour < 18 ? ['Chào buổi chiều', Sun, 'text-amber-500'] as const : ['Chào buổi tối', Moon, 'text-indigo-400'] as const
   const firstName = capitalize(me?.displayName.trim().split(/\s+/).pop() ?? '')
 
-  const steps: { done: boolean; glyph: StepKind; title: string; hint: string; cta: string; to: string }[] = [
+  const steps: { done: boolean; glyph: StepKind; title: string; hint: string; cta: string; to: string; run?: () => void }[] = [
     { done: projects.length > 0, glyph: 'project',
-      title: 'Tạo project đầu tiên', hint: 'Mỗi đồ án, môn học hay CLB nên có một project riêng.', cta: 'Tạo project', to: `/${slug}/projects/new` },
+      title: 'Tạo project đầu tiên', hint: 'Mỗi đồ án, môn học hay CLB nên có một project riêng.', cta: canCreateProject ? 'Tạo project' : 'Xem project', to: `/${slug}/projects`, run: canCreateProject ? openProjectCreate : undefined },
     { done: (current?.memberCount ?? 0) > 1, glyph: 'team',
       title: 'Mời nhóm của bạn', hint: 'Thêm bạn cùng nhóm và giảng viên hướng dẫn.', cta: 'Mời thành viên', to: `/${slug}/members` },
     { done: !!current?.description?.trim(), glyph: 'campus',
@@ -87,7 +90,9 @@ export function WorkspaceHome() {
                 <div className="mt-3 h-5">
                   {s.done
                     ? <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-mint-600 text-white" title="Đã xong"><Check size={12} strokeWidth={3} /></span>
-                    : <Link to={s.to} className="text-[13.5px] font-medium text-dntu-600 hover:underline dark:text-dntu-300">{s.cta}</Link>}
+                    : s.run
+                      ? <button type="button" onClick={s.run} className="text-[13.5px] font-medium text-dntu-600 hover:underline dark:text-dntu-300">{s.cta}</button>
+                      : <Link to={s.to} className="text-[13.5px] font-medium text-dntu-600 hover:underline dark:text-dntu-300">{s.cta}</Link>}
                 </div>
               </div>
             ))}

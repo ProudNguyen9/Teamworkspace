@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\TeamWorkspace.SharedKernel\TeamWorkspace.SharedKernel.csproj" />
+    <ProjectReference Include="..\TeamWorkspace.Modules.Identity\TeamWorkspace.Modules.Identity.csproj" />
+    <ProjectReference Include="..\TeamWorkspace.Modules.Workspaces\TeamWorkspace.Modules.Workspaces.csproj" />
+    <ProjectReference Include="..\TeamWorkspace.Modules.Work\TeamWorkspace.Modules.Work.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -13,6 +13,7 @@ public sealed class Workspace : Entity, ISoftDelete, IUpdatable
     public string? LogoUrl { get; set; }
     public string Timezone { get; set; } = "Asia/Ho_Chi_Minh";
     public Guid OwnerId { get; set; }
+    public Guid? SbCompanyId { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public DateTimeOffset? DeletedAt { get; set; }
 }

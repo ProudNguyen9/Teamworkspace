@@ -7,6 +7,7 @@ import { ApiError } from '../lib/api'
 import { tw } from '../api'
 import { requestPageSync, sendPageCursor, sendPageSync, sendPageUpdate, subscribeRealtime } from '../lib/realtime'
 import { cx } from './ui'
+import { registerEditor } from '../features/assistant/agent/registry'
 
 function bytesToBase64(bytes: Uint8Array): string {
   let binary = ''
@@ -109,6 +110,19 @@ export function CollaborativePageEditor({ slug, pid, page, onDone }: {
       },
     })
     quillRef.current = quill
+    const unregisterAgentEditor = registerEditor(host, {
+      kind: 'trình soạn thảo wiki',
+      label: () => page.title || 'Trang wiki',
+      getText: () => quill.getText(),
+      writable: () => quill.isEnabled(),
+      hint: 'cộng tác realtime — nhập bằng ui_type',
+      setText: (text, { clearFirst }) => {
+        // source 'user' để y-quill phát thay đổi cho người đang cùng sửa và Ctrl+Z hoàn tác được
+        if (clearFirst && quill.getLength() > 1) quill.deleteText(0, quill.getLength() - 1, 'user')
+        quill.insertText(Math.max(0, quill.getLength() - 1), text, 'user')
+        quill.setSelection(quill.getLength() - 1, 0, 'silent')
+      },
+    })
 
     const doc = new Y.Doc()
     docRef.current = doc
@@ -283,6 +297,7 @@ export function CollaborativePageEditor({ slug, pid, page, onDone }: {
 
     return () => {
       cancelled = true
+      unregisterAgentEditor()
       window.clearTimeout(cursorTimer)
       window.removeEventListener('resize', scheduleRender)
       void sendPageCursor(page.id, null, null)

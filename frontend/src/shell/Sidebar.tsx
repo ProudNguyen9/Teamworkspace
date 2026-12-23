@@ -3,12 +3,18 @@ import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { create } from 'zustand'
 import {
-  Archive, Briefcase, ChevronDown, Cpu, ListChecks, ChevronRight, Ellipsis, FileText, Folder, FolderInput, FolderOpen, FolderOutput, FolderPlus, FolderX, GripVertical, Home,
-  Layers, Link2, LogOut, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, Settings, SlidersHorizontal, SquarePen, Star, StarOff, Target, Trash2, X,
+  Archive, ArrowLeft, Briefcase, ChevronDown, Cpu, ListChecks, ChevronRight, Ellipsis, FileText, Folder, FolderInput, FolderOpen, FolderOutput, FolderPlus, FolderX, GripVertical, Home,
+  Layers, Link2, LogOut, MessageSquare, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, Settings, SlidersHorizontal, Sparkles, SquarePen, Star, StarOff, Target, Trash2, X,
 } from 'lucide-react'
+import { isSkillBridgeMode } from '../api/sb-mode'
+import { getSkillBridgePortalUrl } from '../lib/nav'
+import { useAuth } from '../stores/auth'
+import { useSkillBridgeCard } from '../features/skillbridge/SkillBridgeProjectCard'
+import { useChatDock } from '../features/chat/chat-dock-store'
 import { tw } from '../api'
 import type { FavoriteFolderResponse, FavoriteResponse } from '../api/generated'
 import { useWorkspace } from '../stores/workspace'
+import { openProjectCreate } from '../stores/projectCreate'
 import { useAbility } from '../lib/ability'
 import { cx } from '../lib/utils'
 import { Confirm, MenuItem, Popover, toast } from '../components/ui'
@@ -55,13 +61,23 @@ const iconBtn = 'flex h-6 w-6 items-center justify-center rounded text-3 transit
 type Panel = 'more' | 'projects' | null
 
 export function WorkspaceSidebar({ onCreateItem }: { onCreateItem: () => void }) {
-  const nav = useNavigate()
   const loc = useLocation()
   const ability = useAbility()
   const { current, projects } = useWorkspace()
   const { collapsed, width, toggle, setCollapsed, setWidth } = useSidebar()
   const narrow = useNarrow()
   const { prefs, save } = useNavPrefs(current?.slug)
+  const sbMode = isSkillBridgeMode()
+  const me = useAuth(s => s.me)
+  const activeProjectId = loc.pathname.match(PROJECT_RE)?.[1]
+  const { data: sbCard } = useSkillBridgeCard(current?.slug, activeProjectId, sbMode && !!activeProjectId)
+  const sbReturnUrl = sbMode
+    ? getSkillBridgePortalUrl(me?.kind, {
+        sbProjectId: sbCard?.linked ? sbCard.sbProjectId : null,
+        isSystemAdmin: me?.isSystemAdmin,
+      })
+    : null
+  const unreadChat = useChatDock(s => s.unreadTotal)
   const [customizeOpen, setCustomizeOpen] = useState(false)
   const [panel, setPanel] = useState<Panel>(null)
   const [wsOpen, setWsOpen] = useStoredFlag('tw.sidebar.wsOpen')
@@ -153,6 +169,22 @@ export function WorkspaceSidebar({ onCreateItem }: { onCreateItem: () => void })
           <nav className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-3">
             <NavLink to={base} end className={navCls}><Home size={15} /> Trang chủ</NavLink>
             {personal.map(it => <NavLink key={it.key} to={base + it.path} className={navCls}><it.icon size={15} /> {it.label}</NavLink>)}
+            {sbMode && (
+              <>
+                <NavLink to={`${base}/messages`} className={navCls}>
+                  <MessageSquare size={15} />
+                  <span className="flex-1">Tin nhắn</span>
+                  {unreadChat > 0 && (
+                    <span className="rounded-full bg-[#ab1f24] px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
+                      {unreadChat > 99 ? '99+' : unreadChat}
+                    </span>
+                  )}
+                </NavLink>
+                <NavLink to={`${base}/assistant`} className={navCls}>
+                  <Sparkles size={15} /> Cú Trí Tuệ
+                </NavLink>
+              </>
+            )}
 
             <FavoritesGroup slug={current.slug} favorites={favorites ?? []} open={favOpen} onToggle={() => setFavOpen(!favOpen)} />
 
@@ -168,11 +200,16 @@ export function WorkspaceSidebar({ onCreateItem }: { onCreateItem: () => void })
             </Group>
 
             <Group title="Projects" open={projectsOpen} onToggle={() => setProjectsOpen(!projectsOpen)}
-              action={canCreateProject && <button className={cx(iconBtn, 'h-5 w-5 opacity-0 focus:opacity-100 group-hover/head:opacity-100')} title="Tạo project" onClick={() => nav(`${base}/projects/new`)}><Plus size={13} /></button>}>
+              action={canCreateProject && <button className={cx(iconBtn, 'h-5 w-5 opacity-0 focus:opacity-100 group-hover/head:opacity-100')} title="Tạo project" onClick={openProjectCreate}><Plus size={13} /></button>}>
               {joined.length === 0 ? (
                 <div className="px-2 py-1.5 text-[12px] leading-relaxed text-3">
-                  Bạn chưa tham gia project nào.{' '}
-                  <NavLink to={`${base}/projects`} className="font-medium text-dntu-600 hover:underline">Xem project trong workspace</NavLink>
+                  {projects.length === 0 && canCreateProject ? <>
+                    Workspace chưa có project.{' '}
+                    <button type="button" className="font-medium text-dntu-600 hover:underline" onClick={openProjectCreate}>Tạo project đầu tiên</button>
+                  </> : <>
+                    Bạn chưa tham gia project nào.{' '}
+                    <NavLink to={`${base}/projects`} className="font-medium text-dntu-600 hover:underline">Xem project trong workspace</NavLink>
+                  </>}
                 </div>
               ) : (
                 <ProjectRows slug={current.slug} projects={shown} navMode={prefs.navMode} favoriteIds={favoriteIds} onReorder={reorder} />
@@ -186,8 +223,19 @@ export function WorkspaceSidebar({ onCreateItem }: { onCreateItem: () => void })
             </Group>
           </nav>
 
-          <div className="flex h-9 shrink-0 items-center gap-1.5 border-t border-app px-3.5 text-[11px] text-3">
-            <img src="/dntu-logo.svg" alt="" width={14} height={14} /> DNTU TeamWorkspace
+          <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-t border-app px-3.5 text-[11px] text-3">
+            <span className="flex min-w-0 items-center gap-1.5 truncate">
+              <img src="/dntu-logo.svg" alt="" width={14} height={14} /> DNTU TeamWorkspace
+            </span>
+            {sbReturnUrl && (
+              <a
+                href={sbReturnUrl}
+                title="Trở về SkillBridge"
+                className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-dntu-600 transition-colors hover:bg-dntu-50 dark:hover:bg-dntu-950"
+              >
+                <ArrowLeft size={11} /> SkillBridge
+              </a>
+            )}
           </div>
         </aside>
 
@@ -216,7 +264,7 @@ export function WorkspaceSidebar({ onCreateItem }: { onCreateItem: () => void })
         )}
         {panel === 'projects' && (
           <SidePanel title="Projects" narrow={narrow} onClose={() => setPanel(null)}
-            action={canCreateProject && <button className={iconBtn} title="Tạo project" onClick={() => nav(`${base}/projects/new`)}><Plus size={14} /></button>}>
+            action={canCreateProject && <button className={iconBtn} title="Tạo project" onClick={openProjectCreate}><Plus size={14} /></button>}>
             <ProjectsPanel slug={current.slug} projects={joined} navMode={prefs.navMode} favoriteIds={favoriteIds} onReorder={reorder} />
           </SidePanel>
         )}
@@ -267,7 +315,7 @@ function MorePanel({ base, order, pinned, onPin, onMove }: {
       {order.map(k => {
         const it = WORKSPACE_ITEMS.find(i => i.key === k)!
         return (
-          <div key={k} draggable onDragStart={e => { setDrag(k); e.dataTransfer.effectAllowed = 'move' }} onDragEnd={() => { setDrag(null); setOver(null) }}
+          <div key={k} draggable data-ai-drag={`Sidebar: ${it.label}`} data-ai-drag-hint="thả lên mục sidebar khác" onDragStart={e => { setDrag(k); e.dataTransfer.effectAllowed = 'move' }} onDragEnd={() => { setDrag(null); setOver(null) }}
             onDragOver={e => { if (drag) { e.preventDefault(); setOver(k) } }}
             onDrop={e => { e.preventDefault(); if (drag) onMove(drag as typeof k, k); setDrag(null); setOver(null) }}
             className={cx('group/row relative flex items-center rounded-md', drag === k && 'opacity-40', over === k && drag !== k && 'shadow-[inset_0_2px_0_0_var(--color-dntu-600)]')}>
@@ -490,10 +538,10 @@ function ProjectRows({ slug, projects, navMode, favoriteIds, onReorder }: {
             className={cx('rounded-md', dragId === p.id && 'opacity-40', overId === p.id && dragId !== p.id && 'shadow-[inset_0_2px_0_0_var(--color-dntu-600)]')}>
             <div className={cx('group/row relative flex items-center rounded-md', menu?.project.id === p.id && 'bg-ink-100 dark:bg-ink-800')}>
               {onReorder && (
-                <span draggable title="Kéo để sắp xếp"
+                <span draggable title="Kéo để sắp xếp" data-ai-drag={`Sắp xếp dự án: ${p.name}`}
                   onDragStart={e => { setDragId(p.id); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', p.id); const row = e.currentTarget.closest('[data-project-row]'); if (row) e.dataTransfer.setDragImage(row, 16, 14) }}
                   onDragEnd={() => { setDragId(null); setOverId(null) }}
-                  className={cx('absolute -left-2.5 z-10 flex h-full cursor-grab items-center text-ink-300 opacity-0 hover:text-2 group-hover/row:opacity-100', dragId && 'cursor-grabbing')}>
+                  className={cx('absolute -left-2.5 z-10 flex h-full cursor-grab items-center text-ink-300 opacity-40 hover:text-2 group-hover/row:opacity-100', dragId && 'cursor-grabbing')}>
                   <GripVertical size={12} />
                 </span>
               )}

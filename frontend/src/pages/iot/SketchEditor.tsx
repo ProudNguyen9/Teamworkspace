@@ -4,6 +4,7 @@ import * as monaco from 'monaco-editor'
 import editorWorker from 'monaco-editor/editor/editor.worker?worker'
 import jsonWorker from 'monaco-editor/language/json/json.worker?worker'
 import { useAuth } from '../../stores/auth'
+import { setSketchEditorHandle, type SketchEditorHandle } from './agentBridge'
 
 self.MonacoEnvironment = {
   getWorker(_workerId: string, label: string) {
@@ -57,19 +58,55 @@ export function SketchEditor({ value, onChange, readOnly, fileName }: { value: s
       renderWhitespace: 'selection',
       padding: { top: 10 },
     })
+    // Keep offsets and multi-line replacements identical on Windows and Linux.
+    e.getModel()?.setEOL(monaco.editor.EndOfLineSequence.LF)
     ed.current = e
     e.onDidChangeModelContent(() => {
       const v = e.getValue()
       emitted.current = [...emitted.current.slice(-30), v]
       changeRef.current(v)
     })
-    return () => { e.dispose() }
+    // Cú Trí Tuệ sửa code qua executeEdits để Ctrl+Z của trình soạn thảo hoàn tác được từng lần sửa
+    let handle: SketchEditorHandle | null = null
+    if (!readOnly) {
+      const edit = (range: monaco.IRange, text: string) => {
+        e.pushUndoStop()
+        e.executeEdits('cu-tri-tue', [{ range, text, forceMoveMarkers: true }])
+        e.pushUndoStop()
+      }
+      const endRange = () => {
+        const model = e.getModel()!
+        const line = model.getLineCount(), col = model.getLineMaxColumn(line)
+        return new monaco.Range(line, col, line, col)
+      }
+      handle = {
+        getValue: () => e.getValue(),
+        replaceAll: text => edit(e.getModel()!.getFullModelRange(), text),
+        append: text => edit(endRange(), text),
+        replaceLines: (fromLine, toLine, text) => {
+          const model = e.getModel()!
+          const count = model.getLineCount()
+          if (fromLine > count) { edit(endRange(), `\n${text}`); return }
+          const to = Math.min(Math.max(toLine, fromLine), count)
+          edit(new monaco.Range(fromLine, 1, to, model.getLineMaxColumn(to)), text)
+        },
+        replaceRange: (startOffset, endOffset, text) => {
+          const model = e.getModel()!
+          const a = model.getPositionAt(startOffset), b = model.getPositionAt(endOffset)
+          edit(new monaco.Range(a.lineNumber, a.column, b.lineNumber, b.column), text)
+        },
+        revealLine: line => e.revealLineInCenterIfOutsideViewport(Math.max(1, line)),
+        dom: () => host.current,
+      }
+      setSketchEditorHandle(handle)
+    }
+    return () => { if (handle) setSketchEditorHandle(null); e.dispose() }
   }, [theme === 'dark', theme === 'system']) // eslint-disable-line
 
   // đồng bộ khi doc đổi từ ngoài (load lần đầu / reset)
   useEffect(() => {
     const e = ed.current
-    if (e && e.getValue() !== value && !emitted.current.includes(value)) { emitted.current = []; e.setValue(value) }
+    if (e && e.getValue() !== value && !emitted.current.includes(value)) { emitted.current = []; e.setValue(value.replace(/\r\n/g, '\n')) }
   }, [value])
 
   return <div ref={host} className="h-full w-full" />

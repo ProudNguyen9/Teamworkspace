@@ -114,7 +114,7 @@ export function WidgetCard({ slug, w, projects, scopeProject, editing, onEdit, o
   return (
     <div className="card flex h-full flex-col overflow-hidden" style={{ borderRadius: 4, boxShadow: '0 1px 3px rgba(16,24,40,.06)' }}>
       <div className="flex shrink-0 items-center gap-2 px-5 pt-4">
-        {editing && <span className="dash-handle -ml-1.5 cursor-grab text-3 hover:text-1 active:cursor-grabbing" title="Kéo để di chuyển"><GripVertical size={15} /></span>}
+        {editing && <span className="dash-handle -ml-1.5 cursor-grab text-3 hover:text-1 active:cursor-grabbing" title="Kéo để di chuyển" data-ai-drag={`Widget: ${title ?? w.type}`} data-ai-drag-hint={`dx, dy; vị trí cột ${w.x ?? 0}, hàng ${w.y ?? 0}`}><GripVertical size={15} /></span>}
         <span className="min-w-0 truncate text-[15px] font-semibold text-1">{title}</span>
         {count != null && count > 0 && <span className={cx('rounded px-1.5 py-px text-[11px] font-semibold tabular-nums', w.type === 'overdue' ? 'bg-dntu-600 text-white' : 'bg-ink-100 text-2 dark:bg-ink-800')}>{count}</span>}
         <span className="flex-1" />
@@ -175,7 +175,7 @@ function KpiCard({ w, items, loading, editing, onEdit, onRemove }: { w: Widget; 
     <div className="group flex h-full flex-col rounded-[4px] border bg-surface px-4 py-3.5 shadow-[0_1px_2px_rgb(14_16_19/0.05)]"
       style={{ borderColor: `color-mix(in srgb, ${st.color} 55%, transparent)` }}>
       <div className="flex items-center gap-2.5">
-        {editing && <span className="dash-handle -ml-2 cursor-grab text-3 hover:text-1 active:cursor-grabbing" title="Kéo để di chuyển"><GripVertical size={15} /></span>}
+        {editing && <span className="dash-handle -ml-2 cursor-grab text-3 hover:text-1 active:cursor-grabbing" title="Kéo để di chuyển" data-ai-drag={`Widget: ${title ?? w.type}`} data-ai-drag-hint={`dx, dy; vị trí cột ${w.x ?? 0}, hàng ${w.y ?? 0}`}><GripVertical size={15} /></span>}
         <st.Icon size={16} strokeWidth={1.75} className="shrink-0" style={{ color: st.color }} />
         <h3 className="min-w-0 flex-1 truncate text-[13.5px] font-semibold leading-snug text-1">{title}</h3>
         {editing && (<>

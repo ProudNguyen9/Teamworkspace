@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Archive, ArchiveRestore, ArrowUpRight, Briefcase, Lock, LogIn, LogOut, MoreHorizontal, Plus, Search, Settings, SquareCheckBig, Star, Trash2, Users, X } from 'lucide-react'
 import { tw } from '../api'
 import { Confirm, Dropdown, EmptyState, MenuItem, toast } from '../components/ui'
-import { ProjectCreateModal } from './ProjectCreateModal'
+import { openProjectCreate } from '../stores/projectCreate'
 import { ProjectIcon } from '../lib/projectIcons'
 import { ProjectEditModal } from './ProjectEditModal'
 import { useWorkspace } from '../stores/workspace'
@@ -30,7 +30,6 @@ export function ProjectsPage() {
   const [filter, setFilter] = useState<Filter>('all')
   const [busy, setBusy] = useState<string | null>(null)
   const [leaving, setLeaving] = useState<Project | null>(null)
-  const [createOpen, setCreateOpen] = useState(false)
   const [delProject, setDelProject] = useState<Project | null>(null)
   const [editProject, setEditProject] = useState<Project | null>(null)
   const [loaded, setLoaded] = useState(false)
@@ -101,7 +100,7 @@ export function ProjectsPage() {
           <h1 className="font-display text-[26px] font-semibold leading-tight text-1">Projects</h1>
           <p className="mt-1 text-[13px] text-2">Mọi đồ án, môn học và nhóm nghiên cứu trong {current?.name ?? 'workspace'}. Tham gia project công khai để thấy nó trong sidebar.</p>
         </div>
-        {ability.can('create', 'Project') && <button className="btn btn-primary btn-sm" onClick={() => setCreateOpen(true)}><Plus size={14} /> Project mới</button>}
+        {ability.can('create', 'Project') && <button className="btn btn-primary btn-sm" onClick={openProjectCreate}><Plus size={14} /> Project mới</button>}
       </header>
       <div className="mt-4 flex flex-wrap items-center gap-3">
         <div className="flex rounded-md border border-app p-0.5">
@@ -135,7 +134,7 @@ export function ProjectsPage() {
               ? <EmptyState icon={<Archive size={22} />} title="Kho lưu trữ đang trống" hint="Khi một project kết thúc, lưu trữ nó từ menu “⋯” trên thẻ để gọn danh sách." />
               : <EmptyState icon={<Search size={22} />} title="Không có project phù hợp" hint="Thử từ khóa khác hoặc chuyển sang “Tất cả”." />
             : <EmptyState icon={<Briefcase size={22} />} title="Workspace chưa có project" hint="Mỗi đồ án, môn học hay nhóm nghiên cứu nên có một project riêng."
-                action={ability.can('create', 'Project') && <button className="btn btn-outline btn-sm" onClick={() => setCreateOpen(true)}><Plus size={13} /> Tạo project đầu tiên</button>} />}
+                action={ability.can('create', 'Project') && <button className="btn btn-outline btn-sm" onClick={openProjectCreate}><Plus size={13} /> Tạo project đầu tiên</button>} />}
         </div>
       )}
       {rows.length > 0 && (
@@ -213,7 +212,6 @@ export function ProjectsPage() {
           })}
         </ul>
       )}
-      <ProjectCreateModal slug={slug} open={createOpen} onClose={() => setCreateOpen(false)} />
       <ProjectEditModal slug={slug} project={editProject} onClose={() => setEditProject(null)} />
       <Confirm open={!!delProject} onClose={() => setDelProject(null)} onConfirm={() => delProject && removeProject(delProject)}
         title="Xóa project?" typeToConfirm={delProject?.key} confirmLabel="Xóa project" icon={<Trash2 size={18} strokeWidth={1.9} />}

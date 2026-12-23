@@ -198,6 +198,17 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     const k = Math.min(2.5, Math.max(MIN_K, Math.min(1200 / (b.width + pad * 2), 720 / (b.height + pad * 2))))
     setView({ k, x: 600 - (b.x + b.width / 2) * k, y: 360 - (b.y + b.height / 2) * k })
   }
+  // Cú Trí Tuệ yêu cầu "vừa khung" sau khi đặt linh kiện để người dùng luôn thấy toàn bộ mạch
+  const rootRef = useRef<HTMLDivElement>(null)
+  const fitRef = useRef(fitView)
+  fitRef.current = fitView
+  useEffect(() => {
+    const el = rootRef.current
+    if (!el) return
+    const h = () => fitRef.current()
+    el.addEventListener('iot-agent-fit', h)
+    return () => el.removeEventListener('iot-agent-fit', h)
+  }, [])
   useEffect(() => {
     const svg = svgRef.current
     if (!svg) return
@@ -2914,7 +2925,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
   function renderPart(part: CircuitPart) {
     const art = renderPartArt(part)
     const def = partDef(part), sc = def.s ?? 1
-    const shaded = <g style={{ filter: 'drop-shadow(0px 3.5px 3px rgba(10,14,22,.30))' }}>{art}</g>
+    const shaded = <g key={part.id} style={{ filter: 'drop-shadow(0px 3.5px 3px rgba(10,14,22,.30))' }}>{art}</g>
     if (sc === 1) return shaded
     return (
       <g key={part.id}>
@@ -3546,7 +3557,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
   const pendPos = pending ? pinPos(doc, pending) : null
 
   return (
-    <div className="relative h-full w-full">
+    <div ref={rootRef} data-iot-canvas className="relative h-full w-full">
     <svg ref={svgRef} viewBox="0 0 1200 720" className="h-full w-full select-none"
       onPointerDown={onBgDown} onPointerMove={onMove} onPointerUp={onUp} onClick={() => setMenu(null)}
       style={{ background: 'var(--color-paper-50, #f6f5f1)', cursor: panning ? 'grabbing' : undefined, touchAction: 'none' }}>
@@ -3608,7 +3619,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
       <style>{`.spin{animation:canvspin .8s linear infinite;transform-box:fill-box;transform-origin:center}@keyframes canvspin{to{transform:rotate(360deg)}}`}</style>
       <g transform={`translate(${view.x},${view.y}) scale(${view.k})`}>
       <rect data-bg x={-12000} y={-12000} width={24000} height={24000} fill="url(#dots)" style={{ cursor: panning ? 'grabbing' : 'grab' }} />
-      <g ref={contentRef}>
+      <g ref={contentRef} data-iot-content>
       {doc.wires.map(w => {
         const a = pinPos(doc, w.a), b = pinPos(doc, w.b)
         if (!a || !b) return null

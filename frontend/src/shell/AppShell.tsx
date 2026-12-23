@@ -15,10 +15,15 @@ import { OwlMark } from '../pages/auth/AuthLayout'
 import { cx } from '../lib/utils'
 import { CommandPalette } from './CommandPalette'
 import { ItemCreateModal } from '../components/ItemCreateModal'
+import { ProjectCreateModal } from '../pages/ProjectCreateModal'
+import { openProjectCreate } from '../stores/projectCreate'
 import { useRealtime } from '../lib/realtime'
 import { CreateWorkspaceModal } from './CreateWorkspace'
 import { ShortcutsModal } from './ShortcutsModal'
 import { useAbility } from '../lib/ability'
+import { isSkillBridgeMode } from '../api/sb-mode'
+import { getSkillBridgePortalUrl } from '../lib/nav'
+import { useSkillBridgeCard } from '../features/skillbridge/SkillBridgeProjectCard'
 import { WorkspaceSidebar, useSidebar } from './Sidebar'
 
 export function AppShell() {
@@ -57,7 +62,7 @@ export function AppShell() {
           g: { h: () => nav(base), m: () => nav(`${base}/my-work`), i: () => nav(`${base}/intake`), a: () => nav(`${base}/analytics`), t: () => nav(`${base}/notifications`) },
           n: {
             i: () => { if (ability.can('create', 'Item')) setCreateItemOpen(true) },
-            p: () => { if (ability.can('create', 'Project')) nav(`${base}/projects/new`) },
+            p: () => { if (ability.can('create', 'Project')) openProjectCreate() },
             w: () => setCreateWsOpen(true),
           },
           o: { p: () => setPaletteOpen(true), s: () => nav(`${base}/settings`), w: () => setPaletteOpen(true) },
@@ -82,6 +87,15 @@ export function AppShell() {
   const crumbs = buildCrumbs(loc.pathname, current?.name ?? '', projects)
   const isIotLab = /^\/[^/]+\/projects\/[^/]+\/iot\/?$/.test(loc.pathname)
   const isItemDetail = /^\/[^/]+\/projects\/[^/]+\/items\/[^/]+/.test(loc.pathname)
+  const activeProjectId = loc.pathname.match(/^\/[^/]+\/projects\/([0-9a-f-]{36})/)?.[1]
+  const sbMode = isSkillBridgeMode()
+  const { data: sbCard } = useSkillBridgeCard(slug, activeProjectId, sbMode && !!activeProjectId)
+  const sbReturnUrl = sbMode
+    ? getSkillBridgePortalUrl(me?.kind, {
+        sbProjectId: sbCard?.linked ? sbCard.sbProjectId : null,
+        isSystemAdmin: me?.isSystemAdmin,
+      })
+    : null
 
   const wsLoaded = useWorkspace(s => s.loaded)
   const guessed = wsLoaded && !current && slug ? workspaces.find(w => w.slug === decodeURIComponent(slug).trim().toLowerCase().replace(/\s+/g, '-')) : undefined
@@ -168,7 +182,7 @@ export function AppShell() {
             {close => <NotificationPanel close={close} slug={current?.slug} />}
           </Dropdown>
           <Dropdown align="right" width={240} trigger={
-            <button className="ml-1 rounded-full ring-1 ring-white/60 transition hover:ring-2 hover:ring-white" title={me?.displayName}>
+            <button className="ml-1 rounded-full ring-1 ring-white/60 transition hover:ring-2 hover:ring-white" title={me?.displayName} aria-label={`Tài khoản ${me?.displayName ?? ""}`}>
               <Avatar name={me?.displayName ?? '?'} src={me?.avatarUrl} size={22} />
             </button>
           }>
@@ -181,7 +195,14 @@ export function AppShell() {
                     <div className="truncate text-[11px] text-3">{me?.email}</div>
                   </div>
                 </div>
-                <MenuItem icon={<User size={15} />} label="Hồ sơ & cài đặt" onClick={() => { close(); nav('/profile') }} />
+                <MenuItem icon={<User size={15} />} label="Hồ sơ & cài đặt" onClick={() => { close(); nav(current ? `/${current.slug}/profile` : '/profile') }} />
+                {sbReturnUrl && (
+                  <MenuItem
+                    icon={<ArrowLeft size={15} />}
+                    label="Về SkillBridge"
+                    onClick={() => { close(); window.location.assign(sbReturnUrl) }}
+                  />
+                )}
                 {current && <MenuItem icon={<Layers size={15} />} label="Việc của tôi" onClick={() => { close(); nav(`/${current.slug}/my-work`) }} />}
                 <MenuItem icon={document.documentElement.classList.contains('dark') ? <Sun size={15} /> : <Moon size={15} />} label="Đổi giao diện sáng/tối"
                   onClick={() => {
@@ -193,7 +214,7 @@ export function AppShell() {
                   }} />
                 {me?.isSystemAdmin && <MenuItem icon={<Settings size={15} />} label="Quản trị hệ thống" onClick={() => { close(); nav('/admin') }} />}
                 <div className="my-1 border-t border-app" />
-                <MenuItem icon={<LogOut size={15} />} label="Đăng xuất" danger onClick={async () => { close(); await logout(); nav('/login') }} />
+                <MenuItem icon={<LogOut size={15} />} label="Đăng xuất" danger onClick={async () => { close(); await logout(); window.location.replace('/login') }} />
               </>
             )}
           </Dropdown>
@@ -234,6 +255,7 @@ export function AppShell() {
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} onCreateWorkspace={() => setCreateWsOpen(true)} onCreateItem={() => setCreateItemOpen(true)} />
       {current && <ItemCreateModal open={createItemOpen} onClose={() => setCreateItemOpen(false)} slug={current.slug} defaultProjectId={loc.pathname.match(/^\/[^/]+\/projects\/([0-9a-f-]{36})/)?.[1]} />}
+      {current && <ProjectCreateModal />}
       <CreateWorkspaceModal open={createWsOpen} onClose={() => setCreateWsOpen(false)} />
     </div>
   )
@@ -307,7 +329,7 @@ function buildCrumbs(pathname: string, wsName: string, projects: { id: string; n
   }
   const names: Record<string, string> = {
     'my-work': 'Việc của tôi', intake: 'Hộp thư đến', analytics: 'Phân tích',
-    activity: 'Hoạt động', members: 'Thành viên', notifications: 'Thông báo', settings: 'Cài đặt workspace',
+    activity: 'Hoạt động', members: 'Thành viên', notifications: 'Thông báo', profile: 'Hồ sơ & cài đặt', settings: 'Cài đặt workspace',
     projects: 'Projects', drafts: 'Nháp', stickies: 'Ghi chú', archives: 'Lưu trữ',
     items: 'Công việc', initiatives: 'Mục tiêu', dashboards: 'Dashboards',
   }

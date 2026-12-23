@@ -4,6 +4,8 @@ import { useNavigate } from 'react-router-dom'
 import { CalendarDays, Check, ChevronDown, FileText, FolderPlus, Shapes, Tag } from 'lucide-react'
 import { tw } from '../api'
 import { useWorkspace } from '../stores/workspace'
+import { openProjectCreate } from '../stores/projectCreate'
+import { useAbility } from '../lib/ability'
 import { DateChip, Dropdown, KindIcon, MenuItem, Modal, ModalFooter, PriorityIcon, PropChip, StateIcon, Toggle, toast } from './ui'
 import { cx, priorityMeta, PRIORITIES } from '../lib/utils'
 
@@ -17,6 +19,7 @@ export function ItemCreateModal({ open, onClose, slug, projectId, defaultProject
 }) {
   const qclient = useQueryClient()
   const nav = useNavigate()
+  const canCreateProject = useAbility().can('create', 'Project')
   const { projects, current } = useWorkspace()
   const wsAdmin = current?.role === 'Owner' || current?.role === 'Admin'
   const writable = projects.filter(p => !p.archivedAt && (wsAdmin || p.myRole === 'Lead' || p.myRole === 'Member'))
@@ -100,8 +103,8 @@ export function ItemCreateModal({ open, onClose, slug, projectId, defaultProject
         <div className="flex flex-col items-center py-8 text-center">
           <span className="flex h-11 w-11 items-center justify-center rounded-full bg-dntu-50 text-dntu-600 dark:bg-dntu-950 dark:text-dntu-200"><FolderPlus size={19} /></span>
           <p className="mt-3 text-[14px] font-medium text-1">Bạn chưa có project nào để ghi công việc</p>
-          <p className="mt-1 text-[13px] text-3">Tạo project mới hoặc nhờ trưởng nhóm thêm bạn vào project.</p>
-          <button className="btn btn-primary btn-sm mt-4" onClick={() => { onClose(); nav(`/${slug}/projects/new`) }}>Tạo project</button>
+          <p className="mt-1 text-[13px] text-3">{canCreateProject ? 'Tạo project mới hoặc nhờ trưởng nhóm thêm bạn vào project.' : 'Nhờ trưởng nhóm thêm bạn vào project để bắt đầu ghi công việc.'}</p>
+          {canCreateProject && <button className="btn btn-primary btn-sm mt-4" onClick={() => { onClose(); openProjectCreate() }}>Tạo project</button>}
         </div>
       ) : (
         <form onSubmit={submit}>

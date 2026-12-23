@@ -1,0 +1,192 @@
+{
+  "frameWidth": 384,
+  "frameHeight": 384,
+  "skins": {
+    "CLASSIC_OWL": {
+      "idle": {
+        "src": "/assets/ai-mascot/sprites/owl-idle.webp",
+        "frames": 16,
+        "fps": 12,
+        "loop": true,
+        "next": null
+      },
+      "greet": {
+        "src": "/assets/ai-mascot/sprites/owl-greet.webp",
+        "frames": 12,
+        "fps": 15,
+        "loop": false,
+        "next": "idle"
+      },
+      "browser_control": {
+        "src": "/assets/ai-mascot/sprites/owl-browser_control.webp",
+        "frames": 14,
+        "fps": 16,
+        "loop": true,
+        "next": null
+      },
+      "reading": {
+        "src": "/assets/ai-mascot/sprites/owl-reading.webp",
+        "frames": 14,
+        "fps": 13,
+        "loop": true,
+        "next": null
+      },
+      "listening": {
+        "src": "/assets/ai-mascot/sprites/owl-listening.webp",
+        "frames": 10,
+        "fps": 12,
+        "loop": true,
+        "next": null
+      },
+      "thinking": {
+        "src": "/assets/ai-mascot/sprites/owl-thinking.webp",
+        "frames": 16,
+        "fps": 14,
+        "loop": true,
+        "next": null
+      },
+      "searching": {
+        "src": "/assets/ai-mascot/sprites/owl-searching.webp",
+        "frames": 16,
+        "fps": 15,
+        "loop": true,
+        "next": null
+      },
+      "speaking": {
+        "src": "/assets/ai-mascot/sprites/owl-speaking.webp",
+        "frames": 14,
+        "fps": 16,
+        "loop": true,
+        "next": null
+      },
+      "laughing": {
+        "src": "/assets/ai-mascot/sprites/owl-laughing.webp",
+        "frames": 14,
+        "fps": 16,
+        "loop": false,
+        "next": "idle"
+      },
+      "celebrating": {
+        "src": "/assets/ai-mascot/sprites/owl-celebrating.webp",
+        "frames": 14,
+        "fps": 16,
+        "loop": false,
+        "next": "idle"
+      },
+      "sad": {
+        "src": "/assets/ai-mascot/sprites/owl-sad.webp",
+        "frames": 14,
+        "fps": 10,
+        "loop": true,
+        "next": null
+      },
+      "refusal": {
+        "src": "/assets/ai-mascot/sprites/owl-refusal.webp",
+        "frames": 10,
+        "fps": 14,
+        "loop": false,
+        "next": "idle"
+      },
+      "sleeping": {
+        "src": "/assets/ai-mascot/sprites/owl-sleeping.webp",
+        "frames": 12,
+        "fps": 8,
+        "loop": true,
+        "next": null
+      }
+    },
+    "CYBER_OWL": {
+      "idle": {
+        "src": "/assets/ai-mascot/sprites/cyber-idle.webp",
+        "frames": 16,
+        "fps": 12,
+        "loop": true,
+        "next": null
+      },
+      "greet": {
+        "src": "/assets/ai-mascot/sprites/cyber-greet.webp",
+        "frames": 12,
+        "fps": 15,
+        "loop": false,
+        "next": "idle"
+      },
+      "browser_control": {
+        "src": "/assets/ai-mascot/sprites/cyber-browser_control.webp",
+        "frames": 14,
+        "fps": 16,
+        "loop": true,
+        "next": null
+      },
+      "reading": {
+        "src": "/assets/ai-mascot/sprites/cyber-reading.webp",
+        "frames": 14,
+        "fps": 13,
+        "loop": true,
+        "next": null
+      },
+      "listening": {
+        "src": "/assets/ai-mascot/sprites/cyber-listening.webp",
+        "frames": 10,
+        "fps": 12,
+        "loop": true,
+        "next": null
+      },
+      "thinking": {
+        "src": "/assets/ai-mascot/sprites/cyber-thinking.webp",
+        "frames": 16,
+        "fps": 14,
+        "loop": true,
+        "next": null
+      },
+      "searching": {
+        "src": "/assets/ai-mascot/sprites/cyber-searching.webp",
+        "frames": 16,
+        "fps": 15,
+        "loop": true,
+        "next": null
+      },
+      "speaking": {
+        "src": "/assets/ai-mascot/sprites/cyber-speaking.webp",
+        "frames": 14,
+        "fps": 16,
+        "loop": true,
+        "next": null
+      },
+      "laughing": {
+        "src": "/assets/ai-mascot/sprites/cyber-laughing.webp",
+        "frames": 14,
+        "fps": 16,
+        "loop": false,
+        "next": "idle"
+      },
+      "celebrating": {
+        "src": "/assets/ai-mascot/sprites/cyber-celebrating.webp",
+        "frames": 14,
+        "fps": 16,
+        "loop": false,
+        "next": "idle"
+      },
+      "sad": {
+        "src": "/assets/ai-mascot/sprites/cyber-sad.webp",
+        "frames": 14,
+        "fps": 10,
+        "loop": true,
+        "next": null
+      },
+      "refusal": {
+        "src": "/assets/ai-mascot/sprites/cyber-refusal.webp",
+        "frames": 10,
+        "fps": 14,
+        "loop": false,
+        "next": "idle"
+      },
+      "sleeping": {
+        "src": "/assets/ai-mascot/sprites/cyber-sleeping.webp",
+        "frames": 12,
+        "fps": 8,
+        "loop": true,
+        "next": null
+      }
+    }
+  }
+}

@@ -489,3 +489,17 @@ input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; marg
 }
 .collab-caret:not(:hover) .collab-flag { animation: collab-flag-hide .3s 3.5s forwards; }
 @keyframes collab-flag-hide { to { opacity: 0; } }
+
+/* Trợ lý AI: vòng gợn tại điểm con trỏ ảo bấm */
+@keyframes agent-ripple { from { transform: scale(.35); opacity: .9; } to { transform: scale(1.5); opacity: 0; } }
+.agent-ripple { animation: agent-ripple .5s ease-out forwards; }
+@media (prefers-reduced-motion: reduce) { .agent-ripple { animation: none; opacity: 0; } }
+
+/* Trợ lý AI: thanh tiến trình trong ThinkingStageShowcase đồng bộ SkillBridge */
+@keyframes toast-progress {
+  0% { transform: translateX(-60%); }
+  100% { transform: translateX(160%); }
+}
+.animate-toast-progress { animation: toast-progress 1.4s ease-in-out infinite alternate; }
+.scrollbar-none { scrollbar-width: none; -ms-overflow-style: none; }
+.scrollbar-none::-webkit-scrollbar { display: none; }

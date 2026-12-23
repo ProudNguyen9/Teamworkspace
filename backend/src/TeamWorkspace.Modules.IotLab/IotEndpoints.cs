@@ -81,31 +81,33 @@ public sealed partial class IotLabModule
         });
 
         // ---------- phiên mô phỏng ----------
-        g.MapPost("/sim", async (string slug, Guid pid, SimStartRequest? r, ICurrentUser me, TwDbContext db, SimManager sim, IRealtimePusher rt, CancellationToken ct) =>
+        g.MapPost("/sim", async (string slug, Guid pid, SimStartRequest? r, HttpRequest request, ICurrentUser me, TwDbContext db, SimManager sim, IRealtimePusher rt, CancellationToken ct) =>
         {
             var (_, p, _, _) = await ProjectAccess.RequireWriteAsync(db, slug, pid, me.RequiredUserId, ct);
             if (p.Kind != ProjectKind.Iot) throw ApiException.BadRequest("Project này không phải loại IoT.");
             var doc = await GetOrCreateDoc(db, p, ct);
-            // nếu client gửi kèm sketch/circuit khi bấm Run → lưu luôn (tránh mất thay đổi chưa lưu)
-            if (r?.SketchSource is not null) doc.SketchSource = r.SketchSource;
-            if (r?.SketchFilesJson is not null) doc.SketchFilesJson = r.SketchFilesJson;
-            if (r?.CircuitJson is not null) doc.CircuitJson = r.CircuitJson;
-            if (r is not null)
+            // Agent simulations use the draft. Only an explicit save may publish it.
+            var source = r?.SketchSource ?? doc.SketchSource;
+            var filesJson = r?.SketchFilesJson ?? doc.SketchFilesJson;
+            if (r is not null && !request.Headers.ContainsKey("X-Ai-Agent-Run"))
             {
+                doc.SketchSource = source;
+                doc.SketchFilesJson = filesJson;
+                if (r.CircuitJson is not null) doc.CircuitJson = r.CircuitJson;
                 await db.SaveChangesAsync(ct);
                 await NotifyChangedAsync(db, rt, pid, me.RequiredUserId, doc.UpdatedAt, ct);
             }
 
             Dictionary<string, string>? files = null;
-            if (doc.SketchFilesJson is { Length: > 2 })
+            if (filesJson is { Length: > 2 })
             {
-                try { files = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(doc.SketchFilesJson); }
+                try { files = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(filesJson); }
                 catch { throw ApiException.BadRequest("SketchFilesJson không hợp lệ."); }
             }
-            if (files is null && string.IsNullOrWhiteSpace(doc.SketchSource))
+            if (files is null && string.IsNullOrWhiteSpace(source))
                 throw ApiException.BadRequest("Chưa có mã nguồn firmware để biên dịch.");
             var s = await sim.StartAsync(me.RequiredUserId, slug, pid,
-                doc.SketchSource, files, r?.Fqbn, r?.Libs,
+                source, files, r?.Fqbn, r?.Libs,
                 new SimSpec(r?.I2cDev0, r?.I2cDev1, r?.SpiDev, r?.DevIn), ct);
             return TypedResults.Ok(new SimStartResponse(s.Id, s.Status, s.Engine));
         });

@@ -28,13 +28,22 @@ public interface ICurrentUser
     bool IsSystemAdmin { get; }
 }
 
-public sealed class HttpCurrentUser(IHttpContextAccessor accessor) : ICurrentUser
+public sealed class HttpCurrentUser(IHttpContextAccessor accessor, IntegrationOptions? integration = null) : ICurrentUser
 {
     private ClaimsPrincipal? User => accessor.HttpContext?.User;
     public Guid? UserId => Guid.TryParse(User?.FindFirstValue("sub") ?? User?.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
     public Guid RequiredUserId => UserId ?? throw ApiException.Unauthorized();
-    public Guid? SessionId => Guid.TryParse(User?.FindFirstValue("sid"), out var id) ? id : null;
-    public bool IsSystemAdmin => User?.IsInRole("admin") ?? false;
+    public Guid? SessionId => Guid.TryParse(User?.FindFirstValue("session_id") ?? User?.FindFirstValue("sid"), out var id) ? id : null;
+    public bool IsSystemAdmin
+    {
+        get
+        {
+            if (User is null) return false;
+            if (integration?.IsSkillBridge == true)
+                return User.IsInRole("SUPER_ADMIN") || User.HasClaim(c => (c.Type == ClaimTypes.Role || c.Type == "role") && string.Equals(c.Value, "SUPER_ADMIN", StringComparison.OrdinalIgnoreCase));
+            return User.IsInRole("admin");
+        }
+    }
 }
 
 public interface IDomainEvent;
@@ -61,20 +70,36 @@ public sealed class InProcessEventBus(IServiceProvider sp, ILogger<InProcessEven
     }
 }
 
-public sealed class TwDbContext(DbContextOptions<TwDbContext> options, IEnumerable<IModule> modules) : DbContext(options)
+public sealed class TwDbContext(
+    DbContextOptions<TwDbContext> options,
+    IEnumerable<IModule> modules,
+    IWorkProjectionHook? projectionHook = null) : DbContext(options)
 {
+    public const string Schema = "tw";
+    public const string MigrationsHistoryTable = "__TwMigrationsHistory";
+
     private static readonly string[] LongTextSuffixes = ["Html", "Json", "Text", "Content", "Body", "Description", "Query", "Filters", "Data"];
+    private int _projectionDepth;
+
+    /// <summary>When true, disables the projection hook for the current SaveChangesAsync (used during initial import / reconciliation).</summary>
+    public bool SuppressProjection { get; set; }
 
     protected override void OnModelCreating(ModelBuilder model)
     {
+        model.HasDefaultSchema(Schema);
+
         foreach (var asm in modules.Select(m => m.GetType().Assembly).Distinct())
             foreach (var type in asm.GetTypes().Where(t => t is { IsAbstract: false, IsClass: true } && t.IsSubclassOf(typeof(Entity))))
-                model.Entity(type).ToTable(Pluralize(type.Name));
+                model.Entity(type).ToTable(Pluralize(type.Name), Schema);
 
         foreach (var m in modules) m.ConfigureModel(model);
 
         foreach (var entity in model.Model.GetEntityTypes())
         {
+            // External SkillBridge tables in schema "dbo" are managed by SkillBridge migrations; do not alter their conventions.
+            if (string.Equals(entity.GetSchema(), "dbo", StringComparison.OrdinalIgnoreCase))
+                continue;
+
             foreach (var fk in entity.GetForeignKeys()) fk.DeleteBehavior = DeleteBehavior.Restrict;
 
             foreach (var p in entity.GetProperties())
@@ -99,12 +124,39 @@ public sealed class TwDbContext(DbContextOptions<TwDbContext> options, IEnumerab
         }
     }
 
-    public override Task<int> SaveChangesAsync(CancellationToken ct = default)
+    public override async Task<int> SaveChangesAsync(CancellationToken ct = default)
     {
         var now = DateTimeOffset.UtcNow;
         foreach (var e in ChangeTracker.Entries<IUpdatable>().Where(e => e.State is EntityState.Added or EntityState.Modified))
             e.Entity.UpdatedAt = now;
-        return base.SaveChangesAsync(ct);
+
+        object? hookState = null;
+        var runHook = projectionHook is not null && !SuppressProjection && _projectionDepth == 0;
+        if (runHook)
+        {
+            _projectionDepth++;
+            try
+            {
+                hookState = await projectionHook!.PrepareAsync(this, ct);
+            }
+            catch
+            {
+                _projectionDepth--;
+                throw;
+            }
+        }
+
+        try
+        {
+            var result = await base.SaveChangesAsync(ct);
+            if (runHook && hookState is not null)
+                await projectionHook!.AfterCommitAsync(hookState, ct);
+            return result;
+        }
+        finally
+        {
+            if (runHook) _projectionDepth--;
+        }
     }
 
     private static string Pluralize(string name) =>

@@ -1,7 +1,9 @@
-import { useState, type FormEvent } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { useEffect, useState, type FormEvent } from 'react'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { Eye, EyeOff, Lock, Mail, ArrowRight } from 'lucide-react'
 import { useAuth } from '../../stores/auth'
+import { authApi } from '../../api/auth'
+import type { IntegrationMode } from '../../api/sb-mode'
 import { ApiError } from '../../lib/api'
 import { GoogleLoginButton } from './GoogleButton'
 
@@ -31,17 +33,24 @@ const field = 'h-12 w-full rounded-lg border border-[#e4d6d7] bg-white pl-10 pr-
 export default function CampusLoginPage() {
   const { login, loading } = useAuth()
   const nav = useNavigate()
+  const from = useLocation().state?.from
+  const destination = typeof from === 'string' && /^\/(?![\\/])/.test(from) ? from : '/'
   const [identifier, setIdentifier] = useState('')
   const [password, setPassword] = useState('')
   const [show, setShow] = useState(false)
   const [error, setError] = useState('')
+  const [mode, setMode] = useState<IntegrationMode>('Standalone')
+
+  useEffect(() => {
+    void authApi.providers().then(p => setMode(p.mode))
+  }, [])
 
   async function submit(e: FormEvent) {
     e.preventDefault()
     setError('')
     try {
       await login(identifier.trim(), password)
-      nav('/', { replace: true })
+      nav(destination, { replace: true })
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Đăng nhập thất bại, thử lại sau.')
     }
@@ -64,7 +73,7 @@ export default function CampusLoginPage() {
               <p className="max-w-[21rem] text-[14px] leading-relaxed text-[#6b6d73]">Đăng nhập để tiếp tục công việc cùng nhóm của bạn.</p>
             </div>
 
-            <GoogleLoginButton />
+            <GoogleLoginButton destination={destination} />
 
             <form onSubmit={submit} className="flex flex-col gap-4">
               <label className="block">
@@ -95,13 +104,46 @@ export default function CampusLoginPage() {
                 {!loading && <ArrowRight className="size-4" />}
               </button>
             </form>
-            <div className="text-center text-xs text-[#8a8c91]">
-              Tài khoản thử nghiệm:{' '}
-              <button type="button" onClick={() => { setIdentifier('admin@teamworkspace.local'); setPassword('TeamWorkspace.Test#2026'); setError('') }}
-                className="rounded bg-[#f3e6e7] px-1.5 py-0.5 font-mono text-[#40343a] hover:bg-[#ecd5d6]">admin@teamworkspace.local</button>
-              {' / '}
-              <code className="rounded bg-[#f3e6e7] px-1.5 py-0.5 text-[#40343a]">TeamWorkspace.Test#2026</code>
-            </div>
+            {import.meta.env.DEV && mode === 'SkillBridge' && (
+              <div className="space-y-2 rounded-lg border border-[#efe3e4] bg-[#faf6f6] p-3 text-center text-xs">
+                <div className="font-medium text-[#6b6d73]">Đăng nhập nhanh SkillBridge (DEV)</div>
+                <div className="flex flex-wrap justify-center gap-1.5">
+                  {([
+                    { label: 'SV', email: 'student1.test@skillbridge.local', primary: true },
+                    { label: 'SV2', email: 'student2.test@skillbridge.local', primary: false },
+                    { label: 'SV3', email: 'student3.test@skillbridge.local', primary: false },
+                    { label: 'GV', email: 'lecturer.test@skillbridge.local', primary: false },
+                    { label: 'DN', email: 'company1.test@skillbridge.local', primary: false },
+                    { label: 'Super', email: 'superadmin.test@skillbridge.local', primary: false },
+                  ] as const).map(acc => (
+                    <button
+                      key={acc.label}
+                      type="button"
+                      onClick={() => {
+                        setIdentifier(acc.email)
+                        setPassword('SkillBridge.Test#2026')
+                        setError('')
+                        void login(acc.email, 'SkillBridge.Test#2026').then(() => nav(destination, { replace: true })).catch(e => setError((e as Error).message))
+                      }}
+                      className={acc.primary
+                        ? 'rounded bg-[#ab1f24] px-2.5 py-1 font-semibold text-white hover:bg-[#8e191e]'
+                        : 'rounded bg-[#f3e6e7] px-2.5 py-1 font-medium text-[#40343a] hover:bg-[#ecd5d6]'}
+                    >
+                      {acc.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {import.meta.env.DEV && mode !== 'SkillBridge' && (
+              <div className="text-center text-xs text-[#8a8c91]">
+                Tài khoản thử nghiệm:{' '}
+                <button type="button" onClick={() => { setIdentifier('admin@teamworkspace.local'); setPassword('TeamWorkspace.Test#2026'); setError('') }}
+                  className="rounded bg-[#f3e6e7] px-1.5 py-0.5 font-mono text-[#40343a] hover:bg-[#ecd5d6]">admin@teamworkspace.local</button>
+                {' / '}
+                <code className="rounded bg-[#f3e6e7] px-1.5 py-0.5 text-[#40343a]">TeamWorkspace.Test#2026</code>
+              </div>
+            )}
           </div>
         </div>
         <p className="border-t border-[#efe3e4] pt-5 text-center text-[13px] text-[#6b6d73]">

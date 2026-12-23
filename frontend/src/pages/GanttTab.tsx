@@ -210,9 +210,11 @@ export function GanttTab({ slug, pid }: { slug: string; pid: string }) {
                     zIndex: dragVisual?.id === item.id ? 20 : undefined,
                   }}
                   title={`${item.title} (${item.startDate ?? ''} → ${item.dueDate ?? ''}) — kéo để dời ngày`}
+                  aria-label={`Thanh Timeline: ${item.title} (${item.startDate ?? '?'} → ${item.dueDate ?? '?'})`}
+                  data-ai-drag="pointer" data-ai-drag-hint={`dời ngày bằng dx, ${Math.round(DAY)}px = 1 ngày`}
                   onPointerDown={e => beginDragBar(e, item)}>
-                  <span className="absolute inset-y-0 left-0 w-2 cursor-ew-resize rounded-l-md bg-black/15 opacity-0 transition-opacity hover:opacity-100" title="Kéo đổi ngày bắt đầu" onPointerDown={e => beginResizeBar(e, item, 'start')} />
-                  <span className="absolute inset-y-0 right-0 w-2 cursor-ew-resize rounded-r-md bg-black/15 opacity-0 transition-opacity hover:opacity-100" title="Kéo đổi hạn hoàn thành" onPointerDown={e => beginResizeBar(e, item, 'end')} />
+                  <span className="absolute inset-y-0 left-0 w-2 cursor-ew-resize rounded-l-md bg-black/15 opacity-40 transition-opacity hover:opacity-100" title="Kéo đổi ngày bắt đầu" data-ai-drag={`Đổi ngày bắt đầu: ${item.title}`} data-ai-drag-hint={`dx, ${Math.round(DAY)}px = 1 ngày`} onPointerDown={e => beginResizeBar(e, item, 'start')} />
+                  <span className="absolute inset-y-0 right-0 w-2 cursor-ew-resize rounded-r-md bg-black/15 opacity-40 transition-opacity hover:opacity-100" title="Kéo đổi hạn hoàn thành" data-ai-drag={`Đổi hạn hoàn thành: ${item.title}`} data-ai-drag-hint={`dx, ${Math.round(DAY)}px = 1 ngày`} onPointerDown={e => beginResizeBar(e, item, 'end')} />
                 </div>
               </div>
               )

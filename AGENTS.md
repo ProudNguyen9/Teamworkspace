@@ -2,12 +2,13 @@
 
 ## Bản quyền — tuyệt đối không vi phạm
 
-1. **Không copy** bất kỳ code, CSS, asset, i18n key, tên bảng/cột, route, response shape hoặc text nào từ `../TeamWorkspace` (bản fork Plane AGPL) hoặc từ Plane.
-2. `../TeamWorkspace` chỉ được dùng để **tham khảo danh sách chức năng, bố cục và luồng UX** — hiểu ý tưởng rồi tự thiết kế lại. Tương tự các sản phẩm như Plane/Linear/Jira: học cách tổ chức thông tin, không sao chép biểu đạt.
-3. Ngoại lệ duy nhất: **auth/login/register của `../Backend` + `../Frontend` (SkillBridge)** — đây là code của chính chủ dự án, được phép port và adapt sang React+Vite.
-4. Mọi thư viện bên thứ ba phải có license MIT/Apache/BSD; kiểm tra license trước khi thêm dependency, không dùng package GPL/AGPL.
-5. Tên bảng, cột, route, response của repo này phải là thiết kế riêng (không trùng hệ thống snake_case/contract của Plane).
-6. Không đưa chuỗi `plane`, `propel`, `makeplane` vào bất cứ đâu trong repo này.
+1. **Không copy** bất kỳ code, CSS, asset, i18n key, tên bảng/cột, route, response shape hoặc text nào từ dự án nguồn khác mang giấy phép AGPL.
+2. Mọi tham khảo sản phẩm quản lý công việc khác chỉ dùng để **hiểu ý tưởng, danh sách chức năng, bố cục và luồng UX** — hiểu ý tưởng rồi tự thiết kế lại.
+3. Ngoại lệ thuộc quyền sở hữu của chủ dự án: **auth/login/register, module `chat` và module `ai-assistant` của `../Skill_Bridge_Backend` + `../Skill_Bridge_Fontend`** — được phép port và adapt sang React+Vite + ASP.NET Core modular monolith.
+4. Mọi thư viện bên thứ ba phải có license MIT/Apache/BSD; kiểm tra license trước khi thêm dependency, không dùng package GPL/AGPL. **Ngoại lệ đã duyệt:** `gsap` được phép dùng để giữ nguyên hoạt ảnh linh vật Cú Trí Tuệ (ported từ SkillBridge).
+5. Tên bảng, cột, route, response của repo này phải là thiết kế riêng.
+6. Khi tích hợp chế độ `SkillBridge`, mọi bảng TeamWorkspace nằm trong schema `tw`; các bảng SkillBridge nằm trong schema `dbo`. Không ghi vào các bảng được chiếu (`WorkItems`, `WorkItemAssignees`, `Comments`) bằng `ExecuteUpdate`/`ExecuteDelete`/SQL thô — mọi thao tác ghi phải đi qua `TwDbContext.SaveChangesAsync` để bộ chiếu cập nhật `dbo` trong cùng transaction.
+7. Mỗi khi `Skill_Bridge_Backend` thay đổi cột ở các bảng dùng chung (`users`, `roles`, `user_roles`, `student_profiles`, `lecturer_profiles`, `lecturer_assignments`, `companies`, `company_members`, `projects`, `project_members`, `project_milestones`, `workspace_settings`, `project_tasks`, `project_task_assignees`, `task_comments`, `task_checklist_items`, `project_activities`, `workspace_links`), bắt buộc chạy test hợp đồng schema ở `Teamworkspace/backend/tests/TeamWorkspace.Tests`.
 
 ## Giao diện — không "thuần AI"
 
@@ -26,14 +27,17 @@
 
 ## Môi trường dev (Windows)
 
-- SQL Server: LocalDB `(localdb)\MSSQLLocalDB`, database `DNTUTeamWorkspace` (`sqllocaldb start MSSQLLocalDB` trước khi chạy).
-- Redis: `localhost:6379` (đang chạy sẵn trên máy).
+- Chế độ `Standalone` (mặc định): LocalDB `(localdb)\MSSQLLocalDB`, database `DNTUTeamWorkspace`, schema `tw` (`sqllocaldb start MSSQLLocalDB` trước khi chạy).
+- Chế độ `SkillBridge`: đặt `Integration:Mode=SkillBridge`, `ConnectionStrings:Default` trỏ database dùng chung với SkillBridge, kèm `SkillBridge:Jwt:{Issuer,Audience,SigningKey}`, `SkillBridge:BaseUrl`, `Integration:ServiceKey`. Ở chế độ này tắt `/dev/reset`, `DevSeed` và auth cục bộ.
+- Redis: `localhost:6379`.
 - Backend: `dotnet run --project backend/src/TeamWorkspace.Api` — OpenAPI tại `/openapi/v1.json`.
-- Frontend: `cd frontend && npm run dev`. API client sinh bằng **Orval** từ OpenAPI (`npm run gen:api`), không viết tay endpoint.
-- Phân quyền FE: `@casl/ability` + `@casl/react`, ability build từ `/api/v1/auth/me` permissions.
+- Frontend: `cd frontend && npm run dev` (cổng `5174` khi chạy kèm SkillBridge FE `3000`). API client sinh bằng **Orval** từ OpenAPI (`npm run gen:api`), không viết tay endpoint.
+- Phân quyền FE: `@casl/ability` + `@casl/react`, ability build từ permissions.
 
 ## E2E nhanh (dev)
 
 - Tài khoản seed dev: `admin@teamworkspace.local` / mật khẩu `TeamWorkspace.Test#2026` (xem `backend/src/TeamWorkspace.Api/DevSeed.cs` — hằng `TestPassword`).
 - Playwright có sẵn ở `../capture-runner/node_modules/playwright`; đăng nhập bằng cách gọi `POST /api/v1/auth/login` rồi set `localStorage["tw.tokens"]` = `data` trước khi mở trang.
 - Sidebar tách riêng ở `frontend/src/shell/Sidebar.tsx`; tùy chỉnh điều hướng lưu qua preferences key `nav.sidebar.{slug}` (`shell/navPrefs.ts`).
+- Tạo project chỉ có một giao diện: hộp thoại `frontend/src/pages/ProjectCreateModal.tsx`, mở bằng `openProjectCreate()` (`stores/projectCreate.ts`) từ mọi lối vào; route `/:slug/projects/new` chỉ mở hộp thoại này — không thêm form tạo project thứ hai.
+- Tài khoản chưa thuộc workspace nào được tự cấp “Không gian của {tên}” khi vào `/` (`ensurePersonal` trong `frontend/src/stores/workspace.ts`); nếu đang có lời mời chờ thì mở `/invites` trước.
