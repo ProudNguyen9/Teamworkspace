@@ -17,6 +17,7 @@ namespace TeamWorkspace.Api.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
+                .HasDefaultSchema("tw")
                 .HasAnnotation("ProductVersion", "10.0.11")
                 .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
@@ -53,7 +54,7 @@ namespace TeamWorkspace.Api.Migrations
                     b.HasIndex("UserId", "TargetType", "TargetId")
                         .IsUnique();
 
-                    b.ToTable("Favorites", (string)null);
+                    b.ToTable("Favorites", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Collab.FavoriteFolder", b =>
@@ -84,7 +85,7 @@ namespace TeamWorkspace.Api.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("FavoriteFolders", (string)null);
+                    b.ToTable("FavoriteFolders", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Collab.IntakeItem", b =>
@@ -147,7 +148,7 @@ namespace TeamWorkspace.Api.Migrations
 
                     b.HasIndex("ProjectId", "Status");
 
-                    b.ToTable("IntakeItems", (string)null);
+                    b.ToTable("IntakeItems", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Collab.Notification", b =>
@@ -197,7 +198,7 @@ namespace TeamWorkspace.Api.Migrations
 
                     b.HasIndex("UserId", "CreatedAt");
 
-                    b.ToTable("Notifications", (string)null);
+                    b.ToTable("Notifications", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Collab.NotificationPreference", b =>
@@ -232,7 +233,7 @@ namespace TeamWorkspace.Api.Migrations
                     b.HasIndex("UserId")
                         .IsUnique();
 
-                    b.ToTable("NotificationPreferences", (string)null);
+                    b.ToTable("NotificationPreferences", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Collab.Page", b =>
@@ -301,7 +302,7 @@ namespace TeamWorkspace.Api.Migrations
 
                     b.HasIndex("ProjectId", "Position");
 
-                    b.ToTable("Pages", (string)null);
+                    b.ToTable("Pages", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Collab.PageVersion", b =>
@@ -329,7 +330,7 @@ namespace TeamWorkspace.Api.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("PageVersions", (string)null);
+                    b.ToTable("PageVersions", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Collab.QuickLink", b =>
@@ -365,7 +366,7 @@ namespace TeamWorkspace.Api.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("QuickLinks", (string)null);
+                    b.ToTable("QuickLinks", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Collab.RecentVisit", b =>
@@ -398,7 +399,7 @@ namespace TeamWorkspace.Api.Migrations
 
                     b.HasIndex("UserId", "VisitedAt");
 
-                    b.ToTable("RecentVisits", (string)null);
+                    b.ToTable("RecentVisits", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Collab.Sticky", b =>
@@ -441,7 +442,7 @@ namespace TeamWorkspace.Api.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("Stickies", (string)null);
+                    b.ToTable("Stickies", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Collab.UserPreference", b =>
@@ -473,7 +474,7 @@ namespace TeamWorkspace.Api.Migrations
                     b.HasIndex("UserId", "Key")
                         .IsUnique();
 
-                    b.ToTable("UserPreferences", (string)null);
+                    b.ToTable("UserPreferences", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Identity.AccountToken", b =>
@@ -510,7 +511,7 @@ namespace TeamWorkspace.Api.Migrations
 
                     b.HasIndex("CodeHash", "Purpose");
 
-                    b.ToTable("AccountTokens", (string)null);
+                    b.ToTable("AccountTokens", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Identity.AuthSession", b =>
@@ -550,7 +551,7 @@ namespace TeamWorkspace.Api.Migrations
 
                     b.HasIndex("UserId");
 
-                    b.ToTable("AuthSessions", (string)null);
+                    b.ToTable("AuthSessions", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Identity.User", b =>
@@ -638,7 +639,7 @@ namespace TeamWorkspace.Api.Migrations
                         .IsUnique()
                         .HasFilter("[StudentCode] IS NOT NULL");
 
-                    b.ToTable("Users", (string)null);
+                    b.ToTable("Users", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Identity.UserExternalLogin", b =>
@@ -668,7 +669,7 @@ namespace TeamWorkspace.Api.Migrations
                     b.HasIndex("Provider", "Subject")
                         .IsUnique();
 
-                    b.ToTable("UserExternalLogins", (string)null);
+                    b.ToTable("UserExternalLogins", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Identity.UserProfile", b =>
@@ -730,7 +731,7 @@ namespace TeamWorkspace.Api.Migrations
                     b.HasIndex("UserId")
                         .IsUnique();
 
-                    b.ToTable("UserProfiles", (string)null);
+                    b.ToTable("UserProfiles", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.IotLab.IotProject", b =>
@@ -775,7 +776,7 @@ namespace TeamWorkspace.Api.Migrations
                         .IsUnique()
                         .HasFilter("[ShareToken] IS NOT NULL");
 
-                    b.ToTable("IotProjects", (string)null);
+                    b.ToTable("IotProjects", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Platform.ApiToken", b =>
@@ -827,7 +828,7 @@ namespace TeamWorkspace.Api.Migrations
                     b.HasIndex("TokenHash")
                         .IsUnique();
 
-                    b.ToTable("ApiTokens", (string)null);
+                    b.ToTable("ApiTokens", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Platform.FileAsset", b =>
@@ -870,7 +871,7 @@ namespace TeamWorkspace.Api.Migrations
 
                     b.HasIndex("WorkspaceId");
 
-                    b.ToTable("FileAssets", (string)null);
+                    b.ToTable("FileAssets", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Platform.ItemAttachment", b =>
@@ -893,7 +894,7 @@ namespace TeamWorkspace.Api.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("ItemAttachments", (string)null);
+                    b.ToTable("ItemAttachments", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Platform.Webhook", b =>
@@ -943,7 +944,7 @@ namespace TeamWorkspace.Api.Migrations
 
                     b.HasIndex("WorkspaceId");
 
-                    b.ToTable("Webhooks", (string)null);
+                    b.ToTable("Webhooks", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Platform.WebhookDelivery", b =>
@@ -981,7 +982,555 @@ namespace TeamWorkspace.Api.Migrations
 
                     b.HasIndex("WebhookId");
 
-                    b.ToTable("WebhookDeliveries", (string)null);
+                    b.ToTable("WebhookDeliveries", "tw");
+                });
+
+            modelBuilder.Entity("TeamWorkspace.Modules.SkillBridgeLink.SbCompany", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Description")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("LogoUrl")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Slug")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("TaxCode")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("companies", "dbo", t =>
+                        {
+                            t.ExcludeFromMigrations();
+                        });
+                });
+
+            modelBuilder.Entity("TeamWorkspace.Modules.SkillBridgeLink.SbCompanyMember", b =>
+                {
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Role")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Title")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("CompanyId", "UserId");
+
+                    b.ToTable("company_members", "dbo", t =>
+                        {
+                            t.ExcludeFromMigrations();
+                        });
+                });
+
+            modelBuilder.Entity("TeamWorkspace.Modules.SkillBridgeLink.SbLecturerAssignment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset?>("AcceptedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<DateTimeOffset>("AssignedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<DateTimeOffset?>("EndedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("LecturerId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Role")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("lecturer_assignments", "dbo", t =>
+                        {
+                            t.ExcludeFromMigrations();
+                        });
+                });
+
+            modelBuilder.Entity("TeamWorkspace.Modules.SkillBridgeLink.SbLecturerProfile", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("AvatarUrl")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("LecturerCode")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("PhoneNumber")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("lecturer_profiles", "dbo", t =>
+                        {
+                            t.ExcludeFromMigrations();
+                        });
+                });
+
+            modelBuilder.Entity("TeamWorkspace.Modules.SkillBridgeLink.SbProject", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Slug")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Summary")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("projects", "dbo", t =>
+                        {
+                            t.ExcludeFromMigrations();
+                        });
+                });
+
+            modelBuilder.Entity("TeamWorkspace.Modules.SkillBridgeLink.SbProjectActivity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("ActorUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("EventType")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("MetadataJson")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("project_activities", "dbo", t =>
+                        {
+                            t.ExcludeFromMigrations();
+                        });
+                });
+
+            modelBuilder.Entity("TeamWorkspace.Modules.SkillBridgeLink.SbProjectMember", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Role")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<Guid>("StudentId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("project_members", "dbo", t =>
+                        {
+                            t.ExcludeFromMigrations();
+                        });
+                });
+
+            modelBuilder.Entity("TeamWorkspace.Modules.SkillBridgeLink.SbProjectMilestone", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Description")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTimeOffset>("DueAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("Sequence")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("project_milestones", "dbo", t =>
+                        {
+                            t.ExcludeFromMigrations();
+                        });
+                });
+
+            modelBuilder.Entity("TeamWorkspace.Modules.SkillBridgeLink.SbProjectTask", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("AssigneeStudentId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("Description")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTimeOffset?>("DueAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Priority")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("project_tasks", "dbo", t =>
+                        {
+                            t.ExcludeFromMigrations();
+                        });
+                });
+
+            modelBuilder.Entity("TeamWorkspace.Modules.SkillBridgeLink.SbProjectTaskAssignee", b =>
+                {
+                    b.Property<Guid>("ProjectTaskId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("StudentId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("AssignedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid?>("AssignedByUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("ProjectTaskId", "StudentId");
+
+                    b.ToTable("project_task_assignees", "dbo", t =>
+                        {
+                            t.ExcludeFromMigrations();
+                        });
+                });
+
+            modelBuilder.Entity("TeamWorkspace.Modules.SkillBridgeLink.SbRole", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("NormalizedName")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("roles", "dbo", t =>
+                        {
+                            t.ExcludeFromMigrations();
+                        });
+                });
+
+            modelBuilder.Entity("TeamWorkspace.Modules.SkillBridgeLink.SbStudentProfile", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("AvatarUrl")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("PhoneNumber")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("StudentCode")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("student_profiles", "dbo", t =>
+                        {
+                            t.ExcludeFromMigrations();
+                        });
+                });
+
+            modelBuilder.Entity("TeamWorkspace.Modules.SkillBridgeLink.SbTaskChecklistItem", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<bool>("IsCompleted")
+                        .HasColumnType("bit");
+
+                    b.Property<Guid>("ProjectTaskId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("task_checklist_items", "dbo", t =>
+                        {
+                            t.ExcludeFromMigrations();
+                        });
+                });
+
+            modelBuilder.Entity("TeamWorkspace.Modules.SkillBridgeLink.SbTaskComment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("AuthorUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Content")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("ProjectTaskId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("task_comments", "dbo", t =>
+                        {
+                            t.ExcludeFromMigrations();
+                        });
+                });
+
+            modelBuilder.Entity("TeamWorkspace.Modules.SkillBridgeLink.SbUser", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("DisplayName")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Email")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<bool>("EmailVerified")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("NormalizedEmail")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("users", "dbo", t =>
+                        {
+                            t.ExcludeFromMigrations();
+                        });
+                });
+
+            modelBuilder.Entity("TeamWorkspace.Modules.SkillBridgeLink.SbUserRole", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("RoleId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("UserId", "RoleId");
+
+                    b.ToTable("user_roles", "dbo", t =>
+                        {
+                            t.ExcludeFromMigrations();
+                        });
+                });
+
+            modelBuilder.Entity("TeamWorkspace.Modules.SkillBridgeLink.SbWorkspaceLink", b =>
+                {
+                    b.Property<Guid>("ProjectId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("LinkedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<Guid>("TwProjectId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("TwWorkspaceSlug")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("ProjectId");
+
+                    b.ToTable("workspace_links", "dbo", t =>
+                        {
+                            t.ExcludeFromMigrations();
+                        });
+                });
+
+            modelBuilder.Entity("TeamWorkspace.Modules.SkillBridgeLink.SbWorkspaceSettings", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<bool>("MembersCanCreateTasks")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("MembersCanScheduleMeetings")
+                        .HasColumnType("bit");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("WorkingAgreement")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("workspace_settings", "dbo", t =>
+                        {
+                            t.ExcludeFromMigrations();
+                        });
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Work.AutomationRule", b =>
@@ -1035,7 +1584,7 @@ namespace TeamWorkspace.Api.Migrations
 
                     b.HasIndex("ProjectId");
 
-                    b.ToTable("AutomationRules", (string)null);
+                    b.ToTable("AutomationRules", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Work.Comment", b =>
@@ -1074,7 +1623,7 @@ namespace TeamWorkspace.Api.Migrations
 
                     b.HasIndex("ItemId");
 
-                    b.ToTable("Comments", (string)null);
+                    b.ToTable("Comments", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Work.CustomFieldDef", b =>
@@ -1118,7 +1667,7 @@ namespace TeamWorkspace.Api.Migrations
 
                     b.HasIndex("ProjectId", "KindId");
 
-                    b.ToTable("CustomFieldDefs", (string)null);
+                    b.ToTable("CustomFieldDefs", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Work.CustomFieldValue", b =>
@@ -1145,7 +1694,7 @@ namespace TeamWorkspace.Api.Migrations
                     b.HasIndex("ItemId", "FieldId")
                         .IsUnique();
 
-                    b.ToTable("CustomFieldValues", (string)null);
+                    b.ToTable("CustomFieldValues", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Work.DescriptionVersion", b =>
@@ -1173,7 +1722,7 @@ namespace TeamWorkspace.Api.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("DescriptionVersions", (string)null);
+                    b.ToTable("DescriptionVersions", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Work.IntakeShare", b =>
@@ -1209,7 +1758,7 @@ namespace TeamWorkspace.Api.Migrations
                     b.HasIndex("Token")
                         .IsUnique();
 
-                    b.ToTable("IntakeShares", (string)null);
+                    b.ToTable("IntakeShares", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Work.ItemActivity", b =>
@@ -1248,7 +1797,7 @@ namespace TeamWorkspace.Api.Migrations
 
                     b.HasIndex("ItemId");
 
-                    b.ToTable("ItemActivities", (string)null);
+                    b.ToTable("ItemActivities", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Work.ItemApproval", b =>
@@ -1286,7 +1835,7 @@ namespace TeamWorkspace.Api.Migrations
 
                     b.HasIndex("ItemId", "ApproverId", "Status");
 
-                    b.ToTable("ItemApprovals", (string)null);
+                    b.ToTable("ItemApprovals", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Work.ItemExternalRef", b =>
@@ -1334,7 +1883,7 @@ namespace TeamWorkspace.Api.Migrations
 
                     b.HasIndex("ItemId");
 
-                    b.ToTable("ItemExternalRefs", (string)null);
+                    b.ToTable("ItemExternalRefs", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Work.ItemKind", b =>
@@ -1372,7 +1921,7 @@ namespace TeamWorkspace.Api.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("ItemKinds", (string)null);
+                    b.ToTable("ItemKinds", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Work.ItemLink", b =>
@@ -1402,7 +1951,7 @@ namespace TeamWorkspace.Api.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("ItemLinks", (string)null);
+                    b.ToTable("ItemLinks", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Work.ItemRelation", b =>
@@ -1429,7 +1978,7 @@ namespace TeamWorkspace.Api.Migrations
                     b.HasIndex("ItemId", "OtherItemId", "Type")
                         .IsUnique();
 
-                    b.ToTable("ItemRelations", (string)null);
+                    b.ToTable("ItemRelations", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Work.ItemSubscriber", b =>
@@ -1452,7 +2001,7 @@ namespace TeamWorkspace.Api.Migrations
                     b.HasIndex("ItemId", "UserId")
                         .IsUnique();
 
-                    b.ToTable("ItemSubscribers", (string)null);
+                    b.ToTable("ItemSubscribers", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Work.Label", b =>
@@ -1486,7 +2035,7 @@ namespace TeamWorkspace.Api.Migrations
                         .IsUnique()
                         .HasFilter("[DeletedAt] IS NULL");
 
-                    b.ToTable("Labels", (string)null);
+                    b.ToTable("Labels", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Work.Milestone", b =>
@@ -1519,6 +2068,10 @@ namespace TeamWorkspace.Api.Migrations
                     b.Property<Guid>("ProjectId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("SbStatus")
+                        .HasMaxLength(512)
+                        .HasColumnType("nvarchar(512)");
+
                     b.Property<Guid>("WorkspaceId")
                         .HasColumnType("uniqueidentifier");
 
@@ -1526,7 +2079,7 @@ namespace TeamWorkspace.Api.Migrations
 
                     b.HasIndex("ProjectId");
 
-                    b.ToTable("Milestones", (string)null);
+                    b.ToTable("Milestones", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Work.Module", b =>
@@ -1579,7 +2132,7 @@ namespace TeamWorkspace.Api.Migrations
 
                     b.HasIndex("ProjectId");
 
-                    b.ToTable("Modules", (string)null);
+                    b.ToTable("Modules", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Work.ModuleLink", b =>
@@ -1609,7 +2162,7 @@ namespace TeamWorkspace.Api.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("ModuleLinks", (string)null);
+                    b.ToTable("ModuleLinks", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Work.Project", b =>
@@ -1685,6 +2238,9 @@ namespace TeamWorkspace.Api.Migrations
                     b.Property<bool>("RequireApprovalToComplete")
                         .HasColumnType("bit");
 
+                    b.Property<Guid?>("SbProjectId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("datetimeoffset");
 
@@ -1696,13 +2252,17 @@ namespace TeamWorkspace.Api.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("SbProjectId")
+                        .IsUnique()
+                        .HasFilter("[SbProjectId] IS NOT NULL");
+
                     b.HasIndex("WorkspaceId");
 
                     b.HasIndex("WorkspaceId", "Key")
                         .IsUnique()
                         .HasFilter("[DeletedAt] IS NULL");
 
-                    b.ToTable("Projects", (string)null);
+                    b.ToTable("Projects", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Work.Reaction", b =>
@@ -1735,7 +2295,7 @@ namespace TeamWorkspace.Api.Migrations
                     b.HasIndex("TargetType", "TargetId", "UserId", "Emoji")
                         .IsUnique();
 
-                    b.ToTable("Reactions", (string)null);
+                    b.ToTable("Reactions", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Work.RecurringItem", b =>
@@ -1790,7 +2350,7 @@ namespace TeamWorkspace.Api.Migrations
 
                     b.HasIndex("Active", "NextRunAt");
 
-                    b.ToTable("RecurringItems", (string)null);
+                    b.ToTable("RecurringItems", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Work.Release", b =>
@@ -1836,7 +2396,7 @@ namespace TeamWorkspace.Api.Migrations
 
                     b.HasIndex("ProjectId");
 
-                    b.ToTable("Releases", (string)null);
+                    b.ToTable("Releases", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Work.RepoConnection", b =>
@@ -1879,7 +2439,7 @@ namespace TeamWorkspace.Api.Migrations
 
                     b.HasIndex("ProjectId");
 
-                    b.ToTable("RepoConnections", (string)null);
+                    b.ToTable("RepoConnections", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Work.SavedView", b =>
@@ -1929,7 +2489,7 @@ namespace TeamWorkspace.Api.Migrations
 
                     b.HasIndex("WorkspaceId", "ProjectId");
 
-                    b.ToTable("SavedViews", (string)null);
+                    b.ToTable("SavedViews", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Work.Sprint", b =>
@@ -1978,7 +2538,7 @@ namespace TeamWorkspace.Api.Migrations
 
                     b.HasIndex("ProjectId");
 
-                    b.ToTable("Sprints", (string)null);
+                    b.ToTable("Sprints", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Work.TransitionRule", b =>
@@ -2011,7 +2571,7 @@ namespace TeamWorkspace.Api.Migrations
 
                     b.HasIndex("ProjectId");
 
-                    b.ToTable("TransitionRules", (string)null);
+                    b.ToTable("TransitionRules", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Work.WorkItem", b =>
@@ -2118,7 +2678,7 @@ namespace TeamWorkspace.Api.Migrations
 
                     b.HasIndex("WorkspaceId", "DueDate");
 
-                    b.ToTable("WorkItems", (string)null);
+                    b.ToTable("WorkItems", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Work.WorkItemAssignee", b =>
@@ -2141,7 +2701,7 @@ namespace TeamWorkspace.Api.Migrations
                     b.HasIndex("ItemId", "UserId")
                         .IsUnique();
 
-                    b.ToTable("WorkItemAssignees", (string)null);
+                    b.ToTable("WorkItemAssignees", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Work.WorkItemLabel", b =>
@@ -2164,7 +2724,7 @@ namespace TeamWorkspace.Api.Migrations
                     b.HasIndex("ItemId", "LabelId")
                         .IsUnique();
 
-                    b.ToTable("WorkItemLabels", (string)null);
+                    b.ToTable("WorkItemLabels", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Work.WorkItemModule", b =>
@@ -2187,7 +2747,7 @@ namespace TeamWorkspace.Api.Migrations
                     b.HasIndex("ItemId", "ModuleId")
                         .IsUnique();
 
-                    b.ToTable("WorkItemModules", (string)null);
+                    b.ToTable("WorkItemModules", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Work.WorkTemplate", b =>
@@ -2228,7 +2788,7 @@ namespace TeamWorkspace.Api.Migrations
 
                     b.HasIndex("WorkspaceId", "Scope");
 
-                    b.ToTable("WorkTemplates", (string)null);
+                    b.ToTable("WorkTemplates", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Work.WorkflowState", b =>
@@ -2266,6 +2826,10 @@ namespace TeamWorkspace.Api.Migrations
                     b.Property<Guid>("ProjectId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("SbStatus")
+                        .HasMaxLength(512)
+                        .HasColumnType("nvarchar(512)");
+
                     b.Property<Guid>("WorkspaceId")
                         .HasColumnType("uniqueidentifier");
 
@@ -2273,7 +2837,7 @@ namespace TeamWorkspace.Api.Migrations
 
                     b.HasIndex("ProjectId", "Position");
 
-                    b.ToTable("WorkflowStates", (string)null);
+                    b.ToTable("WorkflowStates", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Work.Worklog", b =>
@@ -2306,7 +2870,7 @@ namespace TeamWorkspace.Api.Migrations
 
                     b.HasIndex("ItemId");
 
-                    b.ToTable("Worklogs", (string)null);
+                    b.ToTable("Worklogs", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Workspaces.Dashboard", b =>
@@ -2346,7 +2910,7 @@ namespace TeamWorkspace.Api.Migrations
 
                     b.HasIndex("WorkspaceId");
 
-                    b.ToTable("Dashboards", (string)null);
+                    b.ToTable("Dashboards", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Workspaces.Initiative", b =>
@@ -2390,7 +2954,7 @@ namespace TeamWorkspace.Api.Migrations
 
                     b.HasIndex("WorkspaceId");
 
-                    b.ToTable("Initiatives", (string)null);
+                    b.ToTable("Initiatives", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Workspaces.InitiativeProject", b =>
@@ -2415,7 +2979,7 @@ namespace TeamWorkspace.Api.Migrations
                     b.HasIndex("InitiativeId", "ProjectId")
                         .IsUnique();
 
-                    b.ToTable("InitiativeProjects", (string)null);
+                    b.ToTable("InitiativeProjects", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Workspaces.Invite", b =>
@@ -2470,7 +3034,7 @@ namespace TeamWorkspace.Api.Migrations
                     b.HasIndex("Token")
                         .IsUnique();
 
-                    b.ToTable("Invites", (string)null);
+                    b.ToTable("Invites", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Workspaces.ProjectMember", b =>
@@ -2509,7 +3073,7 @@ namespace TeamWorkspace.Api.Migrations
 
                     b.HasIndex("UserId", "WorkspaceId");
 
-                    b.ToTable("ProjectMembers", (string)null);
+                    b.ToTable("ProjectMembers", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Workspaces.Team", b =>
@@ -2555,7 +3119,7 @@ namespace TeamWorkspace.Api.Migrations
                         .IsUnique()
                         .HasFilter("[DeletedAt] IS NULL");
 
-                    b.ToTable("Teams", (string)null);
+                    b.ToTable("Teams", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Workspaces.TeamMember", b =>
@@ -2584,7 +3148,7 @@ namespace TeamWorkspace.Api.Migrations
                     b.HasIndex("TeamId", "UserId")
                         .IsUnique();
 
-                    b.ToTable("TeamMembers", (string)null);
+                    b.ToTable("TeamMembers", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Workspaces.Teamspace", b =>
@@ -2631,7 +3195,7 @@ namespace TeamWorkspace.Api.Migrations
 
                     b.HasIndex("WorkspaceId");
 
-                    b.ToTable("Teamspaces", (string)null);
+                    b.ToTable("Teamspaces", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Workspaces.TeamspaceProject", b =>
@@ -2656,7 +3220,7 @@ namespace TeamWorkspace.Api.Migrations
                     b.HasIndex("TeamspaceId", "ProjectId")
                         .IsUnique();
 
-                    b.ToTable("TeamspaceProjects", (string)null);
+                    b.ToTable("TeamspaceProjects", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Workspaces.Workspace", b =>
@@ -2687,6 +3251,9 @@ namespace TeamWorkspace.Api.Migrations
                     b.Property<Guid>("OwnerId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<Guid?>("SbCompanyId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<string>("Slug")
                         .IsRequired()
                         .HasMaxLength(512)
@@ -2702,10 +3269,14 @@ namespace TeamWorkspace.Api.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("SbCompanyId")
+                        .IsUnique()
+                        .HasFilter("[SbCompanyId] IS NOT NULL");
+
                     b.HasIndex("Slug")
                         .IsUnique();
 
-                    b.ToTable("Workspaces", (string)null);
+                    b.ToTable("Workspaces", "tw");
                 });
 
             modelBuilder.Entity("TeamWorkspace.Modules.Workspaces.WorkspaceMember", b =>
@@ -2741,7 +3312,7 @@ namespace TeamWorkspace.Api.Migrations
                         .IsUnique()
                         .HasFilter("[DeletedAt] IS NULL");
 
-                    b.ToTable("WorkspaceMembers", (string)null);
+                    b.ToTable("WorkspaceMembers", "tw");
                 });
 #pragma warning restore 612, 618
         }

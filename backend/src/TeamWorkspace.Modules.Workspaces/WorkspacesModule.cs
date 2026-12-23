@@ -35,7 +35,11 @@ public sealed partial class WorkspacesModule : IModule
 
     public void ConfigureModel(ModelBuilder model)
     {
-        model.Entity<Workspace>(e => e.HasIndex(w => w.Slug).IsUnique());
+        model.Entity<Workspace>(e =>
+        {
+            e.HasIndex(w => w.Slug).IsUnique();
+            e.HasIndex(w => w.SbCompanyId).IsUnique().HasFilter("[SbCompanyId] IS NOT NULL");
+        });
         model.Entity<WorkspaceMember>(e =>
         {
             e.HasIndex(m => new { m.WorkspaceId, m.UserId }).IsUnique().HasFilter("[DeletedAt] IS NULL");
@@ -65,7 +69,7 @@ public sealed partial class WorkspacesModule : IModule
             new Validation().Required(r.Name, "name", "Tên workspace", 120, 2).ThrowIfInvalid();
             var baseSlug = Slugs.Slugify(r.Name);
             var slug = baseSlug;
-            for (var i = 2; await db.Set<Workspace>().AnyAsync(w => w.Slug == slug, ct); i++)
+            for (var i = 2; await db.Set<Workspace>().IgnoreQueryFilters().AnyAsync(w => w.Slug == slug, ct); i++)
                 slug = $"{baseSlug}-{i}";
 
             var uid = me.RequiredUserId;
@@ -98,7 +102,7 @@ public sealed partial class WorkspacesModule : IModule
         ws.MapGet("/slug-check", async (string slug, TwDbContext db, CancellationToken ct) =>
         {
             var s = Slugs.Slugify(slug);
-            return TypedResults.Ok(new SlugCheckResponse(s, !await db.Set<Workspace>().AnyAsync(w => w.Slug == s, ct)));
+            return TypedResults.Ok(new SlugCheckResponse(s, !await db.Set<Workspace>().IgnoreQueryFilters().AnyAsync(w => w.Slug == s, ct)));
         });
 
         ws.MapGet("/{slug}", async (string slug, ICurrentUser me, TwDbContext db, CancellationToken ct) =>

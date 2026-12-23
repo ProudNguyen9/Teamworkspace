@@ -514,7 +514,7 @@ function ReposSection({ slug, pid }: { slug: string; pid: string }) {
     queryKey: ['repo-webhook', hookFor], enabled: !!hookFor,
     queryFn: () => tw.getApiV1WorkspacesSlugProjectsPidReposRidWebhook(slug, pid, hookFor!),
   })
-  const copy = async (v: string) => { try { await navigator.clipboard.writeText(v); toast.ok('Đã copy.') } catch { window.prompt('Copy:', v) } }
+  const copy = async (v: string) => { try { await navigator.clipboard.writeText(v); toast.ok('Đã copy.') } catch { toast.info(`Trình duyệt chặn sao chép tự động — hãy chép thủ công: ${v}`) } }
 
   async function submit(e: FormEvent) {
     e.preventDefault()

@@ -13,9 +13,19 @@ function walk(d) {
 walk(src)
 
 const ALLOWED_FILES = new Set([
-  'api/generated.ts',   // chính generated client
-  'api/instance.ts',    // refresh token transport
-  'lib/api.ts',         // downloadFile binary transport
+  'api/generated.ts',                // chính generated client
+  'api/instance.ts',                 // refresh token transport
+  'api/sb-generated.ts',             // generated SkillBridge client
+  'api/sb-instance.ts',              // SkillBridge axios mutator + refresh
+  'api/sb-stream.ts',                // SkillBridge SSE + binary upload
+  'api/sb-mode.ts',                  // integration mode detection
+  'api/auth.ts',                     // auth facade routing between Standalone & SkillBridge
+  'features/chat/chat.api.ts',       // SkillBridge chat client facade
+  'features/assistant/assistant.api.ts', // SkillBridge AI assistant client facade
+  'api/sb-profile.ts',               // SkillBridge profile & catalog client facade
+  'features/assistant/agent-safety.ts',  // Forbidden API prefix mirror
+  'api/skillbridge-link.generated.ts', // Orval client for integrated mode
+  'lib/api.ts',                      // downloadFile binary transport
 ])
 const ALLOWED_LINE = /downloadFile\(|fetchFileBytes\(|href=\{`\/api\/v1\/files\/|api\/v1\/files\/\$\{|\/\/ |\/\*|\* |`\/api\/v1<\/code>|thiết kế riêng/
 

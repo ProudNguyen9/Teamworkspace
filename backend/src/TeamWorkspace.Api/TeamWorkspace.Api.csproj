@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk.Web">
+﻿<Project Sdk="Microsoft.NET.Sdk.Web">
 
   <ItemGroup>
     <ProjectReference Include="..\TeamWorkspace.Modules.Identity\TeamWorkspace.Modules.Identity.csproj" />
@@ -7,6 +7,7 @@
     <ProjectReference Include="..\TeamWorkspace.Modules.Collab\TeamWorkspace.Modules.Collab.csproj" />
     <ProjectReference Include="..\TeamWorkspace.Modules.Platform\TeamWorkspace.Modules.Platform.csproj" />
     <ProjectReference Include="..\TeamWorkspace.Modules.IotLab\TeamWorkspace.Modules.IotLab.csproj" />
+    <ProjectReference Include="..\TeamWorkspace.Modules.SkillBridgeLink\TeamWorkspace.Modules.SkillBridgeLink.csproj" />
   </ItemGroup>
 
   <ItemGroup>
@@ -21,6 +22,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <UserSecretsId>503a813a-9102-4343-954f-afeb2f894d84</UserSecretsId>
   </PropertyGroup>
 
 </Project>

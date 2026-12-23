@@ -25,6 +25,11 @@ export const PROJECT_ICON_CHOICES: { key: string; label: string }[] = [
   { key: 'network', label: 'Mạng máy tính' }, { key: 'camera', label: 'Đa phương tiện' }, { key: 'leaf', label: 'Môi trường' },
 ]
 
+export const PROJECT_COLORS: { value: string; name: string }[] = [
+  { value: '#ab1f24', name: 'Đỏ DNTU' }, { value: '#e8833a', name: 'Cam' }, { value: '#f5a524', name: 'Vàng' }, { value: '#00a57d', name: 'Xanh ngọc' },
+  { value: '#5d9cec', name: 'Xanh dương' }, { value: '#8b5cf6', name: 'Tím' }, { value: '#d6336c', name: 'Hồng' }, { value: '#46505c', name: 'Xám mực' },
+]
+
 /** Icon nét siêu mảnh (kiểu "thin"): stroke 1px. `color` tô icon; `duo` (tuỳ chọn) thêm bản lệch màu mờ phía sau. */
 export function ProjectIcon({ name, size = 20, color, duo, stroke = 1, className }: {
   name?: string | null; size?: number; color?: string; duo?: boolean; stroke?: number; className?: string

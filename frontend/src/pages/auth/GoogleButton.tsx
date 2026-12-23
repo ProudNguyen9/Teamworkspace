@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { tw } from '../../api'
+import { authApi } from '../../api'
 import { useAuth } from '../../stores/auth'
 
 declare global {
@@ -33,7 +33,7 @@ function loadGis(): Promise<void> {
 
 // Nút đăng nhập Google — chỉ hiện khi backend cấu hình Google:ClientId.
 // Render bằng Google Identity Services chính thức, credential gửi thẳng về API.
-export function GoogleLoginButton() {
+export function GoogleLoginButton({ destination = '/' }: { destination?: string }) {
   const nav = useNavigate()
   const { loginWithGoogle } = useAuth()
   const hostRef = useRef<HTMLDivElement>(null)
@@ -41,7 +41,7 @@ export function GoogleLoginButton() {
 
   const { data: providers } = useQuery({
     queryKey: ['auth-providers'],
-    queryFn: () => tw.getApiV1AuthProviders(),
+    queryFn: authApi.providers,
     staleTime: Infinity,
   })
 
@@ -56,7 +56,7 @@ export function GoogleLoginButton() {
           callback: async ({ credential }) => {
             try {
               await loginWithGoogle(credential)
-              nav('/', { replace: true })
+              nav(destination, { replace: true })
             } catch {
               setError('Đăng nhập Google thất bại — thử lại hoặc dùng mật khẩu.')
             }
@@ -68,7 +68,7 @@ export function GoogleLoginButton() {
       })
       .catch(() => { if (!cancelled) setError('Không tải được Google Sign-In.') })
     return () => { cancelled = true }
-  }, [providers, loginWithGoogle, nav])
+  }, [providers, loginWithGoogle, nav, destination])
 
   if (!providers?.googleEnabled) return null
 

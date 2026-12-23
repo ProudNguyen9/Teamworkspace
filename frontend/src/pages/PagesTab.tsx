@@ -158,7 +158,10 @@ function PageEditor({ slug, pid, pageId, onDeleted }: { slug: string; pid: strin
         </div>
       )}
       {!editing ? (
-        <div className={cx('rich-text min-h-40 rounded-lg text-2', !page.isLocked && 'cursor-text')} onClick={() => { if (page.isLocked) toast.err('Trang đang khóa, hãy mở khóa trước khi sửa.'); else setEditing(true) }}
+        <div className={cx('rich-text min-h-40 rounded-lg text-2', !page.isLocked && 'cursor-text')}
+          role="button" tabIndex={0} aria-label={page.isLocked ? 'Nội dung trang (đang khóa, chỉ đọc)' : 'Nội dung trang — bấm để chỉnh sửa'}
+          onKeyDown={e => { if (e.key === 'Enter' && e.target === e.currentTarget && !page.isLocked) { e.preventDefault(); setEditing(true) } }}
+          onClick={() => { if (page.isLocked) toast.err('Trang đang khóa, hãy mở khóa trước khi sửa.'); else setEditing(true) }}
           dangerouslySetInnerHTML={{ __html: page.contentHtml || '<p style="color:var(--tw-text-3)">Nhấn để viết nội dung…</p>' }} />
       ) : (
         <CollaborativePageEditor key={page.id} slug={slug} pid={pid} page={page} onDone={() => { setEditing(false); refetch() }} />
@@ -171,7 +174,7 @@ function SharePageMenu({ slug, pid, pageId, shareId, onChanged }: { slug: string
   async function copyLink(id: string) {
     const url = `${location.origin}/share/pages/${id}`
     try { await navigator.clipboard.writeText(url); toast.ok('Đã copy liên kết chia sẻ.') }
-    catch { window.prompt('Copy liên kết chia sẻ:', url) }
+    catch { toast.info(`Trình duyệt chặn sao chép tự động — liên kết chia sẻ: ${url}`) }
   }
   async function enable() {
     const r = await tw.postApiV1WorkspacesSlugProjectsPidPagesPgidShare(slug, pid, pageId, { enable: true }) as { shareId?: string | null }

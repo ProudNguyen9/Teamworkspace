@@ -4,6 +4,8 @@
     <Project Path="src/TeamWorkspace.Modules.Collab/TeamWorkspace.Modules.Collab.csproj" />
     <Project Path="src/TeamWorkspace.Modules.Identity/TeamWorkspace.Modules.Identity.csproj" />
     <Project Path="src/TeamWorkspace.Modules.Platform/TeamWorkspace.Modules.Platform.csproj" />
+    <Project Path="src/TeamWorkspace.Modules.IotLab/TeamWorkspace.Modules.IotLab.csproj" />
+    <Project Path="src/TeamWorkspace.Modules.SkillBridgeLink/TeamWorkspace.Modules.SkillBridgeLink.csproj" />
     <Project Path="src/TeamWorkspace.Modules.Work/TeamWorkspace.Modules.Work.csproj" />
     <Project Path="src/TeamWorkspace.Modules.Workspaces/TeamWorkspace.Modules.Workspaces.csproj" />
     <Project Path="src/TeamWorkspace.SharedKernel/TeamWorkspace.SharedKernel.csproj" />

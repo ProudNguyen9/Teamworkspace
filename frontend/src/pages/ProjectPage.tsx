@@ -1,7 +1,7 @@
 import { createPortal } from 'react-dom'
 import { useEffect, useMemo, useRef, useState, type FormEvent, Suspense, lazy } from 'react'
 import { tw } from '../api'
-import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Archive, ArrowRight, ArrowRightLeft, CalendarDays, Check, CheckSquare, ChevronRight, Download, Flag, Layers, Plus, Square, Star, Upload, X,
@@ -17,6 +17,7 @@ import { KanbanBoard } from './KanbanBoard'
 import { ItemCreateModal } from '../components/ItemCreateModal'
 import { useAuth } from '../stores/auth'
 import { useBoardPresence } from '../lib/realtime'
+import { SkillBridgeProjectCard, useSkillBridgeCard } from '../features/skillbridge/SkillBridgeProjectCard'
 
 // lazy-load các tab nặng — đặc biệt PagesTab kéo theo Quill/Yjs ~300kB,
 // chỉ tải khi người dùng thực sự mở tab đó thay vì chặn màn board mặc định
@@ -48,8 +49,9 @@ export function ProjectPage() {
   // tab lạ trong URL (link cũ, intake workspace…) → về Kanban thay vì trang trắng
   const requested = params.get('tab')
   const tab: Tab = TAB_KEYS.includes(requested as Tab) ? (requested as Tab) : 'kanban'
-  const { data: project, isLoading } = useProject(slug, pid)
-  const { data: states } = useQuery({ queryKey: ['states', pid], queryFn: () => tw.getApiV1WorkspacesSlugProjectsPidStates(slug, pid), enabled: !!pid })
+  const { data: project, isLoading, refetch } = useProject(slug, pid)
+  const { data: card } = useSkillBridgeCard(slug, pid, !!project)
+  const { data: states } = useQuery({ queryKey: ['states', pid], queryFn: () => tw.getApiV1WorkspacesSlugProjectsPidStates(slug, pid), enabled: !!project })
 
   const setTab = (t: Tab) => setParams(p => { p.set('tab', t); return p }, { replace: true })
 
@@ -57,7 +59,16 @@ export function ProjectPage() {
     if (project) tw.postApiV1WorkspacesSlugRecents(slug, { targetType: 'project', targetId: project.id }).catch(() => {})
   }, [project?.id]) // eslint-disable-line
 
-  if (isLoading || !project) return <div className="flex h-full items-center justify-center"><Spinner size={26} /></div>
+  if (isLoading) return <div className="flex h-full items-center justify-center"><Spinner size={26} /></div>
+  if (!project) return (
+    <div role="alert" className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-sm text-2">
+      Không mở được dự án. Hãy kiểm tra tài khoản và quyền truy cập của bạn.
+      <div className="flex gap-2">
+        <button className="btn btn-outline" onClick={() => void refetch()}>Thử lại</button>
+        <Link className="btn btn-primary" to={`/${slug}/projects`}>Xem dự án của tôi</Link>
+      </div>
+    </div>
+  )
   if (project.kind === 'Iot') return <Navigate to={`/${slug}/projects/${pid}/iot`} replace />
 
   const tabs: { key: Tab; label: string; icon: React.ReactNode; hidden?: boolean }[] = [
@@ -73,6 +84,7 @@ export function ProjectPage() {
 
   return (
     <div className="flex h-full flex-col">
+      <div className="px-3 pt-2 sm:px-5"><SkillBridgeProjectCard slug={slug} projectId={pid} /></div>
       {/* header: một hàng — project, tab, thanh lọc, thao tác */}
       <div className="border-b border-app bg-surface px-3 py-2 sm:px-5">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 lg:flex-nowrap">
@@ -93,7 +105,7 @@ export function ProjectPage() {
               catch { toast.err('Không xuất được CSV.') }
             }}><Download size={15} /></button>
             <FavoriteStar slug={slug!} projectId={pid!} />
-            {['kanban', 'list', 'table', 'calendar', 'gantt'].includes(tab) && <ItemCreateButton slug={slug!} pid={pid!} />}
+            {!project.archivedAt && card?.canCreateTasks !== false && ['kanban', 'list', 'table', 'calendar', 'gantt'].includes(tab) && <ItemCreateButton slug={slug!} pid={pid!} />}
             <div id="project-action-slot" className="flex items-center" />
           </div>
         </div>
@@ -152,6 +164,7 @@ function ItemsView({ mode, slug, pid, states }: { mode: 'kanban' | 'list'; slug:
   const { data, refetch } = useQuery({
     queryKey: ['items', pid, filter],
     queryFn: () => tw.getApiV1WorkspacesSlugProjectsPidItems(slug, pid, itemParams),
+    refetchOnWindowFocus: 'always',
   })
   const items = useMemo(() => data?.items ?? [], [data])
 
@@ -370,7 +383,7 @@ function ItemsView({ mode, slug, pid, states }: { mode: 'kanban' | 'list'; slug:
           <table className="w-full min-w-[720px] text-left text-[13px]">
             <thead className="sticky top-0 z-10 bg-surface">
               <tr className="border-b border-app text-xs text-3">
-                <th className="w-8 px-3 py-2"><button onClick={() => setSelected(sel => sel.size === items.length ? new Set() : new Set(items.map(i => i.id)))}><CheckSquare size={14} /></button></th>
+                <th className="w-8 px-3 py-2"><button type="button" aria-label="Chọn hoặc bỏ chọn tất cả công việc" onClick={() => setSelected(sel => sel.size === items.length ? new Set() : new Set(items.map(i => i.id)))}><CheckSquare size={14} /></button></th>
                 <th className="px-3 py-2 font-medium">Công việc</th>
                 <th className="w-36 px-3 py-2 font-medium">Trạng thái</th>
                 <th className="w-28 px-3 py-2 font-medium">Ưu tiên</th>
@@ -380,9 +393,9 @@ function ItemsView({ mode, slug, pid, states }: { mode: 'kanban' | 'list'; slug:
             </thead>
             <tbody>
               {items.map(i => (
-                <tr key={i.id} className="group cursor-pointer border-b border-app transition-colors hover:bg-ink-50 dark:hover:bg-ink-800/40" onClick={() => openItem(i.id)}>
+                <tr key={i.id} aria-label={`Công việc ${i.key}: ${i.title} — ${i.stateName}`} className="group cursor-pointer border-b border-app transition-colors hover:bg-ink-50 dark:hover:bg-ink-800/40" onClick={() => openItem(i.id)}>
                   <td className="px-3 py-2" onClick={e => e.stopPropagation()}>
-                    <button onClick={() => setSelected(sel => { const n = new Set(sel); n.has(i.id) ? n.delete(i.id) : n.add(i.id); return n })}>
+                    <button type="button" role="checkbox" aria-checked={selected.has(i.id)} aria-label={`Chọn công việc ${i.key}`} onClick={() => setSelected(sel => { const n = new Set(sel); n.has(i.id) ? n.delete(i.id) : n.add(i.id); return n })}>
                       {selected.has(i.id) ? <CheckSquare size={15} className="text-dntu-600" /> : <Square size={15} className="text-3" />}
                     </button>
                   </td>

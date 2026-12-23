@@ -4,7 +4,7 @@ import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { Activity, BookOpen, Bug, Cable, ClipboardCheck, Download, FilePlus, Gauge, Globe, LayoutDashboard, Link2, Loader2, Maximize2, Minimize2, MoreVertical, Play, Plus, Radio, Redo2, Rss, Save, Share2, Square, TerminalSquare, Trash2, Undo2, Usb, Waves, X, ChevronDown, ChevronUp, Code2, Keyboard, PanelLeftClose, PanelRightClose } from 'lucide-react'
 import { tw } from '../../api'
-import { Dropdown, PresenceStack, Spinner, toast, cx } from '../../components/ui'
+import { Dropdown, Modal, ModalFooter, PresenceStack, Spinner, toast, cx } from '../../components/ui'
 import { useAuth } from '../../stores/auth'
 import { subscribeRealtime, useBoardPresence } from '../../lib/realtime'
 import { useProject } from '../ProjectPage'
@@ -23,6 +23,8 @@ import { buildSimSpec, type SimSpecOut } from './simSpec'
 import { IOT_LABS } from './iotLabs'
 import { IotTasks } from './IotTasks'
 import { PagesTab } from '../PagesTab'
+import { useAssistantRun } from '../../features/assistant/agent/run-store'
+import { registerIotAgentSurface, setIotPaletteNames, useIotAgentState, type IotLabHandles, type IotRestorePoint } from './agentBridge'
 
 type SimStatus = 'idle' | 'building' | 'running' | 'failed' | 'stopped'
 interface HeldKey { part: string; rowGpio: number; colGpio: number }
@@ -177,6 +179,7 @@ const PALETTE: { type: string; name: string; badge?: string; sep?: string }[] = 
   { type: 'solar', name: 'Pin mặt trời' },
   { type: 'buck2596', name: 'Hạ áp LM2596' },
 ]
+setIotPaletteNames(Object.fromEntries(PALETTE.filter(p => p.type).map(p => [p.type, p.name])))
 
 const STATUS_LABEL: Record<SimStatus, { text: string; cls: string }> = {
   idle: { text: 'Chưa chạy', cls: 'bg-ink-100 text-2 dark:bg-ink-800' },
@@ -465,6 +468,11 @@ export function IotLabPage() {
   const [sr595, setSr595] = useState<Map<string, number>>(new Map())
   const [lat595, setLat595] = useState<Map<string, number>>(new Map())
   const [busy, setBusy] = useState(false)
+  const [newFileName, setNewFileName] = useState<string | null>(null)
+  const agentRestore = useIotAgentState(s => s.restorePoint)
+  const agentChanges = useIotAgentState(s => s.changes)
+  const undoKeyRef = useRef<() => void>(() => {})
+  const redoKeyRef = useRef<() => void>(() => {})
   const circuitRef = useRef<CircuitDoc>(circuit)
   circuitRef.current = circuit
 
@@ -963,9 +971,11 @@ export function IotLabPage() {
       setFiles(f)
       setDirty(false); setConflict(null)
       toast.ok('Đã lưu sketch + mạch.')
+      return 'ok' as const
     } catch (e) {
-      if (e instanceof ApiError && e.status === 409) setConflict({})
-      else toast.err(e instanceof Error ? e.message : 'Không lưu được.')
+      if (e instanceof ApiError && e.status === 409) { setConflict({}); return 'conflict' as const }
+      toast.err(e instanceof Error ? e.message : 'Không lưu được.')
+      return 'error' as const
     }
     finally { setBusy(false) }
   }
@@ -975,6 +985,7 @@ export function IotLabPage() {
     setSerial(''); setBuildLog(''); setPinStates({}); pinsRef.current = {}; heldKeys.current = []; setTraces([])
     setSr595(new Map()); setLat595(new Map()); setDev({}); setPwm({}); routeRef.current.clear(); setHttpPort(0)
     try {
+      const preview = useAssistantRun.getState().executing
       const spec = buildSimSpec(circuit, nets)
       specRef.current = spec
       if (spec.warnings.length)
@@ -991,9 +1002,11 @@ export function IotLabPage() {
         i2cDev0: spec.i2cDev0, i2cDev1: spec.i2cDev1, spiDev: spec.spiDev, devIn: spec.devIn,
       })
       setFiles(f)
-      setDirty(false)
+      if (!preview) {
+        setDirty(false)
+        void tw.getApiV1WorkspacesSlugProjectsPidIot(slug, pid).then(d => { baseAtRef.current = d.updatedAt }).catch(() => {})
+      }
       setEngine(r.engine === 'avr' ? 'avr' : 'qemu')
-      void tw.getApiV1WorkspacesSlugProjectsPidIot(slug, pid).then(d => { baseAtRef.current = d.updatedAt }).catch(() => {})
       setStatus('building')
       setPanel('build')
       await attach(r.sessionId!)
@@ -1023,21 +1036,31 @@ export function IotLabPage() {
     if (undoRef.current.length > 100) undoRef.current.shift()
     redoRef.current = []
     setCanUndo(true); setCanRedo(false)
+    circuitRef.current = d
+    setCircuit(d); setDirty(true)
+  }
+  /** Đổi mạch trong cùng bước hoàn tác hiện tại (Cú áp một lô thao tác = một bước Ctrl+Z). */
+  function replaceCircuit(d: CircuitDoc) {
+    circuitRef.current = d
     setCircuit(d); setDirty(true)
   }
   function undo() {
     const prev = undoRef.current.pop()
-    if (prev == null) return
+    if (prev == null) return false
     redoRef.current.push(circuitRef.current)
     setCanUndo(undoRef.current.length > 0); setCanRedo(true)
+    circuitRef.current = prev
     setCircuit(prev); setDirty(true)
+    return true
   }
   function redo() {
     const nx = redoRef.current.pop()
-    if (nx == null) return
+    if (nx == null) return false
     undoRef.current.push(circuitRef.current)
     setCanRedo(redoRef.current.length > 0); setCanUndo(true)
+    circuitRef.current = nx
     setCircuit(nx); setDirty(true)
+    return true
   }
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
@@ -1045,7 +1068,7 @@ export function IotLabPage() {
       const t = e.target as HTMLElement
       if (t.closest('.monaco-editor, input, textarea')) return // Monaco tự undo
       e.preventDefault()
-      if (e.shiftKey) redo(); else undo()
+      if (e.shiftKey) redoKeyRef.current(); else undoKeyRef.current()
     }
     window.addEventListener('keydown', h)
     return () => window.removeEventListener('keydown', h)
@@ -1085,26 +1108,33 @@ export function IotLabPage() {
       toast.ok('Đã áp dụng circuit.json vào mạch.')
     } catch { toast.err('circuit.json không hợp lệ — kiểm tra lại cú pháp JSON.') }
   }
-  function addFile() {
-    const name = window.prompt('Tên file mới (vd: utils.h, config.cpp):', '')
-    if (!name) return
+  /** Tạo file mới và mở nó. Trả về thông báo lỗi, hoặc null nếu thành công. */
+  function createFile(name: string): string | null {
     const clean = name.trim()
-    if (!/^[\w.\-]{1,64}$/.test(clean) || clean === 'sketch.ino' || files[clean] != null) {
-      toast.err('Tên file không hợp lệ hoặc đã tồn tại.')
-      return
-    }
-    setFiles(f => ({ ...f, [activeFile]: sketchRef.current, [clean]: clean.endsWith('.h') ? '#pragma once\n' : '' }))
-    setSketch(clean.endsWith('.h') ? '#pragma once\n' : '')
+    if (!/^[\w.-]{1,64}$/.test(clean) || clean === 'sketch.ino' || clean === CIRCUIT_FILE || files[clean] != null)
+      return 'Tên file không hợp lệ hoặc đã tồn tại.'
+    const initial = clean.endsWith('.h') ? '#pragma once\n' : ''
+    if (activeFile === CIRCUIT_FILE) { try { setCircuit(parseCircuit(sketchRef.current)) } catch { /* giữ nguyên */ } }
+    setFiles(f => (activeFile === CIRCUIT_FILE ? { ...f, [clean]: initial } : { ...f, [activeFile]: sketchRef.current, [clean]: initial }))
+    setSketch(initial)
     setActiveFile(clean)
     setDirty(true)
+    return null
   }
-  function removeFile(name: string) {
-    if (name === 'sketch.ino') { toast.err('Không xóa được file chính sketch.ino.'); return }
-    const nx = { ...files }
+  function addFile() { setNewFileName('') }
+  function submitNewFile() {
+    const err = createFile(newFileName ?? '')
+    if (err) { toast.err(err); return }
+    setNewFileName(null)
+  }
+  function removeFile(name: string): string | null {
+    if (name === 'sketch.ino') { toast.err('Không xóa được file chính sketch.ino.'); return 'Không xóa được file chính sketch.ino.' }
+    const nx = activeFile === CIRCUIT_FILE || activeFile === name ? { ...files } : { ...files, [activeFile]: sketchRef.current }
     delete nx[name]
     setFiles(nx)
     if (activeFile === name) { setActiveFile('sketch.ino'); setSketch(nx['sketch.ino'] ?? '') }
     setDirty(true)
+    return null
   }
 
   /** Remote IR: phát khung NEC qua lệnh `ir` của QEMU (timing thật trên chân OUT). */
@@ -1166,7 +1196,7 @@ export function IotLabPage() {
 
   function loadLab(id: string) {
     const lab = IOT_LABS.find(l => l.id === id)
-    if (!lab) return
+    if (!lab) return false
     setFiles({ 'sketch.ino': lab.sketch })
     setActiveFile('sketch.ino')
     setSketch(lab.sketch)
@@ -1175,6 +1205,7 @@ export function IotLabPage() {
     setLabId(id); setGrade(null)
     setDirty(true)
     toast.ok(`Đã nạp ${lab.name}.`)
+    return true
   }
 
   /** Chấm bài: đánh giá checks của preset theo log serial / trace chân / MQTT. */
@@ -1283,6 +1314,76 @@ export function IotLabPage() {
 
   function clearSerial() { setSerial('') }
 
+  // ---------- Cú Trí Tuệ: cầu nối công cụ iot_* (lắp mạch, viết code, chạy mô phỏng) ----------
+  undoKeyRef.current = () => { undo() }
+  redoKeyRef.current = () => { redo() }
+  function restoreFromAgent(snap: IotRestorePoint) {
+    undoRef.current.push(circuitRef.current)
+    redoRef.current = []
+    setCanUndo(true); setCanRedo(false)
+    circuitRef.current = snap.circuit
+    setCircuit(snap.circuit)
+    const active = snap.files[snap.activeFile] != null ? snap.activeFile : 'sketch.ino'
+    setFiles(snap.files)
+    setActiveFile(active)
+    setSketch(snap.files[active] ?? '')
+    setLibs(snap.libs)
+    setDirty(true)
+    useIotAgentState.getState().clear()
+    toast.ok('Đã khôi phục mạch và code về trước khi Cú thao tác.')
+  }
+  const agentHandles = useRef<IotLabHandles>(null as unknown as IotLabHandles)
+  agentHandles.current = {
+    projectName: project?.name ?? '',
+    view,
+    showLab: () => { if (view !== 'lab') setSp(p => { const n = new URLSearchParams(p); n.delete('view'); return n }, { replace: true }) },
+    ensurePanes: () => setLayout(l => (l.edC || l.circC ? { ...l, edC: false, circC: false } : l)),
+    showPanel: p => { setPanel(p); setLayout(l => (l.botC ? { ...l, botC: false } : l)) },
+    circuit: () => circuitRef.current,
+    commitCircuit,
+    replaceCircuit,
+    undo,
+    redo,
+    files: allFiles,
+    activeFile: () => activeFileRef.current,
+    openFile: switchFile,
+    createFile,
+    removeFile,
+    setActiveContent: content => { setSketch(content); setDirty(true) },
+    libs: () => libs,
+    setLibs: v => { setLibs(v); setDirty(true) },
+    restore: restoreFromAgent,
+    status, engine, busy, dirty, conflict: !!conflict, boardMode, labId,
+    run,
+    stop,
+    save: () => save(),
+    loadLab,
+    showGrade: (id, results) => { setLabId(id); setGrade(results); setPanel('grade'); setLayout(l => (l.botC ? { ...l, botC: false } : l)) },
+    buildLog, serial, pinStates, traces, mqttLog,
+    netVolt: ref => { const n = netOf(nets, ref); return n ? (elec?.netV.get(n.key) ?? null) : null },
+    injectPin,
+    pinCommand: cmd => {
+      if (engine === 'avr') {
+        const f = cmd.trim().split(/\s+/)
+        if (f[0] === 'adc' && f.length >= 4) unoRef.current?.setAdcVolts(+f[2], +f[3] / 1000)
+        else if (f[0] === 'i2cset' && f.length >= 4) avrDevsRef.current?.regfile.get(parseInt(f[1], 16))?.set(parseInt(f[2], 16), parseInt(f[3], 16))
+        return
+      }
+      if (sidRef.current) void sim.current.pinCommand(sidRef.current, cmd)
+    },
+    writeSerial: async text => { if (sidRef.current) await sim.current.writeSerial(sidRef.current, text) },
+    mqttPublish: (topic, payload) => mqttPublish(topic, payload),
+    keypad: onKeypad,
+    irRemote: onIrRemote,
+    rfidTap: onRfidTap,
+  }
+  const isIotProject = project?.kind === 'Iot'
+  useEffect(() => {
+    if (!loaded || !isIotProject) return
+    const unregister = registerIotAgentSurface(() => agentHandles.current, () => wrapRef.current)
+    return () => { unregister(); useIotAgentState.getState().clear() }
+  }, [loaded, isIotProject])
+
   if (projLoading || isLoading || !project) return <div className="flex h-full items-center justify-center"><Spinner size={26} /></div>
   if (project.kind !== 'Iot')
     return <div className="p-10 text-sm text-2">Project này không phải loại IoT. <Link className="text-dntu-600 underline" to={`/${slug}/projects/${pid}`}>Về trang project</Link></div>
@@ -1334,10 +1435,10 @@ export function IotLabPage() {
               </div>
             )}
           </Dropdown>
-          <button className="btn btn-outline btn-sm" onClick={undo} disabled={!canUndo} title="Hoàn tác mạch (Ctrl+Z)">
+          <button className="btn btn-outline btn-sm" onClick={() => { undo() }} disabled={!canUndo} title="Hoàn tác mạch (Ctrl+Z)">
             <Undo2 size={14} />
           </button>
-          <button className="btn btn-outline btn-sm" onClick={redo} disabled={!canRedo} title="Làm lại (Ctrl+Shift+Z)">
+          <button className="btn btn-outline btn-sm" onClick={() => { redo() }} disabled={!canRedo} title="Làm lại (Ctrl+Shift+Z)">
             <Redo2 size={14} />
           </button>
           <input className="input input-sm w-24 font-mono text-[11px]" placeholder="libs (vd: Servo)"
@@ -1388,6 +1489,24 @@ export function IotLabPage() {
         </div>
       </div>
 
+      {agentRestore && (
+        <div role="status" className="flex flex-wrap items-center gap-3 border-b border-dntu-200 bg-dntu-50 px-4 py-2 text-[13px] text-1 dark:border-dntu-900 dark:bg-dntu-950/60">
+          <span>Cú Trí Tuệ đã sửa mạch/code trong IoT Lab này ({agentChanges} lượt thay đổi, chưa lưu lên máy chủ).</span>
+          <span className="ml-auto flex gap-2">
+            <button className="btn btn-outline btn-sm" onClick={() => restoreFromAgent(agentRestore)}><Undo2 size={13} /> Khôi phục về trước khi Cú thao tác</button>
+            <button className="btn btn-outline btn-sm" onClick={() => useIotAgentState.getState().clear()}>Giữ thay đổi</button>
+          </span>
+        </div>
+      )}
+      <Modal open={newFileName !== null} onClose={() => setNewFileName(null)} title="Thêm file vào sketch" size="sm"
+        description="Tên file gồm chữ, số, dấu chấm, gạch; ví dụ utils.h hoặc config.cpp.">
+        <input className="input" autoFocus aria-label="Tên file mới" placeholder="utils.h" value={newFileName ?? ''}
+          onChange={e => setNewFileName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') submitNewFile() }} />
+        <ModalFooter>
+          <button type="button" className="btn btn-outline" onClick={() => setNewFileName(null)}>Hủy</button>
+          <button type="button" className="btn btn-primary" disabled={!(newFileName ?? '').trim()} onClick={submitNewFile}>Tạo file</button>
+        </ModalFooter>
+      </Modal>
       {conflict && (
         <div role="alert" className="flex flex-wrap items-center gap-3 border-b border-amber-300 bg-amber-50 px-4 py-2 text-[13px] text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
           <span><b>{conflict.byName ?? 'Thành viên khác'}</b> vừa lưu thay đổi mới cho mạch/code này, còn bản của bạn chưa lưu.</span>
@@ -1412,7 +1531,7 @@ export function IotLabPage() {
           {PALETTE.map((p, i) => p.sep ? (
             <div key={`sep${i}`} className="px-1 pb-0.5 pt-2 text-[10px] font-semibold uppercase tracking-wide text-4 first:pt-0">{p.sep}</div>
           ) : (
-            <button key={p.type} onClick={() => addPart(p.type)}
+            <button key={p.type} data-iot-palette={p.type} onClick={() => addPart(p.type)}
               className="flex w-full items-center gap-2 rounded-lg border border-app px-2.5 py-2 text-left text-[12.5px] text-1 hover:border-dntu-400 hover:bg-dntu-50 dark:hover:bg-dntu-950">
               <Plus size={13} className="text-3" /> {p.name}
               {p.badge && <span className="ml-auto rounded bg-amber-100 px-1 text-[9.5px] text-amber-700 dark:bg-amber-950 dark:text-amber-300">{p.badge}</span>}

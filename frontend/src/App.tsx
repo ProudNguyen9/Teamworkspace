@@ -1,16 +1,19 @@
-import { Suspense, lazy, useEffect, useState } from 'react'
-import { BrowserRouter, Navigate, Outlet, Route, Routes, useNavigate } from 'react-router-dom'
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react'
+import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useAuth, applyTheme } from './stores/auth'
 import { useWorkspace } from './stores/workspace'
 import { ToastHost, Spinner, ErrorBoundary } from './components/ui'
+import { FeedbackArt } from './components/FeedbackArt'
+import { tw } from './api'
 import { AppShell } from './shell/AppShell'
 import LoginPage from './pages/auth/CampusLoginPage'
 import RegisterPage from './pages/auth/RegisterPage'
 import { ForgotPasswordPage, ResetPasswordPage, VerifyEmailPage, MagicPage } from './pages/auth/MiscPages'
+import { SsoCallbackPage } from './pages/auth/SsoCallbackPage'
 import { PublicSharePage } from './pages/PublicSharePage'
 import { PublicIntakePage } from './pages/PublicIntakePage'
-import { lastWorkspace } from './lib/api'
+import { lastWorkspace, loadTokens } from './lib/api'
 
 
 const WorkspaceHome = lazy(() => import('./pages/HomePage').then(m => ({ default: m.WorkspaceHome })))
@@ -37,37 +40,65 @@ const InitiativesPage = lazy(() => import('./pages/InitiativesPage').then(m => (
 const DashboardsPage = lazy(() => import('./pages/DashboardsPage').then(m => ({ default: m.DashboardsPage })))
 const IotLabPage = lazy(() => import('./pages/iot/IotLabPage').then(m => ({ default: m.IotLabPage })))
 const IotSharedPage = lazy(() => import('./pages/iot/IotSharedPage').then(m => ({ default: m.IotSharedPage })))
+const MessagesPage = lazy(() => import('./features/chat/MessagesPage').then(m => ({ default: m.MessagesPage })))
+const AssistantPage = lazy(() => import('./features/assistant/AssistantPage').then(m => ({ default: m.AssistantPage })))
+import { ChatDockProvider } from './features/chat/ChatDockProvider'
+import { FloatingAiAssistantHost } from './features/assistant/FloatingAiAssistantHost'
 
 const qc = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 10_000, refetchOnWindowFocus: false } } })
 
 function Guard() {
   const { me, ready, loadMe } = useAuth()
-  const nav = useNavigate()
-  useEffect(() => { loadMe() }, []) // eslint-disable-line
+  const route = useLocation()
+  const hasSession = !!loadTokens()?.accessToken
+  useEffect(() => { if (hasSession && !me) void loadMe() }, [hasSession, me, loadMe])
   useEffect(() => {
-    const h = () => nav('/login')
+    // Reload the protected route to discard account-specific query, chat and AI state.
+    const h = () => window.location.reload()
     window.addEventListener('tw:logout', h)
     return () => window.removeEventListener('tw:logout', h)
   }, []) // eslint-disable-line
   useEffect(() => { if (me) applyTheme(me.theme) }, [me?.theme]) // eslint-disable-line
 
-  if (!ready) return <div className="flex h-screen items-center justify-center bg-app"><Spinner size={28} /></div>
-  if (!me) return <Navigate to="/login" replace />
+  if (hasSession && !ready) return <div className="flex h-screen items-center justify-center bg-app"><Spinner size={28} /></div>
+  if (!hasSession || !me) return <Navigate to="/login" state={{ from: route.pathname + route.search + route.hash }} replace />
   if (!me.isOnboarded && !location.pathname.startsWith('/welcome')) return <Navigate to="/welcome" replace />
   if (me.isOnboarded && location.pathname.startsWith('/welcome')) return <Navigate to="/" replace />
   return <Outlet />
 }
 
+async function resolveHome(ownerName: string) {
+  const store = useWorkspace.getState()
+  const list = await store.loadWorkspaces(true)
+  const workspace = list.find(w => w.slug === lastWorkspace.get()) ?? list[0]
+  if (workspace) return `/${workspace.slug}`
+  if ((await tw.getApiV1Invites()).length) return '/invites'
+  return `/${(await store.ensurePersonal(ownerName)).slug}`
+}
+
 function HomeRedirect() {
+  const ownerName = useAuth(s => s.me?.displayName ?? '')
   const [target, setTarget] = useState<string | null>(null)
-  useEffect(() => {
-    const last = lastWorkspace.get()
-    if (last) { setTarget(`/${last}`); return }
-    useWorkspace.getState().loadWorkspaces()
-      .then(list => setTarget(list.length ? `/${list[0].slug}` : '/invites'))
-      .catch(() => setTarget('/invites'))
-  }, []) // eslint-disable-line
-  if (!target) return <div className="flex h-screen items-center justify-center bg-app"><Spinner size={28} /></div>
+  const [failed, setFailed] = useState(false)
+  const enter = useCallback(() => { resolveHome(ownerName).then(setTarget, () => setFailed(true)) }, [ownerName])
+  useEffect(enter, [enter])
+
+  if (failed) return (
+    <div role="alert" className="flex h-screen flex-col items-center justify-center gap-3 bg-app p-6 text-center">
+      <FeedbackArt kind="error" size={88} />
+      <div className="text-[15px] font-semibold text-1">Chưa mở được không gian làm việc</div>
+      <p className="max-w-sm text-[13px] text-2">Máy chủ chưa phản hồi. Kiểm tra kết nối rồi thử lại.</p>
+      <div className="mt-1 flex gap-2">
+        <button className="btn btn-primary" onClick={() => { setFailed(false); enter() }}>Thử lại</button>
+        <button className="btn btn-outline" onClick={async () => { await useAuth.getState().logout(); window.location.replace('/login') }}>Đăng xuất</button>
+      </div>
+    </div>
+  )
+  if (!target) return (
+    <div className="flex h-screen flex-col items-center justify-center gap-3 bg-app">
+      <Spinner size={26} /><span className="text-sm text-3">Đang mở không gian làm việc…</span>
+    </div>
+  )
   return <Navigate to={target} replace />
 }
 
@@ -84,6 +115,7 @@ export default function App() {
           <Route path="/reset-password" element={<ResetPasswordPage />} />
           <Route path="/verify-email" element={<VerifyEmailPage />} />
           <Route path="/magic" element={<MagicPage />} />
+          <Route path="/sso" element={<SsoCallbackPage />} />
           <Route path="/share/pages/:shareId" element={<PublicSharePage />} />
           <Route path="/intake/:token" element={<PublicIntakePage />} />
           <Route path="/iot/shared/:token" element={<IotSharedPage />} />
@@ -94,9 +126,11 @@ export default function App() {
             <Route path="/admin" element={<AdminPage />} />
             <Route path="/invites" element={<InvitesPage />} />
             {/* IoT Lab mở full-page — không sidebar/shell, tự quản lý toolbar riêng */}
-            <Route element={<AppShell />}>
+            <Route element={<ChatDockProvider><AppShell /><FloatingAiAssistantHost /></ChatDockProvider>}>
               <Route path="/:slug/projects/:pid/iot" element={<IotLabPage />} />
               <Route path="/:slug" element={<WorkspaceHome />} />
+              <Route path="/:slug/messages" element={<MessagesPage />} />
+              <Route path="/:slug/assistant" element={<AssistantPage />} />
               <Route path="/:slug/my-work" element={<MyWorkPage />} />
               <Route path="/:slug/analytics" element={<AnalyticsPage />} />
               <Route path="/:slug/activity" element={<ActivityPage />} />
@@ -108,6 +142,7 @@ export default function App() {
               <Route path="/:slug/archives" element={<ArchivesPage />} />
               <Route path="/:slug/members" element={<MembersPage />} />
               <Route path="/:slug/notifications" element={<NotificationsPage />} />
+              <Route path="/:slug/profile" element={<ProfilePage />} />
               <Route path="/:slug/settings" element={<WorkspaceSettingsPage />} />
               <Route path="/:slug/projects" element={<ProjectsPage />} />
               <Route path="/:slug/projects/new" element={<ProjectNew />} />

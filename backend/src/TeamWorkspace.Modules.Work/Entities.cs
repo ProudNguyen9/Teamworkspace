@@ -30,6 +30,7 @@ public sealed class Project : Entity, ISoftDelete, IUpdatable
     public bool IntakeEnabled { get; set; } = true;
     public bool RequireApprovalToComplete { get; set; }
     public EstimateScale EstimateScale { get; set; } = EstimateScale.Points;
+    public Guid? SbProjectId { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public DateTimeOffset? DeletedAt { get; set; }
 }
@@ -43,6 +44,7 @@ public sealed class WorkflowState : Entity, ISoftDelete
     public StateGroup Group { get; set; } = StateGroup.Unstarted;
     public int Position { get; set; }
     public bool IsDefault { get; set; }
+    public string? SbStatus { get; set; } // BACKLOG | TODO | IN_PROGRESS | REVIEW | DONE
     public DateTimeOffset? DeletedAt { get; set; }
 }
 
@@ -335,6 +337,7 @@ public sealed class Milestone : Entity, ISoftDelete
     public string Description { get; set; } = "";
     public DateOnly? DueDate { get; set; }
     public int Position { get; set; }
+    public string? SbStatus { get; set; } // read-only status mirrored from SkillBridge project_milestones
     public DateTimeOffset? DeletedAt { get; set; }
 }
 

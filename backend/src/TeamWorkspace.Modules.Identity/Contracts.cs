@@ -11,7 +11,7 @@ public sealed record LoginRequest(string Email, string Password);
 
 public sealed record GoogleLoginRequest(string Credential, string? TargetRole = null);
 
-public sealed record AuthProvidersResponse(bool GoogleEnabled, string? GoogleClientId);
+public sealed record AuthProvidersResponse(bool GoogleEnabled, string? GoogleClientId, string Mode = "Standalone");
 
 public sealed record RefreshRequest(string RefreshToken);
 

@@ -54,9 +54,9 @@ export function CalendarTab({ slug, pid }: { slug: string; pid: string }) {
   return (
     <div className="flex h-full flex-col p-4">
       <div className="mb-3 flex items-center gap-2">
-        <button className="btn btn-outline btn-sm px-1.5" onClick={() => setCursor(d => new Date(d.getFullYear(), d.getMonth() - 1, 1))}><ChevronLeft size={14} /></button>
+        <button aria-label="Tháng trước" title="Tháng trước" className="btn btn-outline btn-sm px-1.5" onClick={() => setCursor(d => new Date(d.getFullYear(), d.getMonth() - 1, 1))}><ChevronLeft size={14} /></button>
         <h2 className="min-w-40 text-center text-[15px] font-bold text-1">{cursor.toLocaleDateString('vi-VN', { month: 'long', year: 'numeric' })}</h2>
-        <button className="btn btn-outline btn-sm px-1.5" onClick={() => setCursor(d => new Date(d.getFullYear(), d.getMonth() + 1, 1))}><ChevronRight size={14} /></button>
+        <button aria-label="Tháng sau" title="Tháng sau" className="btn btn-outline btn-sm px-1.5" onClick={() => setCursor(d => new Date(d.getFullYear(), d.getMonth() + 1, 1))}><ChevronRight size={14} /></button>
         <button className="btn btn-ghost btn-sm" onClick={() => setCursor(new Date(new Date().getFullYear(), new Date().getMonth(), 1))}>Hôm nay</button>
       </div>
       <div className="grid grid-cols-7 gap-px overflow-hidden rounded-xl border border-app bg-ink-200 dark:bg-ink-800" style={{ flex: 1 }}>
@@ -67,7 +67,7 @@ export function CalendarTab({ slug, pid }: { slug: string; pid: string }) {
           const iso = d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` : ''
           const items = iso ? byDate.get(iso) ?? [] : []
           return (
-            <div key={idx} className={cx('min-h-24 bg-surface p-1.5 transition-colors', !d && 'opacity-40')}
+            <div key={idx} data-ai-drop={d ? `Ngày ${iso}` : undefined} className={cx('min-h-24 bg-surface p-1.5 transition-colors', !d && 'opacity-40')}
               onDragOver={e => { if (d) e.preventDefault() }}
               onDrop={() => { if (d && dragItemId) void moveToDate(dragItemId, iso); setDragItemId(null) }}>
               {d && (

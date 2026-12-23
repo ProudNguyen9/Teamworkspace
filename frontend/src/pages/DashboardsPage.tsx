@@ -6,7 +6,7 @@ import { tw } from '../api'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useParams } from 'react-router-dom'
 import { Check, FolderKanban, Grid2x2, Gauge, Lock, Pencil, Plus, RefreshCw, Share2, Trash2 } from 'lucide-react'
-import { Dropdown, EmptyState, Field, Modal, ModalFooter, SelectChip, Spinner, toast, cx } from '../components/ui'
+import { Confirm, Dropdown, EmptyState, Field, Modal, ModalFooter, SelectChip, Spinner, toast, cx } from '../components/ui'
 import { timeAgo } from '../lib/utils'
 import { useAuth } from '../stores/auth'
 import type { Dashboard } from '../lib/types'
@@ -148,9 +148,13 @@ function DashboardView({ slug, d, meId, projects, onDone }: {
   }
 
   const layout = useMemo(() => toLayout(widgets), [widgets])
+  const [confirmDelete, setConfirmDelete] = useState(false)
 
   return (
     <div>
+      <Confirm open={confirmDelete} onClose={() => setConfirmDelete(false)} title="Xóa dashboard" confirmLabel="Xóa dashboard"
+        message={<>Xóa dashboard <b>{d.name}</b> cùng toàn bộ widget? Thao tác này không hoàn tác được.</>}
+        onConfirm={async () => { await tw.deleteApiV1WorkspacesSlugDashboardsDid(slug, d.id); onDone(); toast.ok('Đã xóa dashboard.') }} />
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <div className="min-w-0 flex-1 text-[12.5px] text-3">{editing
           ? <span className="font-medium text-dntu-700 dark:text-dntu-300">Đang chỉnh sửa bố cục — kéo thanh tiêu đề để di chuyển, kéo cạnh hoặc góc để đổi kích thước. Tự động lưu.</span>
@@ -189,11 +193,7 @@ function DashboardView({ slug, d, meId, projects, onDone }: {
             try { await tw.patchApiV1WorkspacesSlugDashboardsDid(slug, d.id, { isShared: !shared }); setShared(!shared); onDone(); toast.ok(!shared ? 'Dashboard đã chia sẻ với workspace.' : 'Dashboard đã chuyển riêng tư.') }
             catch { toast.err('Chỉ chủ dashboard mới đổi được chia sẻ.') }
           }}>{shared ? <><Lock size={13} /> Hủy chia sẻ</> : <><Share2 size={13} /> Chia sẻ</>}</button>
-          <button type="button" className="inline-flex h-8 w-8 items-center justify-center rounded-md text-3 transition-colors hover:bg-dntu-50 hover:text-dntu-600 dark:hover:bg-dntu-950" title="Xóa dashboard" onClick={async () => {
-            if (!window.confirm(`Xóa dashboard "${d.name}"?`)) return
-            try { await tw.deleteApiV1WorkspacesSlugDashboardsDid(slug, d.id); onDone(); toast.ok('Đã xóa dashboard.') }
-            catch { toast.err('Chỉ chủ dashboard mới xóa được.') }
-          }}><Trash2 size={14} /></button>
+          <button type="button" className="inline-flex h-8 w-8 items-center justify-center rounded-md text-3 transition-colors hover:bg-dntu-50 hover:text-dntu-600 dark:hover:bg-dntu-950" title="Xóa dashboard" onClick={() => setConfirmDelete(true)}><Trash2 size={14} /></button>
         </>)}
       </div>
 
