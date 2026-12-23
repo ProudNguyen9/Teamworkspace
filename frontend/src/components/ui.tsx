@@ -81,7 +81,7 @@ export function Modal({ open, onClose, title, description, lead, children, wide,
   }, [open, onClose])
   if (!open) return null
   return createPortal(
-    <div data-floating className="anim-fade fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-ink-950/40 p-2.5 pt-[9vh] sm:p-4" onMouseDown={onClose}>
+    <div data-floating className="anim-fade fixed inset-0 z-[58] flex items-start justify-center overflow-y-auto bg-ink-950/40 p-2.5 pt-[9vh] sm:p-4" onMouseDown={onClose}>
       <div role="dialog" aria-modal="true"
         className={cx('anim-pop w-full rounded-lg border border-app bg-surface shadow-[0_24px_64px_-16px_rgb(14_16_19/0.45)]', MODAL_SIZES[size ?? (wide ? 'lg' : 'md')])}
         onMouseDown={e => e.stopPropagation()}>

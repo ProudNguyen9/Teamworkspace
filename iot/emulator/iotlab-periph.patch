@@ -363,7 +363,8 @@ index a36d1a2..dc5ee6d 100644
  }
  
 @@ -300,6 +567,7 @@ static void esp32_iomux_write(void *opaque, hwaddr addr,
-         } else {
+-        } else {
++        } else if (!(0x30e00f015ULL >> pin & 1)) {
              s->gpio_pullup &= ~(1ULL << pin);
          }
 +        esp32_gpio_refresh(s);
@@ -1423,7 +1424,7 @@ new file mode 100644
 index 0000000..af88152
 --- /dev/null
 +++ b/hw/misc/esp32_sar_adc.c
-@@ -0,0 +1,283 @@
+@@ -0,0 +1,290 @@
 +/*
 + * ESP32 SAR ADC (SENS block) + RTCIO — DNTU iot-lab models
 + *
@@ -1494,11 +1495,18 @@ index 0000000..af88152
 +    if (addr >= SENS_REGS * 4) {
 +        return;
 +    }
-+    s->regs[addr / 4] = (uint32_t)value;
-+
 +    if (addr != SENS_SAR_MEAS_START1 && addr != SENS_SAR_MEAS_START2) {
++        s->regs[addr / 4] = (uint32_t)value;
 +        return;
 +    }
++    /*
++     * DONE|DATA are read-only and a new START clears them.  The driver does
++     * read-modify-write here; keeping the written-back DONE made the next
++     * channel return the previous sample.
++     */
++    s->regs[addr / 4] = ((uint32_t)value & ~(0xffff | MEAS_DONE)) |
++                        ((value & MEAS_START) ? 0 :
++                         (s->regs[addr / 4] & (0xffff | MEAS_DONE)));
 +    if (value & MEAS_START) {
 +        uint32_t en = (value >> MEAS_EN_PAD_SHIFT) & 0xfff;
 +        int ch = en ? ctz32(en) : 0;

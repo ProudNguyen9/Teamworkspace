@@ -1,13 +1,27 @@
 // Trang xem sketch+mạch IoT qua share link (read-only, không cần đăng nhập).
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { Cpu, Download, FileText } from 'lucide-react'
 import { tw } from '../../api'
 import { Spinner, cx } from '../../components/ui'
 import { CircuitCanvas } from './CircuitCanvas'
 import { SketchEditor } from './SketchEditor'
-import { parseCircuit, type CircuitDoc } from './iotModel'
+import { buildNets, parseCircuit, type CircuitDoc } from './iotModel'
+import type { PartEnv } from './partIO'
+import { useModelWorld } from './model3d/useModelWorld'
 import type { SharedDocDto } from '../../api/generated'
+
+const ModelStudio = lazy(() => import('./model3d/ModelStudio'))
+const NO_SEL: string[] = []
+/** Mô hình 3D chỉ xem: xoay góc nhìn, kéo xe/người để xem cảm biến đo. */
+function SharedModel({ circuit }: { circuit: CircuitDoc }) {
+  const [operate, setOperate] = useState(false)
+  const env = useMemo<PartEnv>(() => ({ nets: buildNets(circuit), pinStates: {}, running: false }), [circuit])
+  const { world } = useModelWorld({ circuit, env, operate, ready: () => false, onSensed: () => {} })
+  return <Suspense fallback={<div className="flex h-full items-center justify-center"><Spinner size={22} /></div>}>
+    <ModelStudio circuit={circuit} env={env} world={world} operate={operate} onOperate={v => { setOperate(v); if (!v) world.reset() }} sel={NO_SEL} onSel={() => {}} onModel={() => {}} readOnly />
+  </Suspense>
+}
 
 export function IotSharedPage() {
   const { token = '' } = useParams()
@@ -15,6 +29,7 @@ export function IotSharedPage() {
   const [circuit, setCircuit] = useState<CircuitDoc | null>(null)
   const [files, setFiles] = useState<Record<string, string>>({})
   const [activeFile, setActiveFile] = useState('sketch.ino')
+  const [tab, setTab] = useState<'circuit' | 'model'>('circuit')
   const [err, setErr] = useState<string | null>(null)
 
   useEffect(() => {
@@ -86,9 +101,13 @@ export function IotSharedPage() {
         </div>
 
         {/* mạch read-only */}
-        <div className="w-[46%] min-w-0 border-l border-app">
-          <CircuitCanvas doc={circuit} pinStates={{}} running={false}
-            onChange={() => {}} onInjectPin={() => {}} onKeypad={() => {}} readOnly />
+        <div className="flex w-[46%] min-w-0 flex-col border-l border-app">
+          {!!circuit.model?.items.length && <div role="tablist" className="flex shrink-0 gap-1 border-b border-app px-2 py-1">
+            {([['circuit', 'Mạch'], ['model', 'Mô hình 3D']] as const).map(([k, n]) => <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
+              className={cx('rounded px-2 py-1 text-[12px] font-medium', tab === k ? 'bg-ink-100 text-1 dark:bg-ink-800' : 'text-3 hover:text-1')}>{n}</button>)}
+          </div>}
+          <div className="min-h-0 flex-1">{tab === 'model' ? <SharedModel circuit={circuit} /> : <CircuitCanvas doc={circuit} pinStates={{}} running={false}
+            onChange={() => {}} onInjectPin={() => {}} onKeypad={() => {}} readOnly />}</div>
         </div>
       </div>
     </div>
