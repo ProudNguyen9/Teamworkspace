@@ -1,6 +1,7 @@
 // Lab có mô hình 3D: mạch + code + mô hình đã gắn sẵn linh kiện, chạy là thấy vật chuyển động.
 import type { IotLabPreset } from './iotLabs'
 import { circuit, mount, SERVO } from './modelLabKit'
+import { smartHome } from './modelHome'
 import { SCENARIOS } from './modelScenarios'
 import { builder, houseItems, parkingItems, tankItems } from './model3d/templates'
 
@@ -171,4 +172,4 @@ void loop() {
     ],
   }
 }
-export const MODEL_LABS: IotLabPreset[] = [parking(), tank(), house(), ...SCENARIOS]
+export const MODEL_LABS: IotLabPreset[] = [parking(), tank(), house(), ...SCENARIOS, smartHome()]

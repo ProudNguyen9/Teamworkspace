@@ -22,6 +22,13 @@ const Coil = ({ r, h, n, t, c, m = 'metal' }: { r: number; h: number; n: number;
 const Hook = ({ L }: { L: number }) => <>{SIDES.map(s => <Cyl key={s} r={0.05} h={L} at={[s * 0.25, -L / 2, 0]} c={DARK} m="metal" seg={6} />)}<Box s={[0.9, 0.8, 0.6]} r={0.12} at={[0, -L - 0.3, 0]} c="#c3141c" m="paint" /><Torus r={0.42} t={0.12} arc={PI * 1.4} rot={[0, 0, PI * 0.8]} at={[0, -L - 1.2, 0]} c={STEEL} m="metal" /></>
 
 export const TECH_SHAPES: Record<string, ShapeFn> = {
+  'iot-hub': ({ w, h, d, c, m, frac }) => { const t = 0.12, n = Math.max(3, Math.min(8, Math.round(w / 0.8))); return <>
+    <Box s={[w, t, d]} at={[0, t / 2, 0]} c={shade(c, 0.9)} m={m} />
+    {SIDES.map(s => <group key={s}><Box s={[t, h, d]} at={[s * (w - t) / 2, h / 2, 0]} c={c} m={m} /><Box s={[w, h, t]} at={[0, h / 2, s * (d - t) / 2]} c={c} m={m} /></group>)}
+    <Text t="HỘP IoT" w={Math.min(1.8, w * 0.4)} h={0.34} at={[-w * 0.25, t + 0.02, d / 2 - 0.36]} rot={[-H, 0, 0]} fg="#ab1f24" />
+    {range(n).map(i => <group key={i} position={[((i + 0.5) / n - 0.5) * w * 0.86, h * 0.4, d / 2 + 0.05]} rotation={[H, 0, 0]}><Cyl r={0.13} h={0.18} c={DARK} m="plastic" seg={10} /></group>)}
+    <group position={[-w / 2, h, 0]}><Mover v={frac} apply={(g, v) => { g.rotation.z = v * 1.95 }}><Box s={[w, 0.07, d]} at={[w / 2, 0.035, 0]} c="#cfe0ea" m="acrylic" op={0.32} /><Box s={[0.14, 0.16, 0.6]} at={[w - 0.16, 0.12, 0]} c={DARK} m="plastic" /></Mover></group>
+  </> },
   // ---- kho & nhà xưởng ----
   'pallet-rack': ({ w, h, d, c, m }) => { const nx = Math.max(1, Math.round(w / 11)), ny = Math.max(1, Math.round(h / 6)), q = w / nx, k = h / ny; return <><Contact w={w} d={d} />{range(nx + 1).map(i => <group key={i} position={[i * (w - 0.5) / nx - w / 2 + 0.25, 0, 0]}>{SIDES.map(s => <Box key={s} s={[0.5, h, 0.5]} at={[0, h / 2, s * (d / 2 - 0.25)]} c="#1f4fa8" m="paint" />)}{range(ny * 2).map(j => <Rod key={j} a={[0, j * k / 2, (j % 2 ? 1 : -1) * d * 0.44]} b={[0, (j + 1) * k / 2, (j % 2 ? -1 : 1) * d * 0.44]} r={0.09} c="#1f4fa8" m="paint" />)}</group>)}{range(ny).map(j => <group key={j} position={[0, 0.6 + j * k, 0]}>{SIDES.map(s => <Box key={s} s={[w, 0.55, 0.3]} at={[0, 0, s * (d / 2 - 0.25)]} c={c} m={m === 'metal' ? 'paint' : m} />)}<Box s={[w - 0.6, 0.12, d - 0.7]} at={[0, 0.3, 0]} c="#c3c9d4" m="metal" />
     {range(nx * 2).map(i => pr(i + j * 9) < 0.18 ? null : <group key={i} position={[(i + 0.5) * q / 2 - w / 2, 0.36, 0]}><Box s={[q * 0.42, 0.4, d * 0.8]} at={[0, 0.2, 0]} c="#c99a5b" m="planks" /><Box s={[q * 0.38, k * (0.35 + pr(i + j * 5) * 0.25), d * 0.72]} at={[0, 0.4 + k * (0.35 + pr(i + j * 5) * 0.25) / 2, 0]} c={['#c49a62', '#b98a55', '#d9c7a8', '#8fb4c9'][Math.floor(pr(i + j * 7) * 4)]} m="carton" /></group>)}</group>)}</> },

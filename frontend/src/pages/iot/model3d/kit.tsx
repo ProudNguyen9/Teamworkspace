@@ -38,15 +38,21 @@ function leafy(s: Sh) {
         reflectedLight.directDiffuse += diffuseColor.rgb * vec3(0.9, 1.0, 0.35) * directionalLights[0].color * pow(max(0.0, dot(normalize(vViewPosition), -directionalLights[0].direction)), 2.0) * 0.12;
       #endif`)
 }
+/** Đang xem mặt cắt: mặt trong của khối bị cắt tô một màu mực gạch chéo → nhìn như khối đặc. */
+export const CutCtx = createContext(false)
+const INKED = `#include <opaque_fragment>
+  if (!gl_FrontFacing) gl_FragColor = vec4(mix(vec3(0.045, 0.047, 0.055), vec3(0.16, 0.03, 0.035), step(0.72, fract((gl_FragCoord.x + gl_FragCoord.y) * 0.11))), 1.0);`
+const plainCut = (s: Sh) => { s.fragmentShader = s.fragmentShader.replace('#include <opaque_fragment>', INKED) }
+const wornCut = (s: Sh) => { worn(s); plainCut(s) }
 /** Vật liệu theo tên + màu. `glow` 0..1 = tự phát sáng. */
 export function Mat({ m, c, glow = 0, glowColor, side, op }: { m?: string; c: string; glow?: number; glowColor?: string; side?: THREE.Side; op?: number }) {
   const d = matOf(m), sf = m && !glow ? surfaceOf(m) : null
-  const opacity = op ?? d.opacity ?? 1, clear = opacity < 1
-  const base = { color: c, side, roughness: sf ? 1 : d.rough, metalness: d.metal ?? 0, emissive: glow > 0 ? glowColor ?? c : '#000000', emissiveIntensity: glow * 2.2 }
+  const opacity = op ?? d.opacity ?? 1, clear = opacity < 1, cut = useContext(CutCtx) && !clear && side == null
+  const base = { color: c, side: cut ? THREE.DoubleSide : side, shadowSide: cut ? THREE.BackSide : null, roughness: sf ? 1 : d.rough, metalness: d.metal ?? 0, emissive: glow > 0 ? glowColor ?? c : '#000000', emissiveIntensity: glow * 2.2 }
   if (clear && !glow) return <meshPhysicalMaterial key="glass" {...base} transparent opacity={opacity * 0.7} roughness={0.03} depthWrite={false} specularIntensity={1} envMapIntensity={1.7} onBeforeCompile={glassy} />
-  if (d.clear) return <meshPhysicalMaterial key="paint" {...base} clearcoat={d.clear} clearcoatRoughness={0.06} envMapIntensity={1.15} />
-  return <meshStandardMaterial key={`${sf ? m : ''}${clear}`} {...base} transparent={clear} opacity={opacity} depthWrite={!clear}
-    map={sf?.map} normalMap={sf?.normalMap} roughnessMap={sf?.roughnessMap} normalScale={bumpOf(sf?.bump ?? 1)} onBeforeCompile={sf ? worn : plainMat} />
+  if (d.clear) return <meshPhysicalMaterial key={`paint${cut}`} {...base} onBeforeCompile={cut ? plainCut : plainMat} clearcoat={d.clear} clearcoatRoughness={0.06} envMapIntensity={1.15} />
+  return <meshStandardMaterial key={`${sf ? m : ''}${clear}${cut}`} {...base} transparent={clear} opacity={opacity} depthWrite={!clear}
+    map={sf?.map} normalMap={sf?.normalMap} roughnessMap={sf?.roughnessMap} normalScale={bumpOf(sf?.bump ?? 1)} onBeforeCompile={cut ? sf ? wornCut : plainCut : sf ? worn : plainMat} />
 }
 interface Base { at?: V3; rot?: V3; c: string; m?: string; glow?: number; glowColor?: string; op?: number; shadow?: boolean }
 const pre = (b: Base) => ({ position: b.at, rotation: b.rot, castShadow: b.shadow !== false && !b.glow && (b.op ?? matOf(b.m).opacity ?? 1) > 0.6, receiveShadow: true })

@@ -1,22 +1,27 @@
 // Cảnh 3D: bàn lắp ghép, vật dụng, linh kiện, dây nối và thao tác chuột.
-import { memo, useCallback, useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-import { partDef, type CircuitDoc, type CircuitPart } from '../iotModel'
+import type { CircuitDoc, CircuitPart } from '../iotModel'
 import { actuatorOf, type Act, type PartEnv } from '../partIO'
 import { defOf, isHinged, isTank, isSoil } from './catalog'
 import { ItemShape } from './items3d'
 import { PartShape } from './parts3d'
 import { Backdrop, Base, coversOf } from './Board'
-import { Covers, Lights, Photo } from './kit'
+import { Wires } from './Cables'
+import { partK } from './hub'
+import { Covers, CutCtx, Lights, Photo } from './kit'
 import { groupIds, insertInto, magnet } from './modelOps'
-import { alignTo, restOn, round, snap, supportHeight, toWorld, unionAabb, type ModelDoc, type ModelItem, type V3 } from './modelDoc'
+import { alignTo, restOn, round, snap, supportHeight, unionAabb, type ModelDoc, type ModelItem, type V3 } from './modelDoc'
+import { clipped, cutAway, SectionPlane, type Cut } from './Section'
 import type { Haze } from './studio'
 import type { ModelWorld } from './useModelWorld'
+import { Walker } from './Walker'
+import type { WalkCtl } from './walkCtl'
 import { flip, burnOf, driveOf, leakOf, fracOf, levelOf, moistOf, placed } from './world'
 
-const RAD = Math.PI / 180, ORIGIN = new THREE.Vector3()
+const RAD = Math.PI / 180, ORIGIN = new THREE.Vector3(), ahead = new THREE.Vector3()
 export type CamView = 'iso' | 'top' | 'front' | 'side' | 'focus'
 export interface SceneProps {
   lift?: boolean
@@ -34,6 +39,23 @@ export interface SceneProps {
   view: { v: CamView; n: number }
   dev: (part: CircuitPart, kind: string) => unknown
   onPress: (part: CircuitPart, down: boolean, key?: string) => void
+  /** mặt cắt đang bật */
+  cut?: Cut | null
+  /** đang đi bộ góc nhìn thứ nhất */
+  walk?: { ctl: WalkCtl; onLink: (a: string, b: string) => void; say: (t: string) => void; onExit: () => void; nameOf: (it: ModelItem) => string } | null
+  /** bấm đúp vào mô hình: đứng vào chỗ đó */
+  onEnter?: (at: V3) => void
+}
+/** Cầm trên tay thì khối đang cầm không chặn thao tác khác. */
+const NONE = new Set<string>()
+/** Lời gọi hành động cho vật bấm được khi đi trong nhà. */
+const verbOf = (it: ModelItem, live: ModelWorld['live']): string => {
+  const s = manualSlot(it)
+  if (!s) return ''
+  if (it.type === 'fire') return live.manual[it.id] ?? it.params?.lit ?? 1 ? 'Dập lửa' : 'Châm lửa'
+  if (it.type === 'gas-tank') return live.manual[it.id] ? 'Khoá bình ga' : 'Mở bình ga'
+  if (s === 'drive') return fracOf(it, live) > 0.5 ? 'Đóng lại' : 'Mở ra'
+  return live.manual[it.id] ? 'Tắt' : 'Bật'
 }
 
 /** Có thể bật/tắt bằng tay khi chưa nối linh kiện. */
@@ -56,27 +78,6 @@ const SelBox = ({ it, lead }: { it: ModelItem; lead: boolean }) => (
     <lineBasicMaterial color={lead ? '#ab1f24' : '#d98a1f'} depthTest={false} transparent opacity={0.95} />
   </lineSegments>
 )
-
-function pinAt(it: ModelItem, part: CircuitPart, pin: string): V3 | null {
-  const d = partDef(part), p = d.pins.find(x => x.id === pin)
-  return p ? toWorld(it, [(p.dx / d.w - 0.5) * it.s[0] * 0.94, 0.3, (p.dy / d.h - 0.5) * it.s[2] * 0.94]) : null
-}
-const Wire = memo(function Wire({ a, b, c }: { a: string; b: string; c: string }) {
-  const geo = useMemo(() => {
-    const [p, q] = [a, b].map(k => new THREE.Vector3(...k.split(',').map(Number) as V3)), dist = p.distanceTo(q)
-    const m = p.clone().add(q).multiplyScalar(0.5); m.y = Math.max(p.y, q.y) + 0.8 + dist * 0.12
-    return new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(p, m, q), 24, 0.08, 6)
-  }, [a, b])
-  useEffect(() => () => geo.dispose(), [geo])
-  return <mesh geometry={geo} castShadow raycast={() => null}><meshStandardMaterial color={c} roughness={0.5} /></mesh>
-})
-function Wires({ items, circuit }: { items: ModelItem[]; circuit: CircuitDoc }) {
-  const at = (ref: { part: string; pin: string }) => {
-    const it = items.find(i => i.part === ref.part && !i.hidden), part = it && circuit.parts.find(p => p.id === ref.part)
-    return it && part ? pinAt(it, part, ref.pin)?.map(v => round(v)).join(',') : undefined
-  }
-  return <>{circuit.wires.map(w => { const a = at(w.a), b = at(w.b); return a && b ? <Wire key={w.id} a={a} b={b} c={w.color ?? '#5d9cec'} /> : null })}</>
-}
 
 /** Vật di động: vị trí cập nhật 10 lần/giây nên lướt mượt giữa hai lần. */
 function Glide({ p, yaw, children }: { p: V3; yaw: number; children: ReactNode }) {
@@ -168,6 +169,7 @@ export function Scene(p: SceneProps) {
   const { camera, gl, invalidate } = useThree()
   const ctl = useRef<OrbitControls>(null), root = useRef<THREE.Group>(null)
   const draft = useRef<Map<string, ModelItem> | null>(null), groups = useRef(new Map<string, THREE.Group>())
+  const [held, setHeld] = useState(NONE), walk = p.walk, cut = walk ? null : p.cut ?? null
   const live = world.live, L = operate ? live.env.light / 100 : 0.85
   const ref = useRef(p)
   ref.current = p
@@ -204,9 +206,19 @@ export function Scene(p: SceneProps) {
     stopDrag.current = end
   }
 
+  /** Bật/tắt bằng tay; false = vật này do linh kiện điều khiển hoặc không bấm được. */
+  function toggle(it: ModelItem): boolean {
+    const slot = manualSlot(it)
+    if (!slot) return false
+    if (defOf(it)?.mobile) flip(it, world.live)
+    else world.live.manual[it.id] = (world.live.manual[it.id] ?? (slot === 'drive' && fracOf(it, live) > 0.5 ? 1 : 0)) ? 0 : 1
+    world.bump()
+    return true
+  }
   function down(e: ThreeEvent<PointerEvent>, it: ModelItem) {
     if (e.button !== 0) return
     e.stopPropagation()
+    if (walk) { const d = e.distance; track(() => {}, moved => { if (!moved) walk.ctl.click(it.id, d) }, e.nativeEvent); return }
     const flat = new THREE.Plane(new THREE.Vector3(0, 1, 0), -e.point.y), from = e.point.clone(), hit = new THREE.Vector3()
     if (operate) {
       if (defOf(it)?.mobile) {
@@ -217,16 +229,10 @@ export function Scene(p: SceneProps) {
           world.live.moved[it.id] = performance.now()
           world.bump()
         }, moved => {
-          const s = manualSlot(it)
-          if (!moved && s) { flip(it, world.live); world.bump() }
+          if (!moved) toggle(it)
         }, e.nativeEvent)
       } else {
-        const slot = manualSlot(it)
-        if (slot) track(() => {}, moved => {
-          if (moved) return
-          world.live.manual[it.id] = (world.live.manual[it.id] ?? (slot === 'drive' && fracOf(it, live) > 0.5 ? 1 : 0)) ? 0 : 1
-          world.bump()
-        }, e.nativeEvent)
+        if (manualSlot(it)) track(() => {}, moved => { if (!moved) toggle(it) }, e.nativeEvent)
       }
       return
     }
@@ -247,7 +253,7 @@ export function Scene(p: SceneProps) {
       if (single && part) {
         // linh kiện: dán vào bề mặt dưới con trỏ
         const targets = [...groups.current].filter(([id]) => rest.some(i => i.id === id && i.type !== 'part' && !i.hidden)).map(([, g]) => g)
-        const h = r.intersectObjects(targets, true).find(x => x.face && (x.object as THREE.Mesh).isMesh && !(x.object as THREE.InstancedMesh).isInstancedMesh)
+        const h = r.intersectObjects(targets, true).find(x => x.face && (x.object as THREE.Mesh).isMesh && !(x.object as THREE.InstancedMesh).isInstancedMesh && !clipped(gl, x.point))
         let id: string | undefined
         for (let o: THREE.Object3D | null = h?.object ?? null; o && !id; o = o.parent) id = o.userData.id
         const host = rest.find(i => i.id === id)
@@ -281,15 +287,24 @@ export function Scene(p: SceneProps) {
 
   const span = Math.hypot(model.base.w, model.base.d) * 0.62
   const covers = useMemo(() => coversOf(model.items), [model.items])
-  return <>
+  const stand = walk || !p.onEnter ? undefined : (e: ThreeEvent<MouseEvent>) => { e.stopPropagation(); p.onEnter!([round(e.point.x), Math.max(0, round(e.point.y)), round(e.point.z)]) }
+  return <CutCtx.Provider value={!!cut}>
+    {cut && <SectionPlane cut={cut} />}
     <Backdrop L={L} dark={p.dark} span={span} />
     <Lights span={span} L={L} />
-    <Photo focus={() => ctl.current?.target ?? ORIGIN} />
-    <Camera model={model} view={p.view} sel={sel} ctl={ctl} />
-    <Covers.Provider value={covers}><Base model={model} dark={p.dark} grid={!operate && !readOnly} />
-    <group ref={root}>
+    <Photo focus={() => walk ? ahead.set(0, 0, -10).applyQuaternion(camera.quaternion).add(camera.position) : ctl.current?.target ?? ORIGIN} />
+    {walk ? <Walker ctl={walk.ctl} model={model} circuit={circuit} env={env} world={world} readOnly={readOnly} groups={groups} toggle={toggle} verb={it => verbOf(it, world.live)} stands={partStands}
+      show={list => { draft.current ??= new Map(); show(list) }} onHeld={ids => setHeld(ids.length ? new Set(ids) : NONE)} onLink={walk.onLink} say={walk.say} onExit={walk.onExit} nameOf={walk.nameOf}
+      drop={list => {
+        const old = draft.current
+        draft.current = null
+        if (list) { const m = new Map(list.map(i => [i.id, i])); p.onItems(model.items.map(i => m.get(i.id) ?? i)) }
+        else if (old) { for (const it of ref.current.model.items) if (old.has(it.id)) { const g = groups.current.get(it.id); g?.position.set(...it.p); g?.rotation.set(it.r[0] * RAD, it.r[1] * RAD, it.r[2] * RAD, 'YXZ') } invalidate() }
+      }} /> : <Camera model={model} view={p.view} sel={sel} ctl={ctl} />}
+    <Covers.Provider value={covers}><group onDoubleClick={stand}><Base model={model} dark={p.dark} grid={!operate && !readOnly} /></group>
+    <group ref={root} onDoubleClick={stand}>
       {model.items.map(raw => {
-        if (raw.hidden || (p.lift && isRoof(raw.type))) return null
+        if (raw.hidden || (p.lift && !walk && isRoof(raw.type)) || (cut && cutAway(operate ? placed(raw, live) : raw, cut))) return null
         const it = draft.current?.get(raw.id) ?? (operate ? placed(raw, live) : raw)
         const part = it.type === 'part' ? circuit.parts.find(q => q.id === it.part) : undefined
         if (it.type === 'part' && !part) return null
@@ -306,17 +321,17 @@ export function Scene(p: SceneProps) {
           onPointerOver={e => { e.stopPropagation(); gl.domElement.style.cursor = operate ? (defOf(it)?.mobile ? 'grab' : part || manualSlot(it) ? 'pointer' : '') : readOnly ? '' : 'move' }}
           onPointerOut={() => { gl.domElement.style.cursor = '' }}>
           <Slide p={it.p} yaw={it.r[1]}>{part
-            ? <PartShape part={part} s={it.s} act={actuatorOf(env, part, live.steps[part.id]?.deg)} running={env.running} dev={k => p.dev(part, k)} pinLevel={g => env.pinStates[g] ?? 0}
-                press={operate && !readOnly ? (d, k) => p.onPress(part, d, k) : undefined} />
+            ? <group scale={partK(it)}><PartShape part={part} s={it.s.map(v => v / partK(it)) as V3} act={actuatorOf(env, part, live.steps[part.id]?.deg)} running={env.running} dev={k => p.dev(part, k)} pinLevel={g => env.pinStates[g] ?? 0}
+                press={operate && !readOnly && !held.size ? (d, k) => p.onPress(part, d, k) : undefined} /></group>
             : <ItemView it={raw} frac={fracOf(it, live)} level={it.type === 'fire' ? burnOf(it, live) * 100 : levelOf(it, live)} moist={moistOf(it, live)} acts={acts} />}</Slide>
           {!operate && sel.includes(it.id) && <SelBox it={it} lead={sel[sel.length - 1] === it.id} />}
         </group>
       })}
     </group></Covers.Provider>
-    {p.showWires && <Wires items={operate ? model.items.map(i => placed(i, live)) : model.items} circuit={circuit} />}
+    {p.showWires && <Wires model={model} items={operate ? model.items.map(i => placed(i, live)) : model.items} circuit={circuit} skip={held} />}
     {operate && <Smoke live={world} model={model} L={L} />}
     {operate && live.env.rain > 0 && <Rain w={model.base.w} d={model.base.d} k={live.env.rain / 100} />}
-  </>
+  </CutCtx.Provider>
 }
 /** Phần che khuất bên trong nhà khi nhìn từ trên. */
 export const isRoof = (t: string) => t.startsWith('roof-') || t === 'chimney'

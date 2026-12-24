@@ -111,7 +111,7 @@ export const REAL: Record<string, ShapeFn> = {
     {[0.2, h - 0.2].map(y => <Box key={y} s={[w, 0.4, d]} at={[0, y, 0]} c={F} m="metal" />)}{Array.from({ length: n + 1 }, (_, i) => <Box key={i} s={[0.28, h, d]} at={[(i / n - 0.5) * (w - 0.28), h / 2, 0]} c={F} m="metal" />)}</> },
   railing: ({ w, h, d, c }) => { const n = Math.max(1, Math.round(w / 5)); return <><Glass s={[w - 0.2, h * 0.76, 0.12]} at={[0, h * 0.46, 0]} op={0.22} />
     <Box s={[w, 0.3, d]} at={[0, h - 0.15, 0]} c={c} m="metal" />{Array.from({ length: n + 1 }, (_, i) => <Box key={i} s={[0.24, h, 0.24]} at={[(i / n - 0.5) * (w - 0.24), h / 2, 0]} c={c} m="metal" />)}</> },
-  door: ({ w, h, d, c, m, frac }) => { const F = shade(c, 0.72), lw = w - 1.1, lh = h - 0.7; return <>
+  door: ({ w, h, d, c, m, frac }) => { const F = shade(c, 0.72), lw = w - 1.1, lh = h - 0.58; return <>
     {SIDES.map(s => <Box key={s} s={[0.5, h, d]} at={[s * (w / 2 - 0.25), h / 2, 0]} c={F} m={m} />)}<Box s={[w, 0.5, d]} at={[0, h - 0.25, 0]} c={F} m={m} />
     <group position={[-w / 2 + 0.5, 0, 0]}><Mover v={frac} apply={(g, v) => { g.rotation.y = -v * 1.75 }}>
       <Box s={[lw, lh, d * 0.5]} at={[lw / 2, lh / 2 + 0.05, 0]} c={c} m={m} />

@@ -6,8 +6,9 @@ import { paramOf } from './catalog'
 import { ItemShape } from './items3d'
 import { Contact, Covers, Lawn, Mat, type Cover } from './kit'
 import { cmBox, geoOf, matOf } from './materials'
-import type { ModelDoc, ModelItem } from './modelDoc'
+import type { ModelDoc, ModelItem, V3 } from './modelDoc'
 import { PartShape } from './parts3d'
+import { partK } from './hub'
 
 const RAD = Math.PI / 180, SOFT = new Set(['grass', 'tree', 'pine', 'palm', 'bush', 'flower', 'person', 'dog'])
 /** Phần nền bị đồ vật che: cỏ không mọc xuyên sàn nhà, mặt đường. */
@@ -26,12 +27,14 @@ function fadeTexture() {
   return fade = new THREE.CanvasTexture(cv)
 }
 /** Phông chụp: mặt bàn nhận nắng và bóng thật, tan dần vào màu nền. */
+/** Mặt bàn phông không bị mặt cắt chém ngang. */
+const uncut = (s: { fragmentShader: string }) => { s.fragmentShader = s.fragmentShader.replace('#include <clipping_planes_fragment>', '') }
 export function Backdrop({ L = 0.85, dark, span }: { L?: number; dark: boolean; span: number }) {
   const k = 1 - Math.min(1, L * 1.25) ** 1.8, night = new THREE.Color('#0a0d14')
   const sky = new THREE.Color(dark ? '#4a515c' : '#e8e2d6').multiplyScalar(dark ? 0.55 : 1.5).lerp(night, k), desk = new THREE.Color(dark ? '#3a4049' : '#e6e1d6').lerp(new THREE.Color('#15171c'), k)
   return <><color attach="background" args={[sky.r, sky.g, sky.b]} />
     <mesh position={[0, -2.42, 0]} rotation={[-Math.PI / 2, 0, 0]} raycast={() => null} renderOrder={-2} receiveShadow><circleGeometry args={[span * 3.4, 72]} />
-      <meshStandardMaterial color={desk} roughness={0.92} alphaMap={fadeTexture()} transparent depthWrite={false} /></mesh></>
+      <meshStandardMaterial color={desk} roughness={0.92} alphaMap={fadeTexture()} transparent depthWrite={false} onBeforeCompile={uncut} /></mesh></>
 }
 /** Tấm đế: mặt vật liệu, viền gỗ, lưới 1 cm / 5 cm khi lắp ghép. */
 export function Base({ model, dark, grid = true }: { model: ModelDoc; dark: boolean; grid?: boolean }) {
@@ -59,7 +62,7 @@ export function StaticModel({ model, circuit }: { model: ModelDoc; circuit?: Cir
   const covers = useMemo(() => coversOf(model.items), [model])
   return <Covers.Provider value={covers}><Base model={model} dark={false} grid={false} />
     {model.items.filter(i => !i.hidden).map(it => { const part = circuit?.parts.find(p => p.id === it.part); return <group key={it.id} position={it.p} rotation={[it.r[0] * RAD, it.r[1] * RAD, it.r[2] * RAD, 'YXZ']}>
-      {it.type === 'part' ? part && <PartShape part={part} s={it.s} act={null} running={false} dev={() => undefined} pinLevel={() => 0} />
+      {it.type === 'part' ? part && <group scale={partK(it)}><PartShape part={part} s={it.s.map(v => v / partK(it)) as V3} act={null} running={false} dev={() => undefined} pinLevel={() => 0} /></group>
         : <ItemShape it={it} frac={paramOf(it, 'open') / 100} level={paramOf(it, it.type === 'fire' ? 'size' : 'level')} moist={paramOf(it, 'moist')} act={k => k === 'green' || (k === 'light' && it.type !== 'siren' && it.type !== 'building' && it.type !== 'tv') ? OFF : null} />}</group> })}
   </Covers.Provider>
 }

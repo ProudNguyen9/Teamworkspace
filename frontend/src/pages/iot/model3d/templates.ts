@@ -49,6 +49,37 @@ export function houseItems(b: B, links: { door?: string; lamp?: string; awning?:
   b.add('clothesline', [-21, 0.05, -3], { yaw: 90, s: [16, 7.5, 5] })
   b.add('person', [22, 0.05, 17])
 }
+/** Nhà bốn không gian: khách, ngủ, bếp ăn, sân vườn — vách và cửa thật để đi lại bên trong. */
+export function roomsItems(b: B, links: { door?: string; fan?: string; exhaust?: string; siren?: string; pump?: string; awning?: string; porch?: string } = {}) {
+  const Y = 0.6, W = '#f3ece0', L = (k: string, id?: string) => id ? { links: { [k]: id } } : {}
+  b.add('sheet', [0, 0, 0], { s: [48, 0.4, 36], mat: 'stone', color: '#b9b2a4', name: 'Bó nền đá' }); b.add('floor', [0, 0, 0], { s: [44, Y, 32] })
+  // tường bao
+  b.add('wall-window', [-12.8, Y, -15.6], { s: [18.4, 12, 0.8], color: W }); b.add('window', [-12.8, Y + 3.85, -15.6]); b.add('wall', [9.2, Y, -15.6], { s: [25.6, 12, 0.8], color: W })
+  b.add('wall-window', [-12, Y, 15.6], { s: [20, 12, 0.8], color: W, params: { dw: 9, dh: 6 } }); b.add('window', [-12, Y + 3.3, 15.6], { s: [9, 6, 0.8] })
+  b.add('wall-door', [10, Y, 15.6], { s: [24, 12, 0.8], color: W, params: { dx: 40 } }); b.add('door', [8.2, Y, 15.6], L('drive', links.door))
+  b.add('wall', [-21.6, Y, 0], { s: [30.4, 12, 0.8], yaw: 90, color: W }); b.add('wall-window', [21.6, Y, 0], { s: [30.4, 12, 0.8], yaw: 90, color: W, params: { dx: 24 } }); b.add('window', [21.6, Y + 3.85, 6.1], { yaw: 90 })
+  // vách trong: phòng ngủ bên trái, bếp bên phải mở ra phòng khách
+  b.add('wall-door', [-12.6, Y, -1], { s: [17.2, 12, 0.8], color: '#e3e7dd', params: { dx: 85 } }); b.add('door', [-8.68, Y, -1], { color: '#caa06a' })
+  b.add('wall', [-4, Y, -8.3], { s: [13.8, 12, 0.8], yaw: 90, color: '#e3e7dd' }); b.add('wall-door', [8.8, Y, -1], { s: [24.8, 12, 0.8], color: '#efe3cb', params: { dw: 12, dh: 10 } })
+  b.add('roof-gable', [0, Y + 12, 0], { s: [47, 9, 36] })
+  // phòng khách và bàn ăn
+  b.add('rug', [-12.5, Y, 7], { s: [12, 0.2, 9], color: '#c9b79a' }); b.add('sofa', [-6.6, Y, 7], { yaw: -90 }); b.add('table', [-12.5, Y + 0.2, 7], { s: [5, 2, 3], yaw: 90 }); b.add('tv-stand', [-19.4, Y, 7], { yaw: 90, s: [11, 2.6, 3] }); b.add('tv', [-19.4, Y + 2.6, 7], { yaw: 90 })
+  b.add('ceiling-fan', [-12.5, Y + 9.3, 7], L('spin', links.fan)); b.add('ceiling-lamp', [8, Y + 9, 7]); b.add('pot', [19, Y, 13], { s: [4, 7.5, 4] })
+  b.add('table', [15, Y, 5], { s: [7, 4, 4.6] }); b.add('chair', [13.4, Y, 1.9]); b.add('chair', [16.6, Y, 1.9]); b.add('chair', [13.4, Y, 8.1], { yaw: 180 }); b.add('chair', [16.6, Y, 8.1], { yaw: 180 })
+  b.add('siren', [12, Y + 11, -0.6], { s: [1.8, 1.4, 1.8], r: [90, 0, 0], ...L('light', links.siren) })
+  // phòng ngủ
+  b.add('bed', [-16.4, Y, -9.4], { color: '#52708c' }); b.add('nightstand', [-10.8, Y, -13.6]); b.add('desk-lamp', [-10.8, Y + 3, -13.6], { s: [1.8, 3, 1.8] }); b.add('wardrobe', [-6.3, Y, -9.8], { yaw: -90 })
+  // bếp
+  b.add('kitchen-counter', [5, Y, -13.3]); b.add('stove', [3, Y + 4.8, -13.3]); b.add('kitchen-cabinet', [5, Y + 7.6, -14.1]); b.add('fridge', [18.6, Y, -13]); b.add('gas-tank', [14, Y, -13.2], { name: 'Bình ga bếp' })
+  b.add('exhaust-fan', [14, Y + 6, -15.6], { yaw: 180, s: [4.4, 4.4, 1.4], ...L('spin', links.exhaust) }); b.add('ceiling-lamp', [9, Y + 9, -8])
+  // hiên và vườn
+  b.add('step-stones', [8.2, 0.02, 28], { s: [5.5, 0.4, 20] }); b.add('street-light', [15, 0, 24], L('light', links.porch)); b.add('garden-light', [3.6, 0, 22], L('light', links.porch)); b.add('person', [12.6, 0, 33], { yaw: 200, name: 'Khách' })
+  b.add('awning', [27, 9.4, -4], { yaw: 90, s: [18, 1, 10], ...L('drive', links.awning) }); b.add('clothesline', [28, 0, -4], { yaw: 90, s: [16, 7.5, 5] })
+  b.add('garden-bed', [-34, 0, 13], { yaw: 90, params: { moist: 26 }, ...L('pumpIn', links.pump) }); strew(b, 'flower', [[-37, 9], [-31.4, 8.4], [-36.6, 17.4]], 2.6, 0.7); b.add('sprinkler', [-28.6, 0, 13], L('flow', links.pump))
+  b.add('tank-inox', [-38, 0, -17], { params: { level: 80, flow: 1 }, ...L('pumpOut', links.pump) }); b.add('pillar', [-27, 0, 26], { s: [1, 8, 1], mat: 'metal', color: '#4a4f55', name: 'Cột cảm biến mưa' }); b.add('pillar', [33, 0, 20], { s: [1, 6, 1], mat: 'metal', color: '#4a4f55', name: 'Cột cảm biến sáng' })
+  b.add('tree', [38, 0, -26], { s: [14, 21, 14] }); b.add('tree', [-38, 0, 32], { s: [11, 17, 11] }); b.add('hedge', [0, 0, -36], { s: [70, 4, 3] }); b.add('fence', [-22, 0, 38], { s: [50, 4, 0.6] }); b.add('fence', [31, 0, 38], { s: [34, 4, 0.6] })
+  strew(b, 'bush', [[-18, 21], [-8, 21.4], [21, 20.4], [40, 30]]); b.add('bench', [27, 0, 30], { yaw: -30 })
+}
 export function parkingItems(b: B, links: { gate?: string; red?: string; green?: string } = {}) {
   b.add('road', [0, 0, 13], { s: [14, 0.3, 24] })
   b.add('sheet', [0, 0, -4], { s: [56, 0.3, 10], color: '#6a6f78', mat: 'asphalt', name: 'Sân bãi' })
@@ -116,6 +147,7 @@ export const MODEL_TEMPLATES: ModelTemplate[] = [
     b.add('person', [4, 0.8, -1.6], { color: '#c96f5a' })
   }),
   T('nha', 'Nhà ngói sân vườn', 'Nhà ở', 'Một tầng mái ngói, cửa mở, đèn, sân cỏ và giàn phơi', { w: 68, d: 50, mat: 'fomex' }, houseItems),
+  T('nhaphong', 'Nhà nhiều phòng', 'Nhà ở', 'Phòng khách, ngủ, bếp có vách và cửa thật: xem mặt cắt hoặc đi vào trong', { w: 100, d: 80, mat: 'grass' }, b => roomsItems(b)),
   T('phongngu', 'Phòng ngủ thông minh', 'Nhà ở', 'Phòng cắt mở: rèm, đèn, máy lạnh, quạt, tivi để điều khiển', { w: 46, d: 38, mat: 'fomex' }, b => {
     const Y = 0.8
     b.add('floor', [0, 0, 0], { s: [40, Y, 32] }); b.add('wall-window', [0, Y, -15.6], { s: [40, 17, 0.8], color: '#dfe3dc', params: { dw: 12, dh: 9, dx: 76 } }); b.add('wall', [-19.6, Y, 0.4], { s: [31.2, 17, 0.8], yaw: 90, color: '#efe8da' })

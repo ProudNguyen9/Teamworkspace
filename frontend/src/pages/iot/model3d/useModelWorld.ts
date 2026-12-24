@@ -17,8 +17,9 @@ export class ModelWorld {
   bump() { this.v++; for (const f of this.subs) f() }
   /** Về trạng thái thiết kế ban đầu, giữ nguyên điều kiện môi trường. */
   reset(keepPos = false) {
-    const pos = this.live.pos
+    const { pos, me } = this.live
     this.live = newLive(this.live.env)
+    this.live.me = me
     if (keepPos) this.live.pos = pos
     this.pins = {}; this.sent.clear(); this.bump()
   }

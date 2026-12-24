@@ -1659,7 +1659,7 @@ export function IotLabPage() {
           </div>
           {bench !== 'circuit' && <div className={cx('min-h-0', bench === 'both' ? 'h-[56%] shrink-0 border-b border-app' : 'flex-1')}>
             <Suspense fallback={<div className="flex h-full items-center justify-center"><Spinner size={22} /></div>}>
-              <ModelStudio circuit={circuit} env={partEnv} world={world} operate={operate} onOperate={setOperate} sel={modelSel} onSel={setModelSel} onModel={onModel} dev={devOf} onPress={onPartPress}
+              <ModelStudio circuit={circuit} env={partEnv} world={world} operate={operate} onOperate={setOperate} sel={modelSel} onSel={setModelSel} onModel={onModel} onCircuit={onCircuit} dev={devOf} onPress={onPartPress}
                 onGallery={() => setGallery(true)} />
               {gallery && <TemplateGallery open onClose={() => setGallery(false)} labs={MODEL_LABS} onLab={loadLab}
                 onModel={(m, name) => { const old = circuitRef.current.model; onModel({ ...m, ...(old?.kits ? { kits: old.kits } : {}) }); setModelSel([]); toast.ok(`Đã mở mẫu ${name}. Ctrl+Z để quay lại mô hình cũ.`) }} />}

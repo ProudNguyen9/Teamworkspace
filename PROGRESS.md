@@ -205,6 +205,10 @@ Môi trường test: API bản mới chạy trên `:5216` (build ra `D:\temp\api
 - 13 bài lab 3D đã chạy firmware thật trên QEMU với thao tác tự động, đạt 38/38 tiêu chí chấm. Riêng Lab 22 đã chạy và chấm trong giao diện.
 - Sửa bộ giả lập: `INPUT_PULLUP` trên các chân RTC (0, 2, 4, 12–15, 25–27, 32, 33) trước đây đọc ra 0. Cần build lại image `dntu/iot-sim`.
 - Đèn LED nối qua điện trở nay sáng mờ theo PWM (`partIO.gpioVia`).
+- Mặt cắt (`Section.tsx`): cắt mặt bằng, cắt trước, cắt bên, có thanh trượt; mặt bị cắt tô đặc, nửa đã bỏ không đổ bóng. Bấm đúp vào chỗ nào thì đứng vào chỗ đó.
+- Đi trong nhà (`Walker.tsx`, `walk.ts`, `WalkHud.tsx`): góc nhìn thứ nhất, va chạm với tường, cửa, đồ đạc; người chơi là vật thật nên PIR, siêu âm và xe đều phản ứng. WASD, Shift, E cầm/đặt, F kéo dây, R xoay, Q bỏ; có nút cho màn cảm ứng.
+- Hộp điều khiển (`hub.ts`, vật `iot-hub`): "Gom mạch vào hộp" đưa board, relay, nguồn vào một hộp dời được khắp nhà; dây ra từng cảm biến tự đi men tường, tránh ô cửa (`Cables.tsx`). Đấu dây trong nhà ghi thẳng vào mạch.
+- Lab 32 (`modelHome.ts`) và mẫu "Nhà nhiều phòng": đã chạy firmware trên QEMU, cửa/PIR, quạt, báo ga, bơm tưới, mái hiên, đèn đáp ứng đúng.
 - Tải lại trang giữa phiên: server phát lại mức chân, PWM, màn hình mới nhất (`PinSnapshot`, có unit test).
 
 ## Giới hạn

@@ -21,7 +21,7 @@ void main(){
   float z = texture2D(tD, vUv).x; if (z > 0.99999) { gl_FragColor = vec4(1.0); return; }
   vec3 p = at(vUv), r = at(vUv + vec2(px.x, 0.0)) - p, l = p - at(vUv - vec2(px.x, 0.0)), t = at(vUv + vec2(0.0, px.y)) - p, b = p - at(vUv - vec2(0.0, px.y));
   vec3 n = normalize(cross(abs(r.z) < abs(l.z) ? r : l, abs(t.z) < abs(b.z) ? t : b));
-  float a0 = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2832, s = 0.0, rad = R * pr / -p.z;
+  float a0 = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2832, s = 0.0, rad = min(0.35, R * pr / -p.z);
   for (int i = 0; i < 12; i++) {
     float k = (float(i) + 0.5) / 12.0, a = a0 + float(i) * 2.39996;
     vec3 v = at(vUv + vec2(cos(a), sin(a) ) * vec2(px.x / px.y, 1.0) * sqrt(k) * rad) - p; float d = dot(v, v);
@@ -84,7 +84,7 @@ const hal = (i: number, b: number) => { let f = 1, r = 0; for (i++; i > 0; i = M
 
 export class Studio {
   private quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2)); private cam0 = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1); private stage = new THREE.Scene()
-  private w = 0; private h = 0; private n = 0
+  private w = 0; private h = 0; private n = 0; private shade = 0
   private live: THREE.WebGLRenderTarget; private one: THREE.WebGLRenderTarget; private sum: THREE.WebGLRenderTarget
   private half: THREE.WebGLRenderTarget[]; private glow: THREE.WebGLRenderTarget[]
   private ao = pass(AO, { tD: { value: null }, px: { value: new THREE.Vector2() }, inv: { value: new THREE.Matrix4() }, R: { value: 3.4 }, pr: { value: 1 } })
@@ -126,10 +126,15 @@ export class Studio {
   /** Vẽ nhanh một lượt: bóng đơn + bóng khe góc tính từ chiều sâu. */
   draw(scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
     this.fit(); this.n = 0
+    this.final.uniforms.expo.value = 1.18 * (scene.userData.expo ?? 1)   // mắt người tự quen với phòng tối
     const rig = scene.userData.rig as Rig | undefined, { gl } = this
     if (rig) {
       rig.sun.position.copy(rig.dir).multiplyScalar(FAR); rig.sun.intensity = rig.sunI
       rig.sky.intensity = 0; rig.sky.shadow.autoUpdate = false
+      // đi bộ: camera chạy liên tục mà nhà đứng yên → bóng nắng chỉ cần vẽ lại vài lần mỗi giây
+      const t = performance.now(), fresh = !scene.userData.walk || t - this.shade > 240
+      rig.sun.shadow.autoUpdate = fresh
+      if (fresh) this.shade = t
       rig.hemi.intensity = rig.skyI; scene.environmentIntensity = rig.envI
     }
     gl.setRenderTarget(this.live); gl.render(scene, camera)
@@ -152,6 +157,7 @@ export class Studio {
   expose(scene: THREE.Scene, camera: THREE.PerspectiveCamera, focus: THREE.Vector3, total: number, show = true) {
     const rig = scene.userData.rig as Rig | undefined, { gl } = this, i = this.n++
     if (!rig) return
+    rig.sun.shadow.autoUpdate = true; this.shade = 0
     const r = Math.sqrt(hal(i, 2)), a = hal(i, 3) * Math.PI * 2, right = new THREE.Vector3(0, 1, 0).cross(rig.dir).normalize(), up = rig.dir.clone().cross(right)
     rig.sun.position.copy(rig.dir).addScaledVector(right, Math.cos(a) * r * 0.034).addScaledVector(up, Math.sin(a) * r * 0.034).multiplyScalar(FAR)
     const y = 0.05 + 0.95 * hal(i, 5), q = Math.sqrt(1 - y * y), b = hal(i, 7) * Math.PI * 2

@@ -139,6 +139,8 @@ export const MODEL_DEFS: Record<string, ModelDef> = Object.fromEntries([
   D('robot-arm', 'Cánh tay máy', MECH, [6, 16, 6], '#e2742c', 'metal', { kw: 'tay robot', slots: [
     { key: 'base', label: 'Xoay đế', accepts: SERVO }, { key: 'shoulder', label: 'Khớp vai', accepts: SERVO }, { key: 'elbow', label: 'Khớp khuỷu', accepts: SERVO }] }),
   D('project-box', 'Hộp đựng mạch', MECH, [12, 4, 9], '#3d434e', 'plastic', { kw: 'hop ky thuat vo hop', params: [{ key: 'lid', label: 'Nắp mở', min: 0, max: 100, step: 5, def: 100, unit: '%' }] }),
+  D('iot-hub', 'Hộp điều khiển IoT', MECH, [6, 1.5, 6], '#eceef0', 'plastic', { kw: 'hop mach tu dien iot trung tam hub', loose: true, slots: drive('Khoá nắp bằng'), params: MOVING,
+    hint: 'Chứa board, relay, nguồn. Dán chung khối (Ctrl+G) với linh kiện bên trong thì bê hộp là mang theo cả mạch, dây ra cảm biến tự đi men tường.' }),
   D('breadboard', 'Breadboard', MECH, [16.5, 0.9, 5.5], '#f7f7f4', 'plastic', { kw: 'bo cam testboard' }),
 
   // ---- tác nhân thử cảm biến ----

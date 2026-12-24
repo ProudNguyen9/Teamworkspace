@@ -2,13 +2,18 @@
 import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Canvas } from '@react-three/fiber'
 import * as THREE from 'three'
-import { Box as BoxIcon, Cable, Camera as CameraIcon, Download, Eye, Hammer, House, LayoutTemplate, MoreHorizontal, PanelRight, Play, RotateCcw, SunMoon, Upload, Volume2, VolumeX } from 'lucide-react'
+import { Box as BoxIcon, Cable, Camera as CameraIcon, Download, Eye, FlipHorizontal2, Footprints, PackageOpen, Scissors, Hammer, House, LayoutTemplate, MoreHorizontal, PanelRight, Play, RotateCcw, SunMoon, Upload, Volume2, VolumeX } from 'lucide-react'
 import { cx, Dropdown, EmptyState, MenuItem, toast, Spinner } from '../../../components/ui'
-import type { CircuitDoc, CircuitPart } from '../iotModel'
+import { isBoardPart, type CircuitDoc, type CircuitPart } from '../iotModel'
 import type { PartEnv } from '../partIO'
 import { defOf } from './catalog'
 import { IconBtn } from './fields'
-import { Inspector } from './Inspector'
+import { gatherHub, hubOf, isInner, rewire } from './hub'
+import { Inspector, nameOf } from './Inspector'
+import type { Cut, CutAxis } from './Section'
+import { spanOf } from './walk'
+import { WalkCtl } from './walkCtl'
+import { LinkPanel, WalkHud } from './WalkHud'
 import { mid, touching } from './modelOps'
 import { cloneItems, emptyModel, MAX_ITEMS, normalizeModel, restOn, round, snap, supportHeight, unionAabb, yawItems, type ModelDoc, type ModelItem, type V3 } from './modelDoc'
 import { isRoof, Scene, type CamView } from './Scene'
@@ -30,6 +35,8 @@ export interface StudioProps {
   sel: string[]
   onSel: (ids: string[]) => void
   onModel: (m: ModelDoc) => void
+  /** ghi dây nối khi đấu dây ngay trong mô hình */
+  onCircuit?: (d: CircuitDoc) => void
   dev?: (part: CircuitPart, kind: string) => unknown
   onPress?: (part: CircuitPart, down: boolean, key?: string) => void
   onGallery?: () => void
@@ -73,6 +80,65 @@ export function ModelStudio(p: StudioProps) {
   const had = useRef(model.items.length)
   useEffect(() => { const n = model.items.length; if (Math.abs(n - had.current) > 3 || (!had.current && n)) setView(v => ({ v: 'iso', n: v.n + 1 })); had.current = n }, [model.items.length])
   useEffect(() => { if (operate) onSel([]) }, [operate]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ---- mặt cắt và đi bộ trong nhà ----
+  const [cut, setCut] = useState<Cut | null>(null), [walk, setWalk] = useState<WalkCtl | null>(null), [link, setLink] = useState<{ part: string; board: string } | null>(null)
+  const span = spanOf(model.items), ax = { x: 0, y: 1, z: 2 } as const
+  /** Cắt ngang tầm mắt của tầng trệt, cắt dọc qua gian phía trước. */
+  function cutBy(axis: CutAxis) {
+    const walls = model.items.filter(i => /^(wall|glass-wall)/.test(i.type) && !i.hidden).sort((a, b) => a.p[1] - b.p[1]), w = walls[0], i = ax[axis], s = walls.length ? spanOf(walls) : span
+    // lệch khỏi chính giữa để không trúng vách ngăn, thấy được cả căn phòng phía trước
+    setCut({ axis, at: round(axis === 'y' ? w ? w.p[1] + w.s[1] * 0.66 : (s.min[1] + s.max[1]) / 2 : s.min[i] + (s.max[i] - s.min[i]) * 0.7, 1) })
+  }
+  function enter(at: V3 | null = null) {
+    if (!model.items.length) { toast.err('Mô hình đang trống, chưa có chỗ để đi vào.'); return }
+    if (!operate) p.onOperate(true)
+    setWalk(new WalkCtl(at)); setTimeout(() => box.current?.focus({ preventScroll: true }), 0)
+  }
+  const leave = useCallback(() => { setWalk(null); setLink(null) }, [])
+  const lockMouse = () => { const el = box.current?.querySelector('canvas'); try { void Promise.resolve(el?.requestPointerLock()).catch(() => toast.err('Trình duyệt không cho khoá chuột ở đây. Bạn vẫn kéo chuột để nhìn quanh được.')) } catch { toast.err('Trình duyệt không cho khoá chuột ở đây.') } }
+  const lockRef = useRef(lockMouse); lockRef.current = lockMouse
+  useEffect(() => { if (!operate) leave() }, [operate, leave])
+  useEffect(() => {
+    const el = box.current
+    if (!walk || !el) return
+    const MOVE: Record<string, string> = { KeyW: 'f', ArrowUp: 'f', KeyS: 'b', ArrowDown: 'b', KeyA: 'l', KeyD: 'r', ArrowLeft: 'tl', ArrowRight: 'tr', ShiftLeft: 'run', ShiftRight: 'run' }
+    const ACT: Record<string, 'take' | 'wire' | 'spin' | 'cancel'> = { KeyE: 'take', KeyF: 'wire', KeyR: 'spin', KeyQ: 'cancel', Escape: 'cancel' }
+    const onDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement).closest('input, select, textarea, [role=dialog]')) return
+      const m = MOVE[e.code], a = ACT[e.code]
+      if (!m && !a && e.code !== 'KeyL') return
+      e.preventDefault(); e.stopPropagation()
+      if (m) walk.press(m, true)
+      else if (e.repeat) return
+      else if (e.code === 'KeyL') lockRef.current()
+      else if (e.code !== 'KeyQ' || walk.hud.hold || walk.hud.link) walk.act(a)
+    }
+    // thả phím ở đâu cũng phải dừng, kể cả khi con trỏ đã rời khung
+    const onUp = (e: KeyboardEvent) => { const m = MOVE[e.code]; if (m) walk.press(m, false) }
+    const stop = () => { walk.keys.clear() }
+    el.addEventListener('keydown', onDown); window.addEventListener('keyup', onUp); window.addEventListener('blur', stop); el.addEventListener('focusout', stop)
+    return () => { el.removeEventListener('keydown', onDown); window.removeEventListener('keyup', onUp); window.removeEventListener('blur', stop); el.removeEventListener('focusout', stop) }
+  }, [walk])
+  function onLink(a: string, b: string) {
+    const A = circuit.parts.find(q => q.id === a), B = circuit.parts.find(q => q.id === b)
+    if (!A || !B || !p.onCircuit) return
+    const board = isBoardPart(A.type) ? A : isBoardPart(B.type) ? B : null
+    if (!board || (isBoardPart(A.type) && isBoardPart(B.type))) { toast.err('Một đầu dây phải là hộp mạch hoặc board. Dây giữa hai linh kiện thì nối ở khung Mạch.'); return }
+    if (document.pointerLockElement) document.exitPointerLock()
+    walk?.keys.clear(); setLink({ part: board === A ? b : a, board: board.id })
+  }
+  const linked = link && { part: circuit.parts.find(q => q.id === link.part), board: circuit.parts.find(q => q.id === link.board) }
+  const closeLink = () => { setLink(null); box.current?.focus({ preventScroll: true }) }
+  const canGather = !readOnly && !operate && !hubOf(model) && circuit.parts.some(q => isBoardPart(q.type))
+  function gather() {
+    const m = gatherHub(model, circuit, mid)
+    if (!m) return
+    if (m.items.length > MAX_ITEMS) { toast.err(`Mô hình tối đa ${MAX_ITEMS} vật.`); return }
+    p.onModel(m); const h = hubOf(m)
+    if (h) { onSel(m.items.filter(i => i.group === h.group).map(i => i.id)); setView(v => ({ v: 'focus', n: v.n + 1 })) }
+    toast.ok(`Đã gom ${circuit.parts.filter(q => isInner(q.type)).length} linh kiện vào hộp. Dây ra cảm biến tự đi men tường.`)
+  }
 
   const items = (list: ModelItem[]) => p.onModel({ ...model, items: list })
   const patch = (ids: string[], f: (it: ModelItem) => ModelItem) => items(model.items.map(i => ids.includes(i.id) ? f(i) : i))
@@ -160,6 +226,9 @@ export function ModelStudio(p: StudioProps) {
           <IconBtn title="Đưa xe, người, nước, cửa về ban đầu" onClick={() => world.reset()}><RotateCcw size={14} /></IconBtn>
           <SoundBtn circuit={circuit} model={model} env={p.env} world={world} />
         </>}
+        <IconBtn title={cut ? 'Tắt mặt cắt' : 'Mặt cắt: xem bên trong nhà'} on={!!cut && !walk} disabled={!!walk || !model.items.length} onClick={() => cut ? setCut(null) : cutBy('y')}><Scissors size={14} />{!narrow && 'Mặt cắt'}</IconBtn>
+        <IconBtn title={walk ? 'Ra ngoài, xem toàn mô hình' : 'Đi trong nhà bằng góc nhìn thứ nhất (hoặc bấm đúp vào chỗ muốn đứng)'} on={!!walk} disabled={!model.items.length} onClick={() => walk ? leave() : enter()}><Footprints size={14} />{!narrow && 'Đi trong nhà'}</IconBtn>
+        {canGather && <IconBtn title="Gom board, relay, nguồn vào một hộp treo tường có thể bê đi khắp nhà" onClick={gather}><PackageOpen size={14} />{!narrow && 'Gom mạch vào hộp'}</IconBtn>}
         <span className="ml-auto flex items-center gap-0.5">
           {model.items.some(i => isRoof(i.type)) && <IconBtn title={lift ? 'Đậy mái lại' : 'Nhấc mái để nhìn vào trong (khói vẫn bị mái chặn)'} on={lift} onClick={() => setLift(v => !v)}><House size={14} /></IconBtn>}
           <IconBtn title={wires ? 'Ẩn dây nối' : 'Hiện dây nối'} on={wires} onClick={() => setWires(w => !w)}><Cable size={14} /></IconBtn>
@@ -182,9 +251,9 @@ export function ModelStudio(p: StudioProps) {
           {/* nằm dưới khung vẽ: chỉ thấy cho tới khi cảnh hiện ra */}
           <p className="absolute inset-0 flex items-center justify-center gap-2 text-[13px] text-3" aria-hidden><Spinner size={16} /> Đang dựng mô hình…</p>
           <Guard>
-            <Canvas shadows={{ type: THREE.PCFShadowMap }} frameloop="demand" dpr={[1, 1.75]} camera={{ fov: 38, near: 0.5, far: 900, position: [40, 45, 65] }} gl={{ antialias: true, preserveDrawingBuffer: true }}
+            <Canvas shadows={{ type: THREE.PCFShadowMap }} frameloop="demand" dpr={walk ? [1, 1.1] : [1, 1.75]} camera={{ fov: 38, near: 0.5, far: 900, position: [40, 45, 65] }} gl={{ antialias: true, preserveDrawingBuffer: true }}
               onPointerMissed={() => { if (!operate) onSel([]) }}>
-              <Scene lift={lift} model={model} circuit={circuit} env={p.env} world={world} operate={operate} readOnly={readOnly} dark={dark} sel={sel} onSel={onSel} onItems={items} showWires={wires} view={view}
+              <Scene cut={cut} onEnter={cut ? enter : undefined} walk={walk ? { ctl: walk, onLink, say: t => toast.err(t), onExit: leave, nameOf: it => nameOf(it, circuit) } : null} lift={lift} model={model} circuit={circuit} env={p.env} world={world} operate={operate} readOnly={readOnly} dark={dark} sel={sel} onSel={onSel} onItems={items} showWires={wires} view={view}
                 dev={dev} onPress={(q, d, k) => p.onPress?.(q, d, k)} />
             </Canvas>
           </Guard>
@@ -192,8 +261,18 @@ export function ModelStudio(p: StudioProps) {
             <div className="rounded-lg border border-app bg-surface/95 [&>div]:py-7"><EmptyState icon={<BoxIcon size={34} strokeWidth={1.2} className="text-3" />} title={readOnly ? 'Bài này chưa có mô hình 3D' : 'Bàn lắp ghép đang trống'} hint={readOnly ? undefined : 'Chọn vật dụng ở cột bên trái, hoặc mở một mẫu dựng sẵn để bắt đầu nhanh.'}
               action={!readOnly && p.onGallery ? <button type="button" className="btn btn-primary btn-sm pointer-events-auto" onClick={p.onGallery}><LayoutTemplate size={14} /> Xem thư viện mẫu</button> : undefined} /></div>
           </div>}
-          {operate && !!model.items.length && <p className="pointer-events-none absolute bottom-2 left-2 rounded-md bg-surface/85 px-2 py-1 text-[11px] text-2">
-            {model.items.some(i => defOf(i)?.mobile) ? 'Kéo xe, người, vật cản để thử cảm biến. Bấm cửa, đèn chưa nối để bật tắt.' : 'Bấm cửa, đèn chưa nối linh kiện để bật tắt.'}</p>}
+          {walk && <WalkHud narrow={narrow} ctl={walk} model={model} circuit={circuit} onExit={leave} onLock={lockMouse} />}
+          {linked?.part && linked.board && <LinkPanel circuit={circuit} model={model} part={linked.part} board={linked.board} onClose={closeLink}
+            onSave={picks => { p.onCircuit?.(rewire(circuit, linked.part!, linked.board!, picks)); toast.ok('Đã đấu dây. Dây mới hiện cả ở khung Mạch.'); closeLink() }} />}
+          {cut && !walk && <div className="absolute inset-x-2 top-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-app bg-surface/95 px-2 py-1 text-[11.5px] text-2">
+            <div role="group" aria-label="Hướng cắt" className="flex max-w-full overflow-x-auto rounded-md border border-app p-px">{(narrow ? [['y', 'Bằng'], ['z', 'Trước'], ['x', 'Bên']] as const : [['y', 'Mặt bằng'], ['z', 'Cắt trước'], ['x', 'Cắt bên']] as const).map(([k, n]) =>
+              <button key={k} type="button" aria-pressed={cut.axis === k} onClick={() => cutBy(k)} className={cx('h-6 whitespace-nowrap rounded px-2 font-medium', cut.axis === k ? 'bg-ink-100 text-1 dark:bg-ink-800' : 'text-3 hover:text-1')}>{n}</button>)}</div>
+            <input type="range" aria-label="Vị trí mặt cắt" className="h-4 min-w-[90px] flex-1 accent-dntu-600" min={round(span.min[ax[cut.axis]] + 0.3, 1)} max={round(span.max[ax[cut.axis]] + 0.1, 1)} step={0.1} value={cut.at} onChange={e => setCut({ ...cut, at: Number(e.target.value) })} onKeyDown={e => e.stopPropagation()} />
+            <span className="w-14 text-right font-mono text-[11px] text-3">{round(cut.at, 1)} cm</span>
+            {cut.axis !== 'y' && <IconBtn title="Nhìn nửa bên kia" on={cut.flip} onClick={() => setCut({ ...cut, flip: !cut.flip })}><FlipHorizontal2 size={14} /></IconBtn>}
+          </div>}
+          {operate && !walk && !!model.items.length && <p className="pointer-events-none absolute bottom-2 left-2 rounded-md bg-surface/85 px-2 py-1 text-[11px] text-2">
+            {model.items.some(i => defOf(i)?.mobile) ? 'Kéo xe, người, vật cản để thử cảm biến. Bấm cửa, đèn chưa nối để bật tắt.' : 'Bấm cửa, đèn chưa nối linh kiện để bật tắt.'}{cut ? ' Bấm đúp để đứng vào chỗ đó.' : ''}</p>}
         </div>
         {side && <aside className={cx('shrink-0 overflow-y-auto border-app bg-surface', narrow ? 'max-h-[42%] border-t' : 'w-[216px] border-l')}>
           <Inspector model={model} circuit={circuit} env={p.env} world={world} sel={sel} operate={operate} readOnly={readOnly} onPatch={patch} onBase={b => p.onModel({ ...model, base: { ...model.base, ...b } })} act={act}

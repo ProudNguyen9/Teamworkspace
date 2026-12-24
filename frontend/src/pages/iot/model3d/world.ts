@@ -24,10 +24,12 @@ export interface Live {
   /** vật rời băng chuyền: tốc độ rơi và thời gian đã nằm dưới */
   fall: Record<string, { v: number; t: number }>
   env: EnvState
+  /** người đang đi trong mô hình ở góc nhìn thứ nhất — cảm biến và xe cộ thấy như người thật */
+  me: ModelItem | null
 }
 export const newLive = (env?: EnvState): Live => ({
   pos: {}, frac: {}, level: {}, moist: {}, manual: {}, moved: {}, steps: {}, sensed: {}, burn: {}, air: null, fall: {},
-  env: env ?? { light: 80, rain: 0, temp: 27, hum: 65 },
+  env: env ?? { light: 80, rain: 0, temp: 27, hum: 65 }, me: null,
 })
 /** Bấm vào vật bật/tắt bằng tay: châm hoặc dập lửa, mở hoặc đóng vòi. */
 export function flip(it: ModelItem, live: Live) {
@@ -100,6 +102,7 @@ const BELT_CM_S = 9
 /** Xe, người tự chạy (dừng đèn đỏ, giữ khoảng cách) và hàng trên băng chuyền. */
 function stepMotion(model: ModelDoc, doc: CircuitDoc, env: PartEnv, live: Live, dt: number): boolean {
   const all = model.items.filter(i => !i.hidden), now = performance.now(), mob = all.filter(i => defOf(i)?.mobile).map(i => ({ ...placed(i, live) }))
+  if (live.me) mob.push(live.me)
   let changed = false
   const move = (it: ModelItem, p: V3) => { live.pos[it.id] = p; it.p = p; live.moved[it.id] = now; changed = true }
   const lights = all.filter(i => i.type === 'traffic-light')
@@ -198,7 +201,7 @@ export function airPeak(live: Live): { smoke: number; gas: number } | null {
 }
 
 // ---------- cảm biến ----------
-const others = (model: ModelDoc, live: Live, skip: ModelItem) => model.items.filter(o => o.id !== skip.id && o.type !== 'part').map(o => placed(o, live))
+const others = (model: ModelDoc, live: Live, skip: ModelItem) => { const l = model.items.filter(o => o.id !== skip.id && o.type !== 'part' && !(o.type === 'iot-hub' && o.group && o.group === skip.group)).map(o => placed(o, live)); return live.me ? [...l, live.me] : l }
 /** Khoảng cách tới vật gần nhất theo một tia (cm), tính cả mặt bàn y=0. */
 export function castRay(o: V3, dir: V3, items: ModelItem[], live: Live): number {
   let best = dir[1] < -1e-6 && o[1] > 0 ? o[1] / -dir[1] : Infinity

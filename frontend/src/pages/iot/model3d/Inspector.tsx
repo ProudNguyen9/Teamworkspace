@@ -7,6 +7,7 @@ import { defOf, isTank, paramOf, textOf } from './catalog'
 import { IconBtn, Num, Sec, Slide, Txt } from './fields'
 import { MATS } from './materials'
 import type { ModelDoc, ModelItem, V3 } from './modelDoc'
+import { partK, scalePart } from './hub'
 import type { ModelWorld } from './useModelWorld'
 import { airPeak, flip, leakOf, levelOf, litOf, obstacleRange, placed, senseProps, SENSES, senseText } from './world'
 
@@ -99,6 +100,7 @@ function BuildPanel({ items, circuit, model, world, onPatch, act, onSaveKit, sel
       {def?.text && <Txt label={def.text.label} v={textOf(one)} onSet={v => param(def.text!.key, v)} />}
       {def?.params?.map(q => <Slide key={q.key} label={q.label} v={paramOf(one, q.key)} min={q.min} max={q.max} step={q.step} unit={q.unit} onSet={v => param(q.key, v)} />)}
     </Sec> : null}
+    {part && one && <Sec title="Tỉ lệ hiển thị"><Slide label="So với cỡ thật" v={Math.round(partK(one) * 100)} min={10} max={100} step={1} unit="%" onSet={v => set(it => scalePart(it, v / 100))} /></Sec>}
     {part && one && SENSES.has(part.type) && <Sec title="Cảm nhận từ mô hình">
       <label className="flex items-start gap-2 text-[11.5px] text-2"><input type="checkbox" className="mt-0.5 accent-dntu-600" checked={one.params?.auto !== false} onChange={e => param('auto', e.target.checked)} />Tự đo từ vật thể và môi trường quanh nó</label>
       {part.type === 'ir-obstacle' && <Slide label="Khoảng phát hiện" v={obstacleRange(one)} min={2} max={30} step={1} unit=" cm" onSet={v => param('range', v)} />}
