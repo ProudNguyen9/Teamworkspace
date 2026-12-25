@@ -421,7 +421,7 @@ public sealed class SkillBridgeReconciler(TwDbContext db, ILogger<SkillBridgeRec
                     msSynced++;
                 }
             }
-            foreach (var old in curMilestones.Values.Where(m => !targetMsIds.Contains(m.Id) && m.DeletedAt is null))
+            foreach (var old in curMilestones.Values.Where(m => m.SbStatus is not null && !targetMsIds.Contains(m.Id) && m.DeletedAt is null))
             {
                 old.DeletedAt = now;
                 msSynced++;

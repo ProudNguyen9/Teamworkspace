@@ -95,7 +95,10 @@ export function SketchEditor({ value, onChange, readOnly, fileName }: { value: s
           const a = model.getPositionAt(startOffset), b = model.getPositionAt(endOffset)
           edit(new monaco.Range(a.lineNumber, a.column, b.lineNumber, b.column), text)
         },
-        revealLine: line => e.revealLineInCenterIfOutsideViewport(Math.max(1, line)),
+        revealLine: line => {
+          e.revealLineInCenterIfOutsideViewport(Math.max(1, line))
+          e.setScrollLeft(0)
+        },
         dom: () => host.current,
       }
       setSketchEditorHandle(handle)

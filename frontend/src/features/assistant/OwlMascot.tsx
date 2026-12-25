@@ -93,7 +93,7 @@ export function moodToSpriteClip(mood?: string | null): SpriteClipKey {
 
 function getClipSrc(skin: AiAvatarSkin, clip: SpriteClipKey): string {
   const prefix = skin === 'CYBER_OWL' ? 'cyber' : 'owl'
-  return `/assets/ai-mascot/sprites/${prefix}-${clip}.webp?v=4`
+  return `/assets/ai-mascot/sprites/${prefix}-${clip}.webp?v=5`
 }
 
 const decodedSheets = new Map<string, HTMLImageElement>()

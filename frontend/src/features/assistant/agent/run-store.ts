@@ -82,6 +82,7 @@ let promptSeq = 0
 let grants = new Set<string>()
 let lastGateOutcome: { blocked: boolean; reason: string } | null = null
 let lastExecEndedAt = 0
+let approvedBatchDepth = 0
 const GATE_GRACE_MS = 2500
 
 export function setAgentNavigator(fn: ((path: string) => void) | null) {
@@ -155,6 +156,7 @@ export const useAssistantRun = create<AssistantRunState>((set, get) => {
       return { allow: false, runId: runId!, reason }
     }
     if (!isMutatingMethod(method)) return { allow: true, runId: runId! }
+    if (approvedBatchDepth > 0) return { allow: true, runId: runId! }
     if (isAutoApprovedRequest(method, url) || grants.has('http:all')) return { allow: true, runId: runId! }
 
     const choice = await ask('http', 'Cú muốn ghi dữ liệu', describeWriteRequest(method, url, body), true)
@@ -176,6 +178,15 @@ export const useAssistantRun = create<AssistantRunState>((set, get) => {
     set(s => ({ steps: s.steps.map(x => (x.id === id ? { ...x, ...patch } : x)) }))
   }
 
+  async function withApprovedBatch<T>(fn: () => Promise<T>): Promise<T> {
+    approvedBatchDepth += 1
+    try {
+      return await fn()
+    } finally {
+      approvedBatchDepth = Math.max(0, approvedBatchDepth - 1)
+    }
+  }
+
   function execRuntime(step: number, signal: AbortSignal): ExecRuntime {
     return {
       navigate: path => navigator?.(path),
@@ -187,6 +198,7 @@ export const useAssistantRun = create<AssistantRunState>((set, get) => {
       },
       updateStep: (id, patch) => patchStep(id, patch),
       requestConsent,
+      withApprovedBatch,
       isPaused: () => !!get().prompt,
       consumeGateOutcome: () => { const g = lastGateOutcome; lastGateOutcome = null; return g },
     }
@@ -197,6 +209,7 @@ export const useAssistantRun = create<AssistantRunState>((set, get) => {
     abortCtrl = ctrl
     grants = new Set()
     lastGateOutcome = null
+    approvedBatchDepth = 0
     let surfacesNotified = false
 
     type Next = { kind: 'chat'; body: ChatStreamBody } | { kind: 'continue'; runId: string; body: RunContinueBody }
@@ -299,7 +312,7 @@ export const useAssistantRun = create<AssistantRunState>((set, get) => {
             set({ executing: false })
           }
           if (ctrl.signal.aborted) break
-          set({ mood: 'thinking', statusLabel: 'Cú đang xem kết quả để làm tiếp…' })
+          set({ mood: 'thinking', statusLabel: 'Cú đang suy nghĩ bước tiếp theo…' })
           next = {
             kind: 'continue',
             runId: pendingCalls.runId,

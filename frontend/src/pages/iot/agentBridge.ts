@@ -408,10 +408,15 @@ function fitCanvas() {
   document.querySelector('[data-iot-canvas]')?.dispatchEvent(new CustomEvent('iot-agent-fit'))
 }
 
+function normalizeEol(text: string): string {
+  return text.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+}
+
 function paletteAnchor(type: string): { x: number; y: number } | null {
   const btn = document.querySelector<HTMLElement>(`[data-iot-palette="${CSS.escape(type)}"]`)
     ?? document.querySelector<HTMLElement>('[data-iot-add-part]')
   if (!btn) return null
+  btn.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   const r = btn.getBoundingClientRect()
   if (r.width === 0) return null
   return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
@@ -632,7 +637,13 @@ async function animate(visual: Visual, speed: number, signal?: AbortSignal) {
     const to = toScreen(visual.at.x, visual.at.y)
     const from = paletteAnchor(visual.type)
     if (!to) return
-    if (from) { await moveCursorTo(from, { signal, speed }); rippleAt(from) }
+    if (from) {
+      await nextFrames(1)
+      const freshFrom = paletteAnchor(visual.type) ?? from
+      setCursorLabel(`Kéo linh kiện: ${visual.label}`)
+      await moveCursorTo(freshFrom, { signal, speed })
+      rippleAt(freshFrom)
+    }
     setCursorHolding(true, visual.label)
     await moveCursorTo(to, { signal, speed })
     setCursorHolding(false)
@@ -640,6 +651,7 @@ async function animate(visual: Visual, speed: number, signal?: AbortSignal) {
   } else if (visual.kind === 'move') {
     const from = toScreen(visual.from.x, visual.from.y), to = toScreen(visual.to.x, visual.to.y)
     if (!from || !to) return
+    setCursorLabel(`Di chuyển: ${visual.label}`)
     await moveCursorTo(from, { signal, speed })
     setCursorHolding(true, visual.label)
     await moveCursorTo(to, { signal, speed })
@@ -653,7 +665,7 @@ async function animate(visual: Visual, speed: number, signal?: AbortSignal) {
   } else if (visual.kind === 'wire') {
     const from = toScreen(visual.from.x, visual.from.y), to = toScreen(visual.to.x, visual.to.y)
     if (!from || !to) return
-    setCursorLabel(visual.label)
+    setCursorLabel(`Nối dây: ${visual.label}`)
     await moveCursorTo(from, { signal, speed })
     rippleAt(from)
     setCursorTether({ from, color: visual.color })
@@ -725,7 +737,9 @@ async function circuitTool(args: Record<string, unknown>, rt: SurfaceRuntime): P
 
   h.showLab()
   h.ensurePanes()
-  await nextFrames(3)
+  await nextFrames(4)
+  fitCanvas()
+  await nextFrames(2)
   h = getHandles!()
   takeRestorePoint(h)
   showCursor()
@@ -843,14 +857,22 @@ function lineOfOffset(text: string, offset: number): number {
 }
 
 async function codeTool(args: Record<string, unknown>, rt: SurfaceRuntime): Promise<Outcome> {
-  const ops = (Array.isArray(args.ops) ? args.ops : []) as CodeOp[]
+  const rawOps = (Array.isArray(args.ops) ? args.ops : []) as CodeOp[]
+  const ops = rawOps.map(op => ({
+    ...op,
+    content: typeof op.content === 'string' ? normalizeEol(op.content) : op.content,
+    find: typeof op.find === 'string' ? normalizeEol(op.find) : op.find,
+    replace: typeof op.replace === 'string' ? normalizeEol(op.replace) : op.replace,
+  }))
   if (!ops.length) return fail('iot_code cần danh sách ops.')
   if (ops.length > 12) return fail('Mỗi lần gọi iot_code tối đa 12 thao tác.')
 
   let h = getHandles!()
 
   // kiểm tra trước toàn bộ lô trên bản sao
-  const virtual: Record<string, string> = { ...h.files() }
+  const virtual: Record<string, string> = Object.fromEntries(
+    Object.entries(h.files()).map(([k, v]) => [k, normalizeEol(v)]),
+  )
   const errors: string[] = []
   let destructive: string[] = []
   ops.forEach((op, i) => {
@@ -918,7 +940,9 @@ async function codeTool(args: Record<string, unknown>, rt: SurfaceRuntime): Prom
 
   h.showLab()
   h.ensurePanes()
-  await nextFrames(3)
+  await nextFrames(4)
+  fitCanvas()
+  await nextFrames(2)
   h = getHandles!()
   takeRestorePoint(h)
   showCursor()
@@ -931,7 +955,7 @@ async function codeTool(args: Record<string, unknown>, rt: SurfaceRuntime): Prom
     if (!(await checkUserInterruption(rt))) { notes.push('(dừng vì người dùng tự thao tác)'); break }
     h = getHandles!()
     const file = (op.file ?? 'sketch.ino').trim() || 'sketch.ino'
-    setCursorLabel(`${file}`)
+    setCursorLabel(`Gõ code: ${file}`)
 
     if (op.op === 'set_libs') {
       h.setLibs(op.libs ?? '')
@@ -947,10 +971,10 @@ async function codeTool(args: Record<string, unknown>, rt: SurfaceRuntime): Prom
       if (h.files()[file] == null) {
         const err = h.createFile(file)
         if (err) { notes.push(`✕ ${err}`); break }
-        await nextFrames(3)
+        await nextFrames(4)
       }
       const ready = await openInEditor(file)
-      const before = getHandles!().files()[file] ?? ''
+      const before = normalizeEol(getHandles!().files()[file] ?? '')
       let next = before
       if (op.op === 'write_file') next = op.content ?? ''
       else if (op.op === 'append') next = before + (before && !before.endsWith('\n') ? '\n' : '') + (op.content ?? '')

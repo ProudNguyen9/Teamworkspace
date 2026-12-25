@@ -99,7 +99,8 @@ public sealed partial class SimManager(DockerCli docker, IHubContext<IotSimHub> 
 
     private static readonly Regex SpecRe = new(@"^[a-zA-Z0-9._:;\-]{0,240}$", RegexOptions.Compiled);
     private static readonly Regex FileNameRe = new(@"^[\w.\-]{1,64}$", RegexOptions.Compiled);
-    private static readonly Regex LibRe = new(@"^[\w .\-@]{1,200}$", RegexOptions.Compiled);
+    // Allow comma-separated Arduino library specs ("Adafruit GFX Library,Adafruit SSD1306@2.5.13") while blocking shell metacharacters.
+    private static readonly Regex LibRe = new(@"^[\w .,\-@+]{1,300}$", RegexOptions.Compiled);
     private static readonly Regex FqbnRe = new(@"^[\w:.\-]{1,80}$", RegexOptions.Compiled);
 
     public SimSession? Get(Guid id) => _sessions.TryGetValue(id, out var s) ? s : null;
@@ -122,8 +123,12 @@ public sealed partial class SimManager(DockerCli docker, IHubContext<IotSimHub> 
         if (!FqbnRe.IsMatch(fqbn))
             throw ApiException.BadRequest("FQBN board không hợp lệ.");
         var avr = !fqbn.StartsWith("esp32:", StringComparison.Ordinal);
-        if (libs is { Length: > 0 } && !LibRe.IsMatch(libs))
-            throw ApiException.BadRequest("Danh sách thư viện không hợp lệ.");
+        if (libs is { Length: > 0 })
+        {
+            libs = string.Join(",", libs.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+            if (libs.Length > 0 && !LibRe.IsMatch(libs))
+                throw ApiException.BadRequest("Danh sách thư viện không hợp lệ.");
+        }
         ValidateSpec(spec);
 
         var fileSet = NormalizeFiles(sketchSource, files);

@@ -21,6 +21,7 @@ export interface ExecRuntime {
   startStep: (id: string, toolName: string, label: string) => void
   updateStep: (id: string, patch: { status?: StepStatus; detail?: string }) => void
   requestConsent: SurfaceRuntime['requestConsent']
+  withApprovedBatch: SurfaceRuntime['withApprovedBatch']
   /** đang chờ người dùng trả lời hộp xác nhận */
   isPaused: () => boolean
   /** lấy (và xóa) kết quả gần nhất của cổng HTTP: request ghi bị chặn hoặc người dùng từ chối */
@@ -42,6 +43,9 @@ const TOOL_LABEL: Record<string, string> = {
   iot_code: 'Viết code',
   iot_sim: 'Điều khiển mô phỏng',
   iot_interact: 'Tác động linh kiện',
+  tw_read_project_context: 'Đọc thông tin dự án',
+  tw_commit_plan: 'Gắn kế hoạch vào dự án',
+  tw_schedule_meeting: 'Đặt lịch họp dự án',
 }
 
 type Outcome = { success: boolean; output: string; summary: string; status?: StepStatus }
@@ -424,6 +428,7 @@ export async function executeClientToolCalls(calls: AiClientToolCall[], rt: Exec
           signal: rt.signal,
           step: rt.step,
           requestConsent: rt.requestConsent,
+          withApprovedBatch: rt.withApprovedBatch,
           log: detail => rt.updateStep(logId, { detail }),
         })
         const gate = rt.consumeGateOutcome()
@@ -463,6 +468,6 @@ export async function executeClientToolCalls(calls: AiClientToolCall[], rt: Exec
 
   setCursorHolding(false)
   highlightRect(null)
-  setCursorLabel('Cú đang xem kết quả để làm tiếp…')
+  setCursorLabel('Cú đang suy nghĩ bước tiếp theo…')
   return results
 }
