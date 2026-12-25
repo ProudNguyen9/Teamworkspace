@@ -1,6 +1,11 @@
+using System.Runtime.CompilerServices;
 using System.Security.Claims;
+using System.Threading.Channels;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
+using TeamWorkspace.Modules.Work;
+using TeamWorkspace.SharedKernel;
 
 namespace TeamWorkspace.Modules.IotLab;
 
@@ -17,11 +22,42 @@ public sealed class IotSimHub(SimManager sim) : Hub
         if (s is null || s.OwnerId != UserId) return false;
         await Groups.AddToGroupAsync(Context.ConnectionId, "sim-" + sid);
         await Clients.Caller.SendAsync("event", "status", new { s = s.Status, msg = s.Error });
+        // vào lại giữa phiên (F5, mở tab khác) → trả đủ mức chân đứng yên và PWM, không phải chờ chân đổi mức
+        foreach (var (kind, payload) in s.Snapshot.Replay())
+            await Clients.Caller.SendAsync("event", kind, payload);
         return true;
     }
 
     public Task LeaveSession(string sessionId) =>
         Groups.RemoveFromGroupAsync(Context.ConnectionId, "sim-" + sessionId);
+
+    public async IAsyncEnumerable<BlynkFrame> WatchBlynk(Guid sessionId, Guid projectId, Dictionary<int, int> inputs,
+        ChannelReader<Dictionary<int, double>> samples, [FromServices] BlynkBridge bridge,
+        [FromServices] TwDbContext db, [EnumeratorCancellation] CancellationToken ct)
+    {
+        var s = sim.Get(sessionId);
+        if (s is null || s.OwnerId != UserId || s.ProjectId != projectId || s.Status != "running")
+            throw new HubException("Cần một phiên mô phỏng đang chạy của bạn.");
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct, Context.ConnectionAborted, s.Cts.Token);
+        try
+        {
+            await ProjectAccess.RequireWriteAsync(db, s.WorkspaceSlug, s.ProjectId, s.OwnerId, stop.Token);
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { yield break; }
+        catch (ApiException) { throw new HubException("Bạn không có quyền điều khiển mạch của đồ án này."); }
+
+        // Dừng mô phỏng hủy token của phiên, không phải token của SignalR. Kết thúc stream bình thường.
+        await using var frames = bridge.RunAsync(s, inputs, samples, stop.Token).GetAsyncEnumerator();
+        while (!stop.IsCancellationRequested)
+        {
+            try
+            {
+                if (!await frames.MoveNextAsync()) break;
+            }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { break; }
+            yield return frames.Current;
+        }
+    }
 
     /// <summary>Inject mức chân GPIO (nút bấm/keypad/cảm biến số). level=null → trả về pull-up.</summary>
     public async Task SetPin(string sessionId, int pin, int? level)

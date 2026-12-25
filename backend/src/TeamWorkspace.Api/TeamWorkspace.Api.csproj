@@ -20,6 +20,7 @@
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
+    <UserSecretsId>DNTU.TeamWorkspace.Api</UserSecretsId>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UserSecretsId>503a813a-9102-4343-954f-afeb2f894d84</UserSecretsId>

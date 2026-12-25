@@ -81,6 +81,13 @@ public sealed partial class IotLabModule
         });
 
         // ---------- phiên mô phỏng ----------
+        g.MapGet("/blynk", async (string slug, Guid pid, ICurrentUser me, TwDbContext db, BlynkBridge bridge, CancellationToken ct) =>
+        {
+            var (_, p, _, _) = await ProjectAccess.RequireWriteAsync(db, slug, pid, me.RequiredUserId, ct);
+            if (p.Kind != ProjectKind.Iot) throw ApiException.BadRequest("Project này không phải loại IoT.");
+            return TypedResults.Ok(bridge.Describe(pid));
+        });
+
         g.MapPost("/sim", async (string slug, Guid pid, SimStartRequest? r, HttpRequest request, ICurrentUser me, TwDbContext db, SimManager sim, IRealtimePusher rt, CancellationToken ct) =>
         {
             var (_, p, _, _) = await ProjectAccess.RequireWriteAsync(db, slug, pid, me.RequiredUserId, ct);

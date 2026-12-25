@@ -87,6 +87,7 @@ export function buildSimSpec(doc: CircuitDoc, nets: Map<string, Net>): SimSpecOu
   const gpsParts: SimSpecOut['gpsParts'] = []
   const btParts: SimSpecOut['btParts'] = []
   const warnings: string[] = []
+  const i2cSeen = new Set<string>()
   let devinIdx = 0
   let wsIdx = 0, tmIdx = 0, hxIdx = 0
 
@@ -100,6 +101,9 @@ export function buildSimSpec(doc: CircuitDoc, nets: Map<string, Net>): SimSpecOu
         continue
       }
       const bus = i2cBusOf(nets, p.id, 'SDA')
+      const addrKey = `${bus}:${i2cDef.addr(p.props)}`
+      if (i2cSeen.has(addrKey)) warnings.push(`${partDef(p).name} (${p.id}) trùng địa chỉ I2C 0x${i2cDef.addr(p.props).toString(16)} với thiết bị khác trên cùng bus — ngoài đời sẽ xung đột.`)
+      i2cSeen.add(addrKey)
       const idx = i2c[bus].length
       i2c[bus].push(`${i2cDef.dev}:${i2cDef.addr(p.props)}`)
       const kind = DEV_KIND[i2cDef.dev]

@@ -9,11 +9,14 @@
     "lint": "oxlint",
     "preview": "vite preview",
     "gen:api": "orval --config orval.config.ts",
-    "check:api": "node scripts/check-api-usage.cjs"
+    "test:iot:blynk": "esbuild scripts/iot-blynk.test.ts --bundle --platform=node --format=esm --outfile=.tmp/iot-blynk.test.mjs --log-level=error && node --test .tmp/iot-blynk.test.mjs",
+    "check:api": "node scripts/check-api-usage.cjs",
+    "test:iot": "esbuild scripts/iot-sim.test.ts --bundle --platform=node --format=esm --outfile=.tmp/iot-sim.test.mjs --log-level=error && node .tmp/iot-sim.test.mjs && esbuild scripts/iot-devs.test.ts --bundle --platform=node --format=esm --outfile=.tmp/iot-devs.test.mjs --log-level=error && node .tmp/iot-devs.test.mjs && esbuild scripts/iot-sensors.test.ts --bundle --platform=node --format=esm --outfile=.tmp/iot-sensors.test.mjs --log-level=error && node .tmp/iot-sensors.test.mjs && esbuild scripts/iot-devs2.test.ts --bundle --platform=node --format=esm --outfile=.tmp/iot-devs2.test.mjs --log-level=error && node .tmp/iot-devs2.test.mjs"
   },
   "dependencies": {
     "@casl/ability": "^7.1.4",
     "@microsoft/signalr": "^8.0.29",
+    "@react-three/fiber": "^9.8.2",
     "@tanstack/react-query": "^5.108.4",
     "@wokwi/elements": "^1.9.2",
     "avr8js": "^0.21.1",
@@ -30,6 +33,7 @@
     "react-dom": "^19.3.1",
     "react-grid-layout": "^2.4.0",
     "react-router-dom": "^7.18.7",
+    "three": "^0.188.0",
     "y-quill": "1.0.0",
     "yjs": "13.6.32",
     "zustand": "^5.1.0"
@@ -39,6 +43,7 @@
     "@types/node": "^26.6.6",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.188.0",
     "@types/w3c-web-serial": "^1.0.7",
     "@vitejs/plugin-react": "^6.3.0",
     "orval": "^7.13.2",
