@@ -183,3 +183,36 @@ Môi trường test: API bản mới chạy trên `:5216` (build ra `D:\temp\api
 - T4 Dừng → chạy lại → F5 → session re-attach, "QEMU đang chạy" giữ nguyên.
 - T5 chấm Lab 3 → ban đầu 2/3 (check `saw1` GPIO18 ECHO không thể đạt vì input-side không phát pin event) → đổi check sang serial `echo µs` → **3/3**.
 - T6 POST /sim khi session đang chạy → 200, không leak (thay session cũ).
+
+---
+
+# Giai đoạn 5 — Mô hình 3D để gắn mạch
+
+## Đã xong (mô hình nằm trong `circuitJson.model`)
+- Khung "Mô hình 3D" cạnh khung mạch (Mạch · Mô hình 3D · Cả hai, `Alt+M`), mã ở `frontend/src/pages/iot/model3d/`.
+- 299 vật dụng tự lắp trong 14 nhóm (có thêm bếp, văn phòng, chăn nuôi, nhà xưởng, y tế; danh mục ở `catalog.ts`, `catalogMore.ts`, hình ở `moreHome/moreCity/moreTech.tsx`), vật liệu có vân và độ nhám sinh bằng mã (gạch, ngói, gỗ, cỏ, kính...), không dùng ảnh ngoài; linh kiện của mạch dán được lên tường, mái, cột.
+- Thư viện mẫu: 18 mẫu (thêm bếp, lớp học, văn phòng, nhà kho, trang trại, phòng bệnh, sân chơi, nhà ga, công trường, trung tâm đô thị) và 13 bài lab, có ảnh xem trước, tìm kiếm, lọc nhóm.
+- Chế độ Vận hành: vật thể và môi trường tạo số đo cho cảm biến; servo, relay, bơm, đèn làm mô hình chuyển động.
+- Lab 19 (bãi giữ xe), Lab 20 (bồn nước), Lab 21 (nhà thông minh). Trang share xem được mô hình.
+- Lab 19, 20, 21 đã biên dịch và chạy thật trên QEMU, cơ cấu trên mô hình đáp ứng đúng.
+- Sửa bộ giả lập ADC (`iotlab-periph.patch`): đọc nhiều kênh liên tiếp không còn trả giá trị của kênh trước. Cần build lại image `dntu/iot-sim`.
+- Quạt/bơm qua relay hở nay hiện tắt (`partIO.loadPower`).
+- Dựng ảnh như chụp (`studio.ts`): thao tác thì vẽ nhanh, đứng yên thì phơi sáng dần; có bóng mềm, ánh hắt, cảnh đêm.
+- Ghép mảnh: kéo gần dưới 0,7 cm thì hút khít mép, `Ctrl+J` dính mọi mảnh đang chạm thành một khối.
+- Khói và khí ga (`air.ts`): lưới khí 3D theo tường, mái, cửa thật; khói nổi lên trần, ga đọng sàn, chỉ thoát qua khe hở hoặc quạt hút. MQ đo nồng độ đúng tại chỗ gắn.
+- Vận hành: xe và người tự đi, dừng đèn đỏ, tránh nhau; kiện hàng chạy trên băng chuyền; béc phun và mưa dập được lửa; còi có tiếng. Mục "Tạo tình huống" châm lửa, xả ga; nút nhấc mái chỉ để nhìn, khói vẫn bị mái chặn.
+- Lab 22–31 (`modelScenarios.ts`): báo cháy và rò ga, tưới tự động, đèn công viên, thùng rác, ngã tư, chống trộm, phòng ngủ, băng chuyền, chống ngập, chữa cháy.
+- 13 bài lab 3D đã chạy firmware thật trên QEMU với thao tác tự động, đạt 38/38 tiêu chí chấm. Riêng Lab 22 đã chạy và chấm trong giao diện.
+- Sửa bộ giả lập: `INPUT_PULLUP` trên các chân RTC (0, 2, 4, 12–15, 25–27, 32, 33) trước đây đọc ra 0. Cần build lại image `dntu/iot-sim`.
+- Đèn LED nối qua điện trở nay sáng mờ theo PWM (`partIO.gpioVia`).
+- Mặt cắt (`Section.tsx`): cắt mặt bằng, cắt trước, cắt bên, có thanh trượt; mặt bị cắt tô đặc, nửa đã bỏ không đổ bóng. Bấm đúp vào chỗ nào thì đứng vào chỗ đó.
+- Đi trong nhà (`Walker.tsx`, `walk.ts`, `WalkHud.tsx`): góc nhìn thứ nhất, va chạm với tường, cửa, đồ đạc; người chơi là vật thật nên PIR, siêu âm và xe đều phản ứng. WASD, Shift, E cầm/đặt, F kéo dây, R xoay, Q bỏ; có nút cho màn cảm ứng.
+- Hộp điều khiển (`hub.ts`, vật `iot-hub`): "Gom mạch vào hộp" đưa board, relay, nguồn vào một hộp dời được khắp nhà; dây ra từng cảm biến tự đi men tường, tránh ô cửa (`Cables.tsx`). Đấu dây trong nhà ghi thẳng vào mạch.
+- Lab 32 (`modelHome.ts`) và mẫu "Nhà nhiều phòng": đã chạy firmware trên QEMU, cửa/PIR, quạt, báo ga, bơm tưới, mái hiên, đèn đáp ứng đúng.
+- Tải lại trang giữa phiên: server phát lại mức chân, PWM, màn hình mới nhất (`PinSnapshot`, có unit test).
+
+## Giới hạn
+- Tải lại trang giữa phiên thì mất nội dung Serial cũ và phải nạp lại bài lab mới chấm được.
+- Khói, ga, cháy là mô phỏng thời gian thực để học, không dùng để tính an toàn cháy nổ.
+- Board AVR chưa mô phỏng cảm biến siêu âm.
+- Máy có phần mềm diệt virus chặn HTTPS (ví dụ Avast): `docker build` lỗi chứng chỉ; tạo image nền có sẵn chứng chỉ gốc rồi thêm `--build-context debian:bookworm-slim=docker-image://<image-nền>`.

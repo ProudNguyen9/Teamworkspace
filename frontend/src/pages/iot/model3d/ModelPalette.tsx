@@ -1,0 +1,39 @@
+// Thư viện mô hình ở cột trái: vật dụng, linh kiện của mạch chưa gắn, bộ tự lưu.
+import { useMemo, useState } from 'react'
+import { Plus, Search, Trash2 } from 'lucide-react'
+import { toast } from '../../../components/ui'
+import { partDef, type CircuitDoc } from '../iotModel'
+import { CATS, fold, MODEL_DEFS } from './catalog'
+import { MAX_ITEMS, type ModelDoc } from './modelDoc'
+import { mountPart, newItem, placeKit, placeNew } from './modelOps'
+import { Thumb, ThumbMaker } from './thumbs'
+
+const ALL = Object.values(MODEL_DEFS).map(d => ({ d, key: fold(`${d.name} ${d.kw ?? ''} ${d.cat}`) }))
+export function ModelPalette({ circuit, onModel, onSel }: { circuit: CircuitDoc; onModel: (m: ModelDoc) => void; onSel: (ids: string[]) => void }) {
+  const [q, setQ] = useState(''), [cat, setCat] = useState('')
+  const model = circuit.model
+  const hit = useMemo(() => { const w = fold(q.trim()).split(/\s+/).filter(Boolean); return ALL.filter(x => (!cat || x.d.cat === cat) && w.every(k => x.key.includes(k))).map(x => x.d) }, [q, cat])
+  const put = (r: ReturnType<typeof placeNew>) => { if (!r) { toast.err(`Mô hình tối đa ${MAX_ITEMS} vật.`); return } onModel(r.model); onSel(r.ids) }
+  const mounted = new Set(model?.items.map(i => i.part)), loose = circuit.parts.filter(p => !mounted.has(p.id))
+  const H = 'px-1 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wide text-3'
+  return (
+    <div>
+      <ThumbMaker />
+      <label className="relative block"><Search size={13} className="absolute left-2 top-1/2 -translate-y-1/2 text-3" />
+        <input className="input input-sm w-full pl-7 text-[12px]" placeholder="Tìm: mái, xe, cây…" aria-label="Tìm vật dụng" value={q} onChange={e => setQ(e.target.value)} /></label>
+      <select className="input input-sm mt-1.5 w-full text-[12px]" value={cat} onChange={e => setCat(e.target.value)} aria-label="Nhóm vật dụng"><option value="">Tất cả nhóm</option>{CATS.map(c => <option key={c}>{c}</option>)}</select>
+      {!q && !cat && !!loose.length && <><div className={H}>Linh kiện chưa gắn</div>
+        <div className="space-y-1">{loose.map(p => <button key={p.id} type="button" title="Gắn lên mô hình" onClick={() => { const r = mountPart(model, p); if (r) put(r) }}
+          className="flex w-full items-center gap-1.5 rounded-md border border-dashed border-app px-2 py-1.5 text-left text-[12px] text-1 hover:border-dntu-400 hover:bg-dntu-50 dark:hover:bg-dntu-950"><Plus size={12} className="shrink-0 text-3" /><span className="truncate">{partDef(p).name}</span></button>)}</div></>}
+      {!q && !cat && !!model?.kits?.length && <><div className={H}>Bộ của nhóm</div>
+        <div className="space-y-1">{model.kits.map(k => <div key={k.id} className="group flex items-center rounded-md border border-app hover:border-dntu-400">
+          <button type="button" className="min-w-0 flex-1 truncate px-2 py-1.5 text-left text-[12px] text-1" title={`${k.name} (${k.items.length} vật)`} onClick={() => put(placeKit(model, k.items))}>{k.name}</button>
+          <button type="button" className="px-1.5 text-3 opacity-0 hover:text-dntu-600 focus:opacity-100 group-hover:opacity-100" aria-label={`Xoá bộ ${k.name}`} title="Xoá bộ này" onClick={() => onModel({ ...model, kits: model.kits!.filter(x => x.id !== k.id) })}><Trash2 size={12} /></button></div>)}</div></>}
+      {CATS.map(c => { const list = hit.filter(d => d.cat === c); return list.length ? <section key={c}><div className={H}>{c}</div>
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(66px,1fr))] gap-1">{list.map(d => <button key={d.type} type="button" title={`${d.name} · ${d.size.join(' × ')} cm`} onClick={() => { const i = newItem(d.type); if (i) put(placeNew(model, [i])) }}
+          className="rounded-md border border-app bg-surface p-1 text-center hover:border-dntu-400 hover:bg-dntu-50 dark:hover:bg-dntu-950"><Thumb type={d.type} /><span className="line-clamp-2 text-[10.5px] leading-tight text-2">{d.name}</span></button>)}</div></section> : null })}
+      {!hit.length && <p className="px-1 py-6 text-center text-[12px] text-3">Không có vật nào khớp “{q}”. Dùng nhóm “Vật liệu tự cắt” để tự dựng.</p>}
+    </div>
+  )
+}
+export default ModelPalette

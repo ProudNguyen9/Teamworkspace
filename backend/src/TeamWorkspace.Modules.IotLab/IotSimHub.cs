@@ -17,6 +17,9 @@ public sealed class IotSimHub(SimManager sim) : Hub
         if (s is null || s.OwnerId != UserId) return false;
         await Groups.AddToGroupAsync(Context.ConnectionId, "sim-" + sid);
         await Clients.Caller.SendAsync("event", "status", new { s = s.Status, msg = s.Error });
+        // vào lại giữa phiên (F5, mở tab khác) → trả đủ mức chân đứng yên và PWM, không phải chờ chân đổi mức
+        foreach (var (kind, payload) in s.Snapshot.Replay())
+            await Clients.Caller.SendAsync("event", kind, payload);
         return true;
     }
 

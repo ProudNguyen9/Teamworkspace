@@ -1,9 +1,10 @@
 // Canvas mạch SVG: vẽ ESP32 + linh kiện + dây nối, tương tác nối dây/kéo/nhấn nút.
+import { analogCommand, loadPower, netLevelOf } from './partIO'
 import { useEffect, useMemo, useRef, useState, type PointerEvent, type MouseEvent, type ReactNode } from 'react'
 import { Minus, Plus, Scan } from 'lucide-react'
 import { cx } from '../../lib/utils'
 import {
-  buildNets, boardGpioFor, netOf, newId, partDef, pinPos, WIRE_COLORS, adcChannelOf,
+  buildNets, boardGpioFor, netOf, newId, partDef, pinPos, WIRE_COLORS,
   ANALOG_FEEDS, I2C_SENSOR_ADDR, I2C_FEEDS,
   type CircuitDoc, type CircuitPart, type CircuitPin, type CircuitWire, type PinDef,
 } from './iotModel'
@@ -150,16 +151,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
 
   /** Mức logic của net: HIGH nếu có GPIO board = 1, LOW nếu GPIO = 0, GND/VCC theo vai trò.
    *  Fallback sang áp giải được từ mô phỏng điện (ví dụ ngõ ra 74HC595/L293D). */
-  function netLevel(ref: CircuitPin): 0 | 1 | null {
-    const net = netOf(nets, ref)
-    if (!net) return null
-    if (net.gnd) return 0
-    if (net.gpios.length) return pinStates[net.gpios[0]] === 1 ? 1 : 0
-    if (net.vcc) return 1
-    const v = elec?.netV.get(net.key)
-    if (v != null) return v >= 1.8 ? 1 : v <= 0.5 ? 0 : null
-    return null
-  }
+  const netLevel = (ref: CircuitPin) => netLevelOf({ nets, pinStates, elec }, ref)
 
   /** Áp trên net chứa chân này (V) — phục vụ multimeter/hiển thị. */
   const netVolt = (ref: CircuitPin): number | null => {
@@ -1084,17 +1076,8 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
   }
   /** Inject mV vào kênh ADC của GPIO mà chân ref nối vào. */
   function setAnalog(ref: CircuitPin, mv: number) {
-    const g = boardGpioFor(nets, ref)
-    if (g == null) return
-    // Board AVR: A0-A5 = gpio 14-19 → kênh ADC 0-5 trực tiếp.
-    const net = netOf(nets, ref)
-    const avrBoard = net?.pins.some(q => {
-      const t = doc.parts.find(p => p.id === q.part)?.type
-      return t === 'arduino-uno' || t === 'arduino-nano'
-    })
-    if (avrBoard && g >= 14 && g <= 19) { onPinCommand?.(`adc 0 ${g - 14} ${Math.round(mv)}`); return }
-    const ch = adcChannelOf(g)
-    if (ch) onPinCommand?.(`adc ${ch.unit} ${ch.ch} ${Math.round(mv)}`)
+    const c = analogCommand(doc, nets, ref, mv)
+    if (c) onPinCommand?.(c)
   }
   /** PWM trên GPIO mà chân ref nối vào (route+pwm events). */
   function pwmOf(ref: CircuitPin) {
@@ -1877,12 +1860,8 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
   const lv = (part: CircuitPart, pinId: string) => netLevel({ part: part.id, pin: pinId })
   /** PWM trên net của chân pinId. */
   const pwmOfPin = (part: CircuitPart, pinId: string) => pwmOf({ part: part.id, pin: pinId })
-  /** Công suất cấp: netLevel ở chân '+' (hoặc pwm trên nó). */
-  const powered = (part: CircuitPart, pinId = '+') => {
-    const pw = pwmOfPin(part, pinId)
-    if (pw && pw.duty > 0.02) return pw.duty
-    return lv(part, pinId) === 1 ? 1 : 0
-  }
+  /** Công suất cấp cho tải: áp thật giữa '+' và '−' (relay hở thì tải tắt). */
+  const powered = (part: CircuitPart) => loadPower({ nets, pinStates, pwm, elec, running }, part.id)
   /** PCB module nhỏ: bo xanh + lỗ vít 4 góc + silkscreen tên. */
   function modPcb(part: CircuitPart, inner: ReactNode, opt?: { label?: string; pcb?: 'blue' | 'red' | 'purple' | 'black' }) {
     const def = partDef(part)

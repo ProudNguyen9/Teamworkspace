@@ -1,18 +1,23 @@
 // Mô hình mạch IoT Lab: linh kiện, chân, dây nối, nets.
 // JSON circuit: { version, parts: [{id,type,x,y,props}], wires: [{id,a:{part,pin},b:{part,pin},color}] }
 import { applyWokwiDef } from './wokwiMap'
+import { normalizeModel, type ModelDoc } from './model3d/modelDoc'
 
 export interface CircuitPin { part: string; pin: string }
 export interface CircuitPart { id: string; type: string; x: number; y: number; props: Record<string, unknown> }
 export interface CircuitWire { id: string; a: CircuitPin; b: CircuitPin; color?: string; points?: { x: number; y: number }[] }
 /** Widget dashboard IoT: gauge (số), switch (publish on/off), chart (đồ thị), text (payload thô). */
 export interface DashWidget { id: string; type: 'gauge' | 'switch' | 'chart' | 'text'; topic: string; label: string; min?: number; max?: number }
-export interface CircuitDoc { version: number; parts: CircuitPart[]; wires: CircuitWire[]; dashboard?: DashWidget[] }
+export interface CircuitDoc { version: number; parts: CircuitPart[]; wires: CircuitWire[]; dashboard?: DashWidget[]; /** mô hình 3D gắn với mạch */ model?: ModelDoc }
 
 export function parseCircuit(json: string): CircuitDoc {
   try {
     const d = JSON.parse(json) as CircuitDoc
-    if (Array.isArray(d?.parts) && Array.isArray(d?.wires)) return (d.version ?? 1) < 2 ? { ...resolveOverlaps(d), version: 2 } : d
+    if (Array.isArray(d?.parts) && Array.isArray(d?.wires)) {
+      const { model: raw, ...rest } = d, model = normalizeModel(raw)
+      const doc: CircuitDoc = model ? { ...rest, model } : rest
+      return (doc.version ?? 1) < 2 ? { ...resolveOverlaps(doc), version: 2 } : doc
+    }
   } catch { /* ignore */ }
   return { version: 2, parts: [], wires: [] }
 }

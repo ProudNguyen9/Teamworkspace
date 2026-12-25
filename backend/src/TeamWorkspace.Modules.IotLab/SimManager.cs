@@ -37,6 +37,51 @@ public sealed class SimSession
     public DateTimeOffset CreatedAt { get; } = DateTimeOffset.UtcNow;
     public readonly SemaphoreSlim InjectLock = new(1, 1);
     public readonly SemaphoreSlim SerialLock = new(1, 1);
+    /// <summary>Trạng thái chân / PWM / màn hình mới nhất — phát lại khi trình duyệt tải lại trang giữa phiên.</summary>
+    public PinSnapshot Snapshot { get; } = new();
+}
+
+/// <summary>Giữ dòng mới nhất của từng chân, kênh PWM và thiết bị hiển thị trong một phiên.</summary>
+public sealed class PinSnapshot
+{
+    private readonly Dictionary<string, (int Order, string Kind, object Payload)> _last = [];
+
+    /// <summary>Ghi nhận một dòng từ pin socket; trả về sự kiện cần đẩy về trình duyệt, null nếu dòng không hợp lệ.</summary>
+    public (string Kind, object Payload)? Accept(string line)
+    {
+        var p = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (p.Length >= 3 && p[0] == "pin" && int.TryParse(p[1], out var n) && int.TryParse(p[2], out var v))
+            return Keep("pin:" + n, 1, "pin", new { p = n, v, ts = p.Length >= 4 && long.TryParse(p[3], out var ts) ? ts : (long?)null });
+        if (p.Length >= 6 && p[0] == "state")
+        {
+            // ảnh chụp toàn bộ mức ra → thay cho mọi mức chân đã nhớ trước đó
+            lock (_last) foreach (var k in _last.Keys.Where(k => k.StartsWith("pin:", StringComparison.Ordinal)).ToList()) _last.Remove(k);
+            return Keep("state", 0, "state", new { raw = line });
+        }
+        if (p.Length < 2) return null;
+        // Sự kiện ngoại vi: pwm/disp/lcd/mtx/mtxc/ipin/in/route/dht/ir/usonic/i2cset/rfid/neo...
+        object dev = new { raw = line };
+        return p[0] switch
+        {
+            "in" or "ipin" => Keep("pin:" + p[1], 1, "dev", dev),
+            "route" => Keep("route:" + p[1], 2, "dev", dev),
+            "pwm" or "disp" or "lcd" or "pcd" or "tft" or "epd" => Keep(p[0] + ":" + p[1], 3, "dev", dev),
+            "mtx" or "i2cset" when p.Length >= 3 => Keep($"{p[0]}:{p[1]}:{p[2]}", 3, "dev", dev),
+            _ => ("dev", dev),
+        };
+    }
+
+    /// <summary>Theo thứ tự trình duyệt cần: mức tổng, từng chân, đường PWM, rồi giá trị PWM và màn hình.</summary>
+    public IReadOnlyList<(string Kind, object Payload)> Replay()
+    {
+        lock (_last) return _last.Values.OrderBy(x => x.Order).Select(x => (x.Kind, x.Payload)).ToList();
+    }
+
+    private (string, object) Keep(string key, int order, string kind, object payload)
+    {
+        lock (_last) _last[key] = (order, kind, payload);
+        return (kind, payload);
+    }
 }
 
 /// <summary>Cấu hình slave QEMU do frontend suy ra từ sơ đồ mạch.</summary>
@@ -300,14 +345,7 @@ public sealed partial class SimManager(DockerCli docker, IHubContext<IotSimHub> 
             var reader = new StreamReader(s.PinTcp!.GetStream(), Encoding.ASCII);
             while (await reader.ReadLineAsync(ct) is { } line)
             {
-                var p = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                if (p.Length >= 3 && p[0] == "pin" && int.TryParse(p[1], out var n) && int.TryParse(p[2], out var v))
-                    await Push(s, "pin", new { p = n, v, ts = p.Length >= 4 && long.TryParse(p[3], out var ts) ? ts : (long?)null });
-                else if (p.Length >= 6 && p[0] == "state")
-                    await Push(s, "state", new { raw = line });
-                else if (p.Length >= 2)
-                    // Sự kiện ngoại vi: pwm/disp/lcd/mtx/mtxc/ipin/in/route/dht/ir/usonic/i2cset/rfid/neo...
-                    await Push(s, "dev", new { raw = line });
+                if (s.Snapshot.Accept(line) is { } e) await Push(s, e.Kind, e.Payload);
             }
         }
         catch { }

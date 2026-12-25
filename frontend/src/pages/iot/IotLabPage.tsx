@@ -1,5 +1,5 @@
 // Không gian thực hành IoT: editor sketch + mạch ảo + serial/pins qua QEMU thật.
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { Activity, BookOpen, Bug, Cable, ClipboardCheck, Download, FilePlus, Gauge, Globe, LayoutDashboard, Link2, Loader2, Maximize2, Minimize2, MoreVertical, Play, Plus, Radio, Redo2, Rss, Save, Share2, Square, TerminalSquare, Trash2, Undo2, Usb, Waves, X, ChevronDown, ChevronUp, Code2, Keyboard, PanelLeftClose, PanelRightClose } from 'lucide-react'
@@ -17,14 +17,27 @@ import { downloadFirmware, flashEsp32 } from './espFlash'
 import { ApiError, fetchFileBytes } from '../../lib/api'
 import { UnoRunner } from './unoRunner'
 import { buildAvrDevs, buildQemuDevs, type QemuDevs } from './avrDevs'
-import { boardGpioFor, buildNets, freeSpot, netOf, newId, parseCircuit, adcChannelOf, PART_DEFS, ANALOG_FEEDS, I2C_SENSOR_ADDR, I2C_FEEDS, type CircuitDoc, type CircuitPin, type DashWidget } from './iotModel'
+import { boardGpioFor, buildNets, freeSpot, netOf, newId, parseCircuit, adcChannelOf, PART_DEFS, ANALOG_FEEDS, I2C_SENSOR_ADDR, I2C_FEEDS, type CircuitDoc, type CircuitPart, type CircuitPin, type DashWidget } from './iotModel'
 import { solveCircuit } from './circuitSim'
 import { buildSimSpec, type SimSpecOut } from './simSpec'
 import { IOT_LABS } from './iotLabs'
 import { IotTasks } from './IotTasks'
+import { MODEL_LABS } from './modelLabs'
+import { PwmMeter, samePwm, sensorCommands, type PartEnv } from './partIO'
+import { pruneModel, type ModelDoc } from './model3d/modelDoc'
+import { mountPart } from './model3d/modelOps'
+import { useModelWorld, type Sensed } from './model3d/useModelWorld'
+import { newLive } from './model3d/world'
 import { PagesTab } from '../PagesTab'
 import { useAssistantRun } from '../../features/assistant/agent/run-store'
 import { registerIotAgentSurface, setIotPaletteNames, useIotAgentState, type IotLabHandles, type IotRestorePoint } from './agentBridge'
+
+// Three.js nặng → chỉ tải khi mở khung mô hình
+const ModelStudio = lazy(() => import('./model3d/ModelStudio'))
+const TemplateGallery = lazy(() => import('./model3d/TemplateGallery'))
+const ModelPalette = lazy(() => import('./model3d/ModelPalette'))
+const LABS = [...IOT_LABS, ...MODEL_LABS]
+type BenchView = 'circuit' | 'model' | 'both'
 
 type SimStatus = 'idle' | 'building' | 'running' | 'failed' | 'stopped'
 interface HeldKey { part: string; rowGpio: number; colGpio: number }
@@ -353,7 +366,18 @@ const SHORTCUTS: [string, string][] = [
   ['Alt + 2', 'Thu gọn/mở editor code'],
   ['Alt + 3', 'Thu gọn/mở khung mạch'],
   ['Alt + 4', 'Thu gọn/mở bảng terminal'],
+  ['Alt + M', 'Chuyển mạch / mô hình 3D'],
   ['Ctrl + Shift + F', 'Chế độ toàn trang'],
+]
+const MODEL_SHORTCUTS: [string, string][] = [
+  ['R', 'Xoay vật 90° (Shift: 15°)'],
+  ['T', 'Dựng đứng / đặt nằm'],
+  ['G', 'Hạ xuống vật bên dưới'],
+  ['PgUp / PgDn', 'Nâng / hạ 0,5 cm'],
+  ['H', 'Ẩn vật để nhìn bên trong'],
+  ['Ctrl + D', 'Nhân bản'],
+  ['Ctrl + G', 'Dán thành khối (Shift: tách)'],
+  ['F', 'Phóng tới vật đang chọn'],
 ]
 const TERMINAL_SHORTCUTS: [string, string][] = [
   ['Enter', 'Gửi chuỗi vào UART'],
@@ -502,6 +526,10 @@ export function IotLabPage() {
   const nets = useMemo(() => buildNets(circuit), [circuit])
   const netsRef = useRef(nets)
   netsRef.current = nets
+  const [bench, setBenchRaw] = useState<BenchView>(() => { const v = localStorage.getItem('tw.iot.bench'); return v === 'model' || v === 'both' ? v : 'circuit' })
+  const [palTab, setPalTab] = useState<'part' | 'model'>('part')
+  const [operate, setOperateRaw] = useState(false)
+  const [modelSel, setModelSel] = useState<string[]>([])
   const sr595Ref = useRef(sr595)
   sr595Ref.current = sr595
 
@@ -550,6 +578,60 @@ export function IotLabPage() {
     return solveCircuit(circuit, pinStates, extra)
   }, [status, circuit, pinStates, lat595, nets])
 
+  // ---- mô hình 3D: cùng đọc trạng thái mạch, và đẩy số đo của cảm biến ngược về firmware ----
+  const partEnv = useMemo<PartEnv>(() => ({ nets, pinStates, pwm, elec, running: status === 'running', parts: circuit.parts }), [nets, pinStates, pwm, elec, status, circuit.parts])
+  const { world, onPin } = useModelWorld({
+    circuit, env: partEnv, operate: operate && bench !== 'circuit',
+    ready: () => boardMode === 'sim' && (engine === 'avr' ? !!avrDevsRef.current : !!sidRef.current),
+    onSensed,
+  })
+  function onSensed(list: Sensed[]) {
+    const map = new Map(list.map(x => [x.part.id, x.props])), cur = circuitRef.current
+    const next = { ...cur, parts: cur.parts.map(q => map.has(q.id) ? { ...q, props: { ...q.props, ...map.get(q.id) } } : q) }
+    circuitRef.current = next
+    setCircuit(next)   // số đo tức thời: không tính là sửa mạch nên không đánh dấu chưa lưu
+    for (const q of next.parts) {
+      const v = map.get(q.id)
+      if (!v) continue
+      for (const c of sensorCommands(next, netsRef.current, q)) pinCommand(c)
+      const lv = q.type === 'pir' ? v.motion : q.type === 'ir-obstacle' ? v.on : null
+      const g = lv == null ? null : boardGpioFor(netsRef.current, { part: q.id, pin: 'OUT' })
+      if (g != null) injectPin(g, lv ? 1 : 0)
+    }
+  }
+  const autoEd = useRef(localStorage.getItem('tw.iot.autoEd') === '1')
+  function setBench(v: BenchView) {
+    setBenchRaw(v); localStorage.setItem('tw.iot.bench', v)
+    setPalTab(v === 'model' ? 'model' : 'part')
+    // khung 3D cần chỗ: tạm thu gọn code, quay lại mạch thì trả như cũ
+    const shrink = v === 'model' && !layout.edC, back = v !== 'model' && autoEd.current
+    if (v !== bench) { autoEd.current = shrink; localStorage.setItem('tw.iot.autoEd', shrink ? '1' : '0') }
+    setLayout(l => ({ ...l, circC: false, ...(shrink ? { edC: true } : back ? { edC: false } : {}) }))
+  }
+  function setOperate(v: boolean) {
+    setOperateRaw(v)
+    if (!v) world.reset()
+  }
+  // chạy mạch thì chuyển sang vận hành để thấy mô hình hoạt động ngay
+  useEffect(() => { if (status === 'running') setOperateRaw(true) }, [status])
+  useEffect(() => { if (bench === 'model') setPalTab('model') }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  const devOf = (part: CircuitPart, kind: string) => {
+    const t = (engine === 'avr' ? avrDevsRef.current?.devMap : specRef.current?.devMap)?.get(part.id)
+    return t?.kind === kind ? dev[`${kind}:${t.idx}`] : undefined
+  }
+  function onModel(m: ModelDoc) { commitCircuit({ ...circuitRef.current, model: m }) }
+  /** Bấm linh kiện ngay trên mô hình — cùng đường với bấm trên sơ đồ mạch. */
+  function onPartPress(part: CircuitPart, down: boolean, key?: string) {
+    if (part.type === 'rfid-card') { if (down) onRfidTap(part.id, String(part.props.uid ?? 'DEADBEEF')); return }
+    if (status !== 'running') { if (down) toast.err('Mạch chưa chạy — bấm “Biên dịch & chạy” trước.'); return }
+    if (key) {
+      const nc = part.type === 'keypad' ? 4 : 3, i = (nc === 4 ? '123A456B789C*0#D' : '123456789*0#').indexOf(key)
+      onKeypad({ part: part.id, row: `R${Math.floor(i / nc) + 1}`, col: `C${i % nc + 1}` }, down); return
+    }
+    const g = boardGpioFor(nets, { part: part.id, pin: part.type === 'touch' ? 'OUT' : '1' })
+    if (g != null) injectPin(g, part.type === 'touch' ? (down ? 1 : 0) : down ? 0 : null)
+  }
+
   // ---------- tải tài liệu IoT ----------
   const { data: doc, isLoading } = useQuery({
     queryKey: ['iot-doc', slug, pid],
@@ -575,6 +657,8 @@ export function IotLabPage() {
   useEffect(() => { dirtyRef.current = dirty }, [dirty])
 
   // phím tắt toàn lab (kiểu IDE): lưu / chạy / dừng / thu gọn khung / terminal
+  const benchRef = useRef(() => {})
+  benchRef.current = () => setBench(bench === 'circuit' ? 'model' : bench === 'model' ? 'both' : 'circuit')
   const actRef = useRef({ save: () => {}, run: () => {}, stop: () => {}, running: false, busy: false })
   actRef.current = { save: () => void save(), run: () => void run(), stop: () => void stop(), running: status === 'running' || status === 'building', busy }
   useEffect(() => {
@@ -590,6 +674,7 @@ export function IotLabPage() {
         const pane = ({ Digit1: 'palC', Digit2: 'edC', Digit3: 'circC', Digit4: 'botC' } as const)[e.code as 'Digit1']
         if (pane) { e.preventDefault(); togglePane(pane); return }
       }
+      if (e.altKey && !mod && !e.shiftKey && e.code === 'KeyM') { e.preventDefault(); benchRef.current(); return }
       if (mod && !e.shiftKey && !e.altKey && k === 'j') { e.preventDefault(); togglePane('botC'); return }
       if (mod && !e.altKey && e.key === '`') { e.preventDefault(); focusTerminal(); return }
       if (mod && e.shiftKey && !e.altKey && k === 'f') { e.preventDefault(); setFull(!full) }
@@ -915,6 +1000,7 @@ export function IotLabPage() {
         unoRef.current = u
         u.onPin = (g, v) => {
           const prev = pinsRef.current[g]
+          onPin(g, v)
           setPinStates(m => { const nx = { ...m, [g]: v }; pinsRef.current = nx; return nx })
           if (prev !== v) setTraces(t => [...t.slice(-2999), { t: performance.now(), gpio: g, v }])
         }
@@ -924,7 +1010,8 @@ export function IotLabPage() {
         const emit = (key: string, value: unknown) => setDev(d => ({ ...d, [key]: value }))
         const devs = buildAvrDevs(circuitRef.current, netsRef.current, u, emit,
           id => circuitRef.current.parts.find(q => q.id === id)?.props ?? {})
-        u.attachDevs({ onEdge: devs.onEdge, spiByte: devs.spiByte, twiHandler: devs.twiHandler })
+        const meter = new PwmMeter(16e6)   // Uno không báo PWM như QEMU → đo từ cạnh xung
+        u.attachDevs({ onEdge: (g: number, v: number, c: number) => { meter.edge(g, v, c); devs.onEdge(g, v, c) }, spiByte: devs.spiByte, twiHandler: devs.twiHandler })
         avrDevsRef.current = devs
         if (devs.warnings.length) setSerial(s => s + devs.warnings.map(w => `[avr] ${w}\n`).join(''))
         // Nạp sẵn thanh ghi I2C theo props (tương đương i2cset phía QEMU)
@@ -933,7 +1020,7 @@ export function IotLabPage() {
           const rf = t?.kind === 'i2c' ? devs.regfile.get(t.idx) : null
           if (feed && rf) for (const [reg, val] of feed(p.props)) rf.set(reg, val)
         }
-        const iv = setInterval(() => devs.flush(), 200)
+        const iv = setInterval(() => { devs.flush(); const m = meter.read(u.cycles); setPwm(o => samePwm(o, m) ? o : m) }, 200)
         devs.flushTimer = iv
         setSerial(s => s + '[avr8js] Uno đang chạy trong trình duyệt.\n')
       } catch (e) {
@@ -1025,6 +1112,17 @@ export function IotLabPage() {
     setBusy(false)
   }
 
+  /** Lệnh ngoại vi → QEMU, hoặc ngoại vi JS khi chạy AVR: adc <unit> <ch> <mV>, i2cset <addr> <reg> <val>. */
+  function pinCommand(cmd: string) {
+    if (engine === 'avr') {
+      const f = cmd.trim().split(/\s+/)
+      if (f[0] === 'adc' && f.length >= 4) unoRef.current?.setAdcVolts(+f[2], +f[3] / 1000)
+      else if (f[0] === 'i2cset' && f.length >= 4)
+        avrDevsRef.current?.regfile.get(parseInt(f[1], 16))?.set(parseInt(f[2], 16), parseInt(f[3], 16))
+      return
+    }
+    if (sidRef.current) void sim.current.pinCommand(sidRef.current, cmd)
+  }
   function injectPin(gpio: number, level: number | null) {
     if (engine === 'avr') { unoRef.current?.setPin(gpio, level); return }
     if (sidRef.current) void sim.current.setPin(sidRef.current, gpio, level)
@@ -1036,6 +1134,8 @@ export function IotLabPage() {
     if (undoRef.current.length > 100) undoRef.current.shift()
     redoRef.current = []
     setCanUndo(true); setCanRedo(false)
+    // gỡ linh kiện khỏi mạch thì gỡ luôn trên mô hình
+    if (d.model) { const m = pruneModel(d.model, new Set(d.parts.map(q => q.id))); if (m !== d.model) d = { ...d, model: m } }
     circuitRef.current = d
     setCircuit(d); setDirty(true)
   }
@@ -1191,17 +1291,22 @@ export function IotLabPage() {
     }
   }
 
+  const [gallery, setGallery] = useState(false)
   const [labId, setLabId] = useState<string | null>(null)
   const [grade, setGrade] = useState<{ desc: string; pass: boolean }[] | null>(null)
 
   function loadLab(id: string) {
-    const lab = IOT_LABS.find(l => l.id === id)
+    const lab = LABS.find(l => l.id === id)
     if (!lab) return false
     setFiles({ 'sketch.ino': lab.sketch })
     setActiveFile('sketch.ino')
     setSketch(lab.sketch)
     setLibs(lab.libs ?? '')
-    commitCircuit(parseCircuit(lab.circuit))
+    const next = parseCircuit(lab.circuit), old = circuitRef.current.model
+    // lab không kèm mô hình thì giữ mô hình đang dựng; lab 3D thì mở luôn khung mô hình
+    commitCircuit(next.model || !old ? next : { ...next, model: old })
+    world.reset(); world.setEnv(newLive().env); setOperateRaw(false); setModelSel([])
+    if (next.model && bench === 'circuit') setBench('both')
     setLabId(id); setGrade(null)
     setDirty(true)
     toast.ok(`Đã nạp ${lab.name}.`)
@@ -1210,7 +1315,7 @@ export function IotLabPage() {
 
   /** Chấm bài: đánh giá checks của preset theo log serial / trace chân / MQTT. */
   function runGrade() {
-    const lab = IOT_LABS.find(l => l.id === labId)
+    const lab = LABS.find(l => l.id === labId)
     if (!lab?.checks?.length) { toast.err('Bài này không có tiêu chí chấm — nạp từ "Bài lab mẫu".'); return }
     const seen = (gpio: number, v: number) => pinStates[gpio] === v || traces.some(e => e.gpio === gpio && e.v === v)
     const res = lab.checks.map(c => {
@@ -1232,7 +1337,11 @@ export function IotLabPage() {
     const board = doc.parts.find(q => q.type === 'esp32-devkit' || q.type === 'arduino-uno' || q.type === 'arduino-nano')
     // đặt ngay bên phải board (hoặc góc trái nếu chưa có board), tự né linh kiện khác
     const at = freeSpot(doc, type, board ? board.x + PART_DEFS[board.type].w + 120 : 80, board ? board.y + 40 : 80)
-    commitCircuit({ ...doc, parts: [...doc.parts, { id: newId(type.slice(0, 3)), type, x: at.x, y: at.y, props: type === 'led' ? { color: 'red' } : {} }] })
+    const part = { id: newId(type.slice(0, 3)), type, x: at.x, y: at.y, props: type === 'led' ? { color: 'red' } : {} }
+    // đang ở khung mô hình thì linh kiện mới đặt luôn lên bàn 3D
+    const on = bench !== 'circuit' ? mountPart(doc.model, part) : null
+    commitCircuit({ ...doc, parts: [...doc.parts, part], ...(on ? { model: on.model } : {}) })
+    if (on) setModelSel(on.ids)
   }
 
   function onCircuit(d: CircuitDoc) { commitCircuit(d) }
@@ -1421,7 +1530,7 @@ export function IotLabPage() {
           <Dropdown align="right" width={330} maxHeight={460} trigger={<button type="button" className="btn btn-outline btn-sm" title="Phím tắt" aria-label="Phím tắt"><Keyboard size={14} /></button>}>
             {() => (
               <div className="px-1.5 py-1">
-                {([['Toàn lab', SHORTCUTS], ['Terminal', TERMINAL_SHORTCUTS]] as const).map(([title, rows]) => (
+                {([['Toàn lab', SHORTCUTS], ['Mô hình 3D', MODEL_SHORTCUTS], ['Terminal', TERMINAL_SHORTCUTS]] as const).map(([title, rows]) => (
                   <section key={title} className="mb-2 last:mb-0">
                     <h4 className="px-1 pb-1 pt-1 text-[10.5px] font-semibold uppercase tracking-wide text-3">{title}</h4>
                     {rows.map(([keys, label]) => (
@@ -1448,7 +1557,7 @@ export function IotLabPage() {
             onChange={e => { if (e.target.value) loadLab(e.target.value); e.target.value = '' }}
             title="Nạp bài lab mẫu (sketch + mạch)">
             <option value="" disabled>Bài lab mẫu…</option>
-            {IOT_LABS.map(l => <option key={l.id} value={l.id} title={l.desc}>{l.name}</option>)}
+            {LABS.map(l => <option key={l.id} value={l.id} title={l.desc}>{l.name}</option>)}
           </select>
           <button className="btn btn-outline btn-sm" onClick={() => save()} disabled={busy || !dirty}>
             <Save size={14} /> Lưu{dirty ? ' •' : ''}
@@ -1524,10 +1633,15 @@ export function IotLabPage() {
       <div ref={rowRef} className={cx('flex min-h-0 flex-1', view !== 'lab' && 'hidden')}>
         {layout.palC && <Rail label="Linh kiện" shortcut="Alt+1" icon={<PanelLeftClose size={15} className="rotate-180" />} onExpand={() => togglePane('palC')} />}
         <div style={{ width: layout.pal }} className={cx('shrink-0 space-y-1 overflow-y-auto p-2.5', layout.palC && 'hidden')}>
-          <div className="mb-2 flex items-center justify-between px-1 text-[11px] font-semibold uppercase tracking-wide text-3">
-            Linh kiện
-            <button type="button" className="rounded p-0.5 text-3 hover:text-1" title="Thu gọn (Alt+1)" onClick={() => togglePane('palC')}><PanelLeftClose size={14} /></button>
+          <div className="mb-2 flex items-center gap-1">
+            {([['part', 'Linh kiện'], ['model', 'Mô hình']] as const).map(([k, n]) => (
+              <button key={k} type="button" aria-pressed={palTab === k} onClick={() => { setPalTab(k); if (k === 'model' && bench === 'circuit') setBench('model') }}
+                className={cx('border-b-2 px-1 pb-0.5 text-[11.5px] font-semibold', palTab === k ? 'border-dntu-600 text-1' : 'border-transparent text-3 hover:text-1')}>{n}</button>))}
+            <button type="button" className="ml-auto rounded p-0.5 text-3 hover:text-1" title="Thu gọn (Alt+1)" onClick={() => togglePane('palC')}><PanelLeftClose size={14} /></button>
           </div>
+          {palTab === 'model' ? <Suspense fallback={<div className="flex justify-center py-8"><Spinner size={18} /></div>}>
+            <ModelPalette circuit={circuit} onModel={onModel} onSel={ids => { setModelSel(ids); if (operate && status !== 'running') setOperate(false) }} />
+          </Suspense> : <>
           {PALETTE.map((p, i) => p.sep ? (
             <div key={`sep${i}`} className="px-1 pb-0.5 pt-2 text-[10px] font-semibold uppercase tracking-wide text-4 first:pt-0">{p.sep}</div>
           ) : (
@@ -1539,7 +1653,7 @@ export function IotLabPage() {
           ))}
           <div className="mt-3 rounded-lg border border-dashed border-app p-2 text-[11px] leading-relaxed text-3">
             Nhấp chân linh kiện → nhấp chân kia để nối dây. Chuột phải để xóa. Kéo để di chuyển.
-          </div>
+          </div></>}
         </div>
         {!layout.palC && <Splitter dir="col" label="Cạnh thư viện linh kiện" onStart={() => { dragStart.current = layout }} onDrag={d => setPal(dragStart.current.pal + d)}
           onNudge={d => setPal(layout.pal + d)} onReset={() => setLayout(l => ({ ...l, pal: LAYOUT_DEFAULT.pal }))} />}
@@ -1596,7 +1710,11 @@ export function IotLabPage() {
           )}
           <div className="flex shrink-0 items-center gap-1.5 border-b border-app px-2 py-1">
             <button type="button" className="rounded p-1 text-3 hover:text-1" title="Thu gọn mạch (Alt+3)" onClick={() => togglePane('circC')}><PanelRightClose size={14} /></button>
-            <span className="select-none text-[11px] font-semibold uppercase tracking-wide text-3">Simulation</span>
+            <div role="tablist" aria-label="Khung làm việc" className="flex rounded-md border border-app p-px">
+              {([['circuit', 'Mạch'], ['model', 'Mô hình 3D'], ['both', 'Cả hai']] as const).map(([k, n]) => (
+                <button key={k} type="button" role="tab" aria-selected={bench === k} onClick={() => setBench(k)} title={`${n} (Alt+M để chuyển)`}
+                  className={cx('h-6 whitespace-nowrap rounded px-2 text-[11.5px] font-medium', bench === k ? 'bg-ink-100 text-1 dark:bg-ink-800' : 'text-3 hover:text-1')}>{n}</button>))}
+            </div>
             {boardMode === 'sim' && (!running ? (
               <button onClick={run} disabled={busy} title="Biên dịch & chạy (F5)"
                 className="flex h-7 w-7 items-center justify-center rounded-full bg-emerald-500 text-white shadow-sm hover:bg-emerald-600 disabled:opacity-50">
@@ -1657,21 +1775,19 @@ export function IotLabPage() {
               )}
             </span>
           </div>
-          <div className="flex-1 min-h-0 overflow-auto">
+          {bench !== 'circuit' && <div className={cx('min-h-0', bench === 'both' ? 'h-[56%] shrink-0 border-b border-app' : 'flex-1')}>
+            <Suspense fallback={<div className="flex h-full items-center justify-center"><Spinner size={22} /></div>}>
+              <ModelStudio circuit={circuit} env={partEnv} world={world} operate={operate} onOperate={setOperate} sel={modelSel} onSel={setModelSel} onModel={onModel} onCircuit={onCircuit} dev={devOf} onPress={onPartPress}
+                onGallery={() => setGallery(true)} />
+              {gallery && <TemplateGallery open onClose={() => setGallery(false)} labs={MODEL_LABS} onLab={loadLab}
+                onModel={(m, name) => { const old = circuitRef.current.model; onModel({ ...m, ...(old?.kits ? { kits: old.kits } : {}) }); setModelSel([]); toast.ok(`Đã mở mẫu ${name}. Ctrl+Z để quay lại mô hình cũ.`) }} />}
+            </Suspense>
+          </div>}
+          <div className={cx('min-h-0 flex-1 overflow-auto', bench === 'model' && 'hidden')}>
             <CircuitCanvas doc={circuit} pinStates={pinStates} running={status === 'running'}
               onChange={onCircuit} onInjectPin={injectPin} onKeypad={onKeypad}
               onIrRemote={onIrRemote} onRfidTap={onRfidTap} elec={elec} ic595={lat595}
-              onPinCommand={cmd => {
-                if (engine === 'avr') {
-                  // Lệnh pin socket → ngoại vi JS: adc <unit> <ch> <mV>, i2cset <addr> <reg> <val>
-                  const f = cmd.trim().split(/\s+/)
-                  if (f[0] === 'adc' && f.length >= 4) unoRef.current?.setAdcVolts(+f[2], +f[3] / 1000)
-                  else if (f[0] === 'i2cset' && f.length >= 4)
-                    avrDevsRef.current?.regfile.get(parseInt(f[1], 16))?.set(parseInt(f[2], 16), parseInt(f[3], 16))
-                  return
-                }
-                if (sidRef.current) void sim.current.pinCommand(sidRef.current, cmd)
-              }}
+              onPinCommand={pinCommand}
               dev={dev} pwm={pwm} devMap={engine === 'avr' ? avrDevsRef.current?.devMap : specRef.current?.devMap}
               probeMode={probeMode} probeA={probeA} probeB={probeB} onProbePin={onProbePin} />
           </div>
@@ -1895,7 +2011,7 @@ export function IotLabPage() {
             ) : (
               <div className="max-w-xl space-y-2">
                 <div className="mb-2 flex items-center justify-between">
-                  <span className="text-[13px] font-semibold text-1">Kết quả chấm — {IOT_LABS.find(l => l.id === labId)?.name}</span>
+                  <span className="text-[13px] font-semibold text-1">Kết quả chấm — {LABS.find(l => l.id === labId)?.name}</span>
                   <span className={cx('rounded-md px-2 py-0.5 font-mono text-[12px] font-semibold',
                     grade.every(g => g.pass) ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300' : 'bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300')}>
                     {grade.filter(g => g.pass).length}/{grade.length} đạt
