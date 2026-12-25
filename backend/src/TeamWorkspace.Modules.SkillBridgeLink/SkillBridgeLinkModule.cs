@@ -178,9 +178,20 @@ public sealed class SkillBridgeLinkModule : IModule
         {
             e.ToTable("project_task_assignees", "dbo", t => t.ExcludeFromMigrations());
             e.HasKey(x => new { x.ProjectTaskId, x.StudentId });
+            e.HasOne<SbProjectTask>().WithMany().HasForeignKey(x => x.ProjectTaskId);
         });
-        model.Entity<SbTaskComment>(e => { e.ToTable("task_comments", "dbo", t => t.ExcludeFromMigrations()); e.HasKey(x => x.Id); });
-        model.Entity<SbTaskChecklistItem>(e => { e.ToTable("task_checklist_items", "dbo", t => t.ExcludeFromMigrations()); e.HasKey(x => x.Id); });
+        model.Entity<SbTaskComment>(e =>
+        {
+            e.ToTable("task_comments", "dbo", t => t.ExcludeFromMigrations());
+            e.HasKey(x => x.Id);
+            e.HasOne<SbProjectTask>().WithMany().HasForeignKey(x => x.ProjectTaskId);
+        });
+        model.Entity<SbTaskChecklistItem>(e =>
+        {
+            e.ToTable("task_checklist_items", "dbo", t => t.ExcludeFromMigrations());
+            e.HasKey(x => x.Id);
+            e.HasOne<SbProjectTask>().WithMany().HasForeignKey(x => x.ProjectTaskId);
+        });
         model.Entity<SbProjectActivity>(e => { e.ToTable("project_activities", "dbo", t => t.ExcludeFromMigrations()); e.HasKey(x => x.Id); });
         model.Entity<SbWorkspaceLink>(e => { e.ToTable("workspace_links", "dbo", t => t.ExcludeFromMigrations()); e.HasKey(x => x.ProjectId); });
     }
@@ -217,6 +228,11 @@ public sealed class SkillBridgeLinkModule : IModule
                         .Join(db.Set<SbStudentProfile>(), m => m.StudentId, s => s.Id, (m, s) => new { Member = m, s.UserId })
                         .AnyAsync(x => x.Member.ProjectId == sbProjectId && x.Member.IsActive
                             && x.Member.Role != "LEADER" && x.UserId == uid, ct));
+                var membersCanScheduleMeetings = settings?.MembersCanScheduleMeetings ?? true;
+                var isActiveStudentOnly = await db.Set<SbProjectMember>().AsNoTracking()
+                    .Join(db.Set<SbStudentProfile>(), m => m.StudentId, s => s.Id, (m, s) => new { Member = m, s.UserId })
+                    .AnyAsync(x => x.Member.ProjectId == sbProjectId && x.Member.IsActive && x.UserId == uid, ct);
+                var canScheduleMeetings = proj.ArchivedAt is null && (membersCanScheduleMeetings || !isActiveStudentOnly);
                 var lecturer = await (
                     from la in db.Set<SbLecturerAssignment>().AsNoTracking()
                     join lp in db.Set<SbLecturerProfile>().AsNoTracking() on la.LecturerId equals lp.Id
@@ -246,6 +262,8 @@ public sealed class SkillBridgeLinkModule : IModule
                     nextMilestone,
                     membersCanCreateTasks = settings?.MembersCanCreateTasks ?? true,
                     canCreateTasks,
+                    membersCanScheduleMeetings,
+                    canScheduleMeetings,
                     isReadOnly = proj.ArchivedAt is not null,
                 });
             }).WithTags("SkillBridge").RequireAuthorization();

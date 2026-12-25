@@ -60,7 +60,7 @@ const SPI_PARTS: Record<string, { dev: string; mosi: string; cs: string; irq?: s
 
 const DEV_KIND: Record<string, DevTarget['kind']> = {
   'dntu.ssd1306': 'disp', 'dntu.pcflcd': 'lcd', 'dntu.max7219': 'mtx', 'dntu.rc522': 'rfid',
-  'dntu.pcd8544': 'pcd', 'dntu.st7735': 'tft', 'dntu.epd29': 'epd',
+  'dntu.pcd8544': 'pcd', 'dntu.st7735': 'tft', 'dntu.ili9341': 'tft', 'dntu.epd29': 'epd',
 }
 
 /** Bus I2C theo chân SDA: SDA→GPIO21 + SCL→GPIO22 = bus0 (Wire mặc định);

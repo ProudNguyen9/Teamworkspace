@@ -23,6 +23,7 @@ const ALLOWED_FILES = new Set([
   'features/chat/chat.api.ts',       // SkillBridge chat client facade
   'features/assistant/assistant.api.ts', // SkillBridge AI assistant client facade
   'api/sb-profile.ts',               // SkillBridge profile & catalog client facade
+  'api/meetings.ts',                 // SkillBridge project meetings client facade
   'features/assistant/agent-safety.ts',  // Forbidden API prefix mirror
   'api/skillbridge-link.generated.ts', // Orval client for integrated mode
   'lib/api.ts',                      // downloadFile binary transport

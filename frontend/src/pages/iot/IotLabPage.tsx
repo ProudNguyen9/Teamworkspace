@@ -10,6 +10,7 @@ import { subscribeRealtime, useBoardPresence } from '../../lib/realtime'
 import { useProject } from '../ProjectPage'
 import { IotSimClient, type SimEventKind } from '../../lib/iotSim'
 import { CircuitCanvas } from './CircuitCanvas'
+import { IotPartThumb, IotPartThumbDefs } from './PartThumb'
 import { SketchEditor } from './SketchEditor'
 import { LogicAnalyzer, type PinTrace } from './LogicAnalyzer'
 import { RealBoard, realBoardSupported } from './realBoard'
@@ -328,7 +329,7 @@ const PART_DOCS: Record<string, string> = {
 }
 
 const LAYOUT_KEY = 'tw.iot.layout'
-const LAYOUT_DEFAULT = { pal: 168, circ: 0.46, bot: 0, palC: false, edC: false, circC: false, botC: false }
+const LAYOUT_DEFAULT = { pal: 200, circ: 0.46, bot: 0, palC: false, edC: false, circC: false, botC: false }
 type Layout = typeof LAYOUT_DEFAULT
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 
@@ -398,6 +399,8 @@ export function IotLabPage() {
   const [files, setFiles] = useState<Record<string, string>>({ 'sketch.ino': '' })
   const [activeFile, setActiveFile] = useState('sketch.ino')
   const [libs, setLibs] = useState('')
+  const libsRef = useRef(libs)
+  libsRef.current = libs
   const [circuit, setCircuit] = useState<CircuitDoc>({ version: 1, parts: [], wires: [] })
   const [loaded, setLoaded] = useState(false)
   const [dirty, setDirty] = useState(false)
@@ -418,7 +421,7 @@ export function IotLabPage() {
   useEffect(() => { localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout)) }, [layout])
   const rowW = () => rowRef.current?.clientWidth ?? 1000
   const wrapH = () => wrapRef.current?.clientHeight ?? 700
-  const setPal = (px: number) => setLayout(l => ({ ...l, pal: clamp(px, 120, 340) }))
+  const setPal = (px: number) => setLayout(l => ({ ...l, pal: clamp(px, 140, 340) }))
   const setCirc = (px: number) => setLayout(l => ({ ...l, circ: clamp(px / rowW(), 0.2, 0.75) }))
   const setBot = (px: number) => setLayout(l => ({ ...l, bot: clamp(px, 90, wrapH() * 0.7) }))
   const botPx = layout.bot || clamp(wrapH() * 0.26, 150, 216)
@@ -963,11 +966,12 @@ export function IotLabPage() {
     try {
       const f = allFiles()
       const res = await tw.putApiV1WorkspacesSlugProjectsPidIot(slug, pid, {
-        sketchSource: f['sketch.ino'], circuitJson: JSON.stringify(circuit),
+        sketchSource: f['sketch.ino'], circuitJson: JSON.stringify(circuitRef.current),
         sketchFilesJson: JSON.stringify(f),
         baseUpdatedAt: force ? undefined : baseAtRef.current ?? undefined,
       })
       baseAtRef.current = res.updatedAt
+      filesRef.current = f
       setFiles(f)
       setDirty(false); setConflict(null)
       toast.ok('Đã lưu sketch + mạch.')
@@ -986,21 +990,24 @@ export function IotLabPage() {
     setSr595(new Map()); setLat595(new Map()); setDev({}); setPwm({}); routeRef.current.clear(); setHttpPort(0)
     try {
       const preview = useAssistantRun.getState().executing
-      const spec = buildSimSpec(circuit, nets)
+      const curCircuit = circuitRef.current
+      const curNets = buildNets(curCircuit)
+      const spec = buildSimSpec(curCircuit, curNets)
       specRef.current = spec
       if (spec.warnings.length)
         setBuildLog(l => l + spec.warnings.map(w => `⚠ ${w}\n`).join(''))
-      const hasNano = circuit.parts.some(p => p.type === 'arduino-nano')
-      const isAvr = (hasNano || circuit.parts.some(p => p.type === 'arduino-uno')) &&
-        !circuit.parts.some(p => p.type === 'esp32-devkit')
+      const hasNano = curCircuit.parts.some(p => p.type === 'arduino-nano')
+      const isAvr = (hasNano || curCircuit.parts.some(p => p.type === 'arduino-uno')) &&
+        !curCircuit.parts.some(p => p.type === 'esp32-devkit')
       const fqbn = !isAvr ? 'esp32:esp32:esp32' : hasNano ? 'arduino:avr:nano' : 'arduino:avr:uno'
       const f = allFiles()
       const r = await tw.postApiV1WorkspacesSlugProjectsPidIotSim(slug, pid, {
-        sketchSource: f['sketch.ino'], circuitJson: JSON.stringify(circuit),
+        sketchSource: f['sketch.ino'], circuitJson: JSON.stringify(curCircuit),
         sketchFilesJson: JSON.stringify(f),
-        fqbn, libs: libs.trim() || undefined,
+        fqbn, libs: libsRef.current.trim() || undefined,
         i2cDev0: spec.i2cDev0, i2cDev1: spec.i2cDev1, spiDev: spec.spiDev, devIn: spec.devIn,
       })
+      filesRef.current = f
       setFiles(f)
       if (!preview) {
         setDirty(false)
@@ -1010,7 +1017,13 @@ export function IotLabPage() {
       setStatus('building')
       setPanel('build')
       await attach(r.sessionId!)
-    } catch (e) { toast.err(e instanceof Error ? e.message : 'Không khởi động được mô phỏng.') }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Không khởi động được mô phỏng.'
+      setBuildLog(l => l + `[error] ${msg}\n`)
+      setStatus('failed')
+      setPanel('build')
+      toast.err(msg)
+    }
     finally { setBusy(false) }
   }
 
@@ -1093,17 +1106,30 @@ export function IotLabPage() {
   // ---------- multi-file sketch ----------
   const CIRCUIT_FILE = 'circuit.json'
   function switchFile(name: string) {
-    if (name === activeFile) return
+    const curActive = activeFileRef.current
+    if (name === curActive) return
     const cur = sketchRef.current
     // Rời tab circuit.json → auto-apply nếu JSON hợp lệ (giống diagram.json của Wokwi)
-    if (activeFile === CIRCUIT_FILE) { try { setCircuit(parseCircuit(cur)) } catch { /* giữ nguyên */ } }
-    setFiles(f => (activeFile === CIRCUIT_FILE ? f : { ...f, [activeFile]: cur }))
-    setSketch(name === CIRCUIT_FILE ? JSON.stringify(circuit, null, 2) : (files[name] ?? ''))
+    if (curActive === CIRCUIT_FILE) {
+      try {
+        const parsed = parseCircuit(cur)
+        circuitRef.current = parsed
+        setCircuit(parsed)
+      } catch { /* giữ nguyên */ }
+    }
+    const nextFiles = curActive === CIRCUIT_FILE ? { ...filesRef.current } : { ...filesRef.current, [curActive]: cur }
+    const nextContent = name === CIRCUIT_FILE ? JSON.stringify(circuitRef.current, null, 2) : (nextFiles[name] ?? '')
+    filesRef.current = nextFiles
+    activeFileRef.current = name
+    sketchRef.current = nextContent
+    setFiles(nextFiles)
+    setSketch(nextContent)
     setActiveFile(name)
   }
   function applyCircuitJson() {
     try {
       const doc = parseCircuit(sketchRef.current)
+      circuitRef.current = doc
       setCircuit(doc); setDirty(true)
       toast.ok('Đã áp dụng circuit.json vào mạch.')
     } catch { toast.err('circuit.json không hợp lệ — kiểm tra lại cú pháp JSON.') }
@@ -1111,11 +1137,25 @@ export function IotLabPage() {
   /** Tạo file mới và mở nó. Trả về thông báo lỗi, hoặc null nếu thành công. */
   function createFile(name: string): string | null {
     const clean = name.trim()
-    if (!/^[\w.-]{1,64}$/.test(clean) || clean === 'sketch.ino' || clean === CIRCUIT_FILE || files[clean] != null)
+    const curFiles = filesRef.current
+    const curActive = activeFileRef.current
+    if (!/^[\w.-]{1,64}$/.test(clean) || clean === 'sketch.ino' || clean === CIRCUIT_FILE || curFiles[clean] != null)
       return 'Tên file không hợp lệ hoặc đã tồn tại.'
     const initial = clean.endsWith('.h') ? '#pragma once\n' : ''
-    if (activeFile === CIRCUIT_FILE) { try { setCircuit(parseCircuit(sketchRef.current)) } catch { /* giữ nguyên */ } }
-    setFiles(f => (activeFile === CIRCUIT_FILE ? { ...f, [clean]: initial } : { ...f, [activeFile]: sketchRef.current, [clean]: initial }))
+    if (curActive === CIRCUIT_FILE) {
+      try {
+        const parsed = parseCircuit(sketchRef.current)
+        circuitRef.current = parsed
+        setCircuit(parsed)
+      } catch { /* giữ nguyên */ }
+    }
+    const nextFiles = curActive === CIRCUIT_FILE
+      ? { ...curFiles, [clean]: initial }
+      : { ...curFiles, [curActive]: sketchRef.current, [clean]: initial }
+    filesRef.current = nextFiles
+    activeFileRef.current = clean
+    sketchRef.current = initial
+    setFiles(nextFiles)
     setSketch(initial)
     setActiveFile(clean)
     setDirty(true)
@@ -1129,10 +1169,18 @@ export function IotLabPage() {
   }
   function removeFile(name: string): string | null {
     if (name === 'sketch.ino') { toast.err('Không xóa được file chính sketch.ino.'); return 'Không xóa được file chính sketch.ino.' }
-    const nx = activeFile === CIRCUIT_FILE || activeFile === name ? { ...files } : { ...files, [activeFile]: sketchRef.current }
+    const curActive = activeFileRef.current
+    const nx = curActive === CIRCUIT_FILE || curActive === name ? { ...filesRef.current } : { ...filesRef.current, [curActive]: sketchRef.current }
     delete nx[name]
+    filesRef.current = nx
     setFiles(nx)
-    if (activeFile === name) { setActiveFile('sketch.ino'); setSketch(nx['sketch.ino'] ?? '') }
+    if (curActive === name) {
+      const nextContent = nx['sketch.ino'] ?? ''
+      activeFileRef.current = 'sketch.ino'
+      sketchRef.current = nextContent
+      setActiveFile('sketch.ino')
+      setSketch(nextContent)
+    }
     setDirty(true)
     return null
   }
@@ -1337,7 +1385,7 @@ export function IotLabPage() {
     projectName: project?.name ?? '',
     view,
     showLab: () => { if (view !== 'lab') setSp(p => { const n = new URLSearchParams(p); n.delete('view'); return n }, { replace: true }) },
-    ensurePanes: () => setLayout(l => (l.edC || l.circC ? { ...l, edC: false, circC: false } : l)),
+    ensurePanes: () => setLayout(l => (l.palC || l.edC || l.circC ? { ...l, palC: false, edC: false, circC: false } : l)),
     showPanel: p => { setPanel(p); setLayout(l => (l.botC ? { ...l, botC: false } : l)) },
     circuit: () => circuitRef.current,
     commitCircuit,
@@ -1349,9 +1397,17 @@ export function IotLabPage() {
     openFile: switchFile,
     createFile,
     removeFile,
-    setActiveContent: content => { setSketch(content); setDirty(true) },
-    libs: () => libs,
-    setLibs: v => { setLibs(v); setDirty(true) },
+    setActiveContent: content => {
+      sketchRef.current = content
+      if (activeFileRef.current !== CIRCUIT_FILE) {
+        filesRef.current = { ...filesRef.current, [activeFileRef.current]: content }
+        setFiles(filesRef.current)
+      }
+      setSketch(content)
+      setDirty(true)
+    },
+    libs: () => libsRef.current,
+    setLibs: v => { libsRef.current = v; setLibs(v); setDirty(true) },
     restore: restoreFromAgent,
     status, engine, busy, dirty, conflict: !!conflict, boardMode, labId,
     run,
@@ -1395,6 +1451,7 @@ export function IotLabPage() {
 
   return (
     <div ref={wrapRef} className={cx('flex flex-col overflow-hidden bg-surface', full ? 'fixed inset-0 z-[55]' : 'h-full')}>
+      <IotPartThumbDefs />
       {/* ---- thanh công cụ ---- */}
       <div className="flex items-start gap-3 border-b border-app px-4 py-2.5">
         <nav aria-label="Vị trí" className="flex min-w-0 shrink-0 items-center gap-1.5 py-1 text-[13px]">
@@ -1532,9 +1589,13 @@ export function IotLabPage() {
             <div key={`sep${i}`} className="px-1 pb-0.5 pt-2 text-[10px] font-semibold uppercase tracking-wide text-4 first:pt-0">{p.sep}</div>
           ) : (
             <button key={p.type} data-iot-palette={p.type} onClick={() => addPart(p.type)}
-              className="flex w-full items-center gap-2 rounded-lg border border-app px-2.5 py-2 text-left text-[12.5px] text-1 hover:border-dntu-400 hover:bg-dntu-50 dark:hover:bg-dntu-950">
-              <Plus size={13} className="text-3" /> {p.name}
-              {p.badge && <span className="ml-auto rounded bg-amber-100 px-1 text-[9.5px] text-amber-700 dark:bg-amber-950 dark:text-amber-300">{p.badge}</span>}
+              title={p.badge ? `${p.name} (${p.badge})` : p.name}
+              className="group flex w-full items-center gap-2 rounded-lg border border-app bg-surface px-2 py-1.5 text-left transition-colors hover:border-dntu-400 hover:bg-dntu-50 dark:hover:bg-dntu-950">
+              <IotPartThumb type={p.type} width={34} height={26} />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[12px] font-medium leading-tight text-1">{p.name}</span>
+                {p.badge && <span className="mt-0.5 inline-block rounded bg-amber-100/90 px-1 py-px text-[9px] font-semibold leading-none text-amber-700 dark:bg-amber-950 dark:text-amber-300">{p.badge}</span>}
+              </span>
             </button>
           ))}
           <div className="mt-3 rounded-lg border border-dashed border-app p-2 text-[11px] leading-relaxed text-3">
@@ -1616,7 +1677,7 @@ export function IotLabPage() {
               {addOpen && (
                 <>
                   <button aria-hidden className="fixed inset-0 z-40 cursor-default" onClick={() => setAddOpen(false)} />
-                  <div className="absolute left-0 top-9 z-50 max-h-96 w-56 overflow-y-auto rounded-lg border border-app bg-card p-1 shadow-xl">
+                  <div className="absolute right-0 top-9 z-50 max-h-96 w-64 max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-lg border border-app bg-surface p-1 shadow-xl">
                     <input autoFocus value={addQuery} onChange={e => setAddQuery(e.target.value)}
                       placeholder="Tìm linh kiện…" className="input input-sm mb-1 w-full" />
                     {PALETTE.map((p, i) => p.sep ? (
@@ -1624,10 +1685,12 @@ export function IotLabPage() {
                     ) : (
                       (!addQuery || p.name.toLowerCase().includes(addQuery.toLowerCase()) || p.type.includes(addQuery.toLowerCase())) && (
                         <button key={p.type}
+                          title={p.badge ? `${p.name} (${p.badge})` : p.name}
                           className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12px] text-1 hover:bg-dntu-50 dark:hover:bg-dntu-950"
                           onClick={() => { addPart(p.type); setAddOpen(false); setAddQuery('') }}>
-                          {p.name}
-                          {p.badge && <span className="ml-auto rounded bg-amber-100 px-1 text-[9.5px] text-amber-700 dark:bg-amber-950 dark:text-amber-300">{p.badge}</span>}
+                          <IotPartThumb type={p.type} width={30} height={22} />
+                          <span className="min-w-0 flex-1 truncate">{p.name}</span>
+                          {p.badge && <span className="shrink-0 rounded bg-amber-100 px-1 py-px text-[9px] font-semibold leading-none text-amber-700 dark:bg-amber-950 dark:text-amber-300">{p.badge}</span>}
                         </button>
                       )
                     ))}
@@ -1643,7 +1706,7 @@ export function IotLabPage() {
               {simMenu && (
                 <>
                   <button aria-hidden className="fixed inset-0 z-40 cursor-default" onClick={() => setSimMenu(false)} />
-                  <div className="absolute left-0 top-9 z-50 w-56 rounded-lg border border-app bg-card p-1 shadow-xl">
+                  <div className="absolute right-0 top-9 z-50 w-56 rounded-lg border border-app bg-surface p-1 shadow-xl">
                     <button className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12px] text-1 hover:bg-dntu-50 dark:hover:bg-dntu-950 disabled:opacity-50"
                       disabled={!running} onClick={() => { setSimMenu(false); void (async () => { await stop(); await run() })() }}>
                       <Redo2 size={13} /> Khởi động lại mô phỏng
@@ -1658,7 +1721,7 @@ export function IotLabPage() {
             </span>
           </div>
           <div className="flex-1 min-h-0 overflow-auto">
-            <CircuitCanvas doc={circuit} pinStates={pinStates} running={status === 'running'}
+            <CircuitCanvas omitDefs doc={circuit} pinStates={pinStates} running={status === 'running'}
               onChange={onCircuit} onInjectPin={injectPin} onKeypad={onKeypad}
               onIrRemote={onIrRemote} onRfidTap={onRfidTap} elec={elec} ic595={lat595}
               onPinCommand={cmd => {

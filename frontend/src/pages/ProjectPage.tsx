@@ -26,8 +26,9 @@ const ProjectSettingsTab = lazy(() => import('./ProjectSettingsTab').then(m => (
 const CalendarTab = lazy(() => import('./CalendarTab').then(m => ({ default: m.CalendarTab })))
 const TableTab = lazy(() => import('./TableTab').then(m => ({ default: m.TableTab })))
 const GanttTab = lazy(() => import('./GanttTab').then(m => ({ default: m.GanttTab })))
+const PlanningTab = lazy(() => import('./PlanningTab').then(m => ({ default: m.PlanningTab })))
 
-const TAB_KEYS = ['kanban', 'list', 'table', 'calendar', 'gantt', 'sprints', 'pages', 'settings'] as const
+const TAB_KEYS = ['kanban', 'list', 'table', 'calendar', 'gantt', 'sprints', 'planning', 'pages', 'settings'] as const
 type Tab = (typeof TAB_KEYS)[number]
 
 export function useProject(slug?: string, pid?: string) {
@@ -78,6 +79,7 @@ export function ProjectPage() {
     { key: 'calendar', label: 'Lịch', icon: <CalendarRange size={15} /> },
     { key: 'gantt', label: 'Timeline', icon: <ChartGantt size={15} /> },
     { key: 'sprints', label: 'Sprints', icon: <Zap size={15} />, hidden: !project.cyclesEnabled },
+    { key: 'planning', label: 'Mốc', icon: <Flag size={15} /> },
     { key: 'pages', label: 'Wiki', icon: <BookOpen size={15} />, hidden: !project.pagesEnabled },
     { key: 'settings', label: 'Cài đặt', icon: <Settings2 size={15} /> },
   ]
@@ -118,6 +120,7 @@ export function ProjectPage() {
           {tab === 'calendar' && <CalendarTab slug={slug!} pid={pid!} />}
           {tab === 'gantt' && <GanttTab slug={slug!} pid={pid!} />}
           {tab === 'sprints' && <SprintsTab slug={slug!} pid={pid!} />}
+          {tab === 'planning' && <PlanningTab slug={slug!} pid={pid!} />}
           {tab === 'pages' && <PagesTab slug={slug!} pid={pid!} />}
           {tab === 'settings' && <ProjectSettingsTab slug={slug!} pid={pid!} project={project} />}
         </Suspense>

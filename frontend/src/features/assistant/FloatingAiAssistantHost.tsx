@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { BookOpen, Maximize2, Sparkles, Square, Wand2, X } from 'lucide-react'
 import { useSkillBridgeCard } from '../skillbridge/SkillBridgeProjectCard'
 import { isSkillBridgeMode } from '../../api/sb-mode'
@@ -8,7 +8,9 @@ import { cx } from '../../components/ui'
 import { useAuth } from '../../stores/auth'
 import { assistantApi } from './assistant.api'
 import { AgentCursorOverlay } from './agent/AgentCursorOverlay'
+import { useAgentCursor } from './agent/cursor'
 import { setAgentNavigator, useAssistantRun } from './agent/run-store'
+import { registerTwWorkspaceSurface } from './agent/twWorkspaceBridge'
 import { AgentPrompts, AgentStepLog, AssistantPanel } from './AssistantPanel'
 import { OwlMascot, preloadActiveChatClips } from './OwlMascot'
 
@@ -21,7 +23,10 @@ export function FloatingAiAssistantHost() {
   const { me } = useAuth()
   const loc = useLocation()
   const nav = useNavigate()
+  const queryClient = useQueryClient()
   const [open, setOpen] = useState(false)
+  const [autoMinimizedForAgent, setAutoMinimizedForAgent] = useState(false)
+  const wasExecutingRef = useRef(false)
   const [isExpandedPanel, setIsExpandedPanel] = useState(false)
   const [isMutedDnd, setIsMutedDnd] = useState(false)
   const [selection, setSelection] = useState<{ text: string; x: number; y: number; placeBelow: boolean } | null>(null)
@@ -29,12 +34,13 @@ export function FloatingAiAssistantHost() {
   const [inlineLoading, setInlineLoading] = useState(false)
 
   const streaming = useAssistantRun(s => s.streaming)
+  const executing = useAssistantRun(s => s.executing)
   const runId = useAssistantRun(s => s.runId)
   const steps = useAssistantRun(s => s.steps)
   const mood = useAssistantRun(s => s.mood)
   const statusLabel = useAssistantRun(s => s.statusLabel)
-  const stepInfo = useAssistantRun(s => s.stepInfo)
   const hasPrompt = useAssistantRun(s => !!s.prompt || !!s.serverAction)
+  const stepInfo = useAssistantRun(s => s.stepInfo)
   const scopeProjectId = useAssistantRun(s => s.scopeProjectId)
   const stop = useAssistantRun(s => s.stop)
   const send = useAssistantRun(s => s.send)
@@ -66,6 +72,19 @@ export function FloatingAiAssistantHost() {
     setScopeProjectId(projectId && card?.linked && card.sbProjectId ? card.sbProjectId : null)
   }, [projectId, card, setScopeProjectId])
 
+  useEffect(() => {
+    if (!enabled || !slug || !projectId) return
+    return registerTwWorkspaceSurface({
+      slug,
+      projectId,
+      sbProjectId: card?.linked && card.sbProjectId ? card.sbProjectId : null,
+      canCreateTasks: card?.canCreateTasks,
+      canScheduleMeetings: card?.canScheduleMeetings,
+      queryClient,
+      navigate: path => nav(path),
+    })
+  }, [enabled, slug, projectId, card?.linked, card?.sbProjectId, card?.canCreateTasks, card?.canScheduleMeetings, queryClient, nav])
+
   const { data: bootstrap } = useQuery({
     queryKey: ['sb-ai-bootstrap'],
     queryFn: () => assistantApi.bootstrap(),
@@ -74,6 +93,20 @@ export function FloatingAiAssistantHost() {
   const selectionEnabled = bootstrap?.preferences?.enableSelectionPopover !== false
   const avatarSkin = bootstrap?.preferences?.avatarSkin ?? 'CLASSIC_OWL'
   const assistantName = bootstrap?.preferences?.assistantName ?? 'Cú Trí Tuệ'
+
+  // Tự thu gọn khung chat thành HUD nhỏ 1 lần khi Cú bắt đầu thao tác trực tiếp trên màn hình
+  // để người dùng nhìn toàn bộ canvas (ví dụ kéo thả linh kiện / gõ code IoT), rồi tự mở lại khi hoàn tất.
+  useEffect(() => {
+    const justStarted = executing && !wasExecutingRef.current
+    wasExecutingRef.current = executing
+    if (justStarted && !hasPrompt && open) {
+      setOpen(false)
+      setAutoMinimizedForAgent(true)
+    } else if (!streaming && autoMinimizedForAgent) {
+      setAutoMinimizedForAgent(false)
+      setOpen(true)
+    }
+  }, [executing, hasPrompt, open, streaming, autoMinimizedForAgent])
 
   // Phím tắt toàn cục Ctrl+J / Cmd+J để bật/tắt khung chat nhanh giống SkillBridge
   useEffect(() => {
@@ -145,14 +178,21 @@ export function FloatingAiAssistantHost() {
     }
   }
 
+  const cursorVisible = useAgentCursor(s => s.visible)
   const runActive = streaming && (!!runId || steps.length > 0)
   const showBubble = !hiddenRoute && !open && !runActive
   const showDrawer = !hiddenRoute && open
-  const showHud = !onAssistantPage && !open && runActive
+  // Khi Bé Cú bay (AgentCursorOverlay) đang hiện thì nó đã tích hợp sẵn HUD — chỉ hiện HUD tĩnh lúc chưa có cursor hoặc đang chờ bấm xác nhận
+  const showHud = !onAssistantPage && !open && runActive && (!cursorVisible || hasPrompt)
 
   return (
     <>
-      <AgentCursorOverlay />
+      <AgentCursorOverlay
+        avatarSkin={avatarSkin}
+        assistantName={assistantName}
+        chatOpen={open}
+        onOpenChat={() => { setAutoMinimizedForAgent(false); setOpen(true) }}
+      />
       <div data-ai-assistant-root>
         {selection && !hiddenRoute && (
           <div
@@ -275,7 +315,10 @@ export function FloatingAiAssistantHost() {
         {showHud && (
           <div
             data-agent-hud
-            className="fixed bottom-5 right-5 z-[95] w-[348px] max-w-[calc(100vw-2rem)] space-y-2 rounded-2xl border border-rose-200/90 bg-white/95 p-3 shadow-2xl backdrop-blur-md dark:border-rose-500/35 dark:bg-[#131926]/95"
+            className={cx(
+              'fixed bottom-5 right-5 max-h-[calc(100dvh-2.5rem)] w-[348px] max-w-[calc(100vw-2rem)] space-y-2 overflow-y-auto rounded-2xl border border-rose-200/90 bg-white/95 p-3 shadow-2xl backdrop-blur-md dark:border-rose-500/35 dark:bg-[#131926]/95',
+              hasPrompt ? 'z-[9996]' : 'z-[95]',
+            )}
           >
             <div className="flex items-center gap-2">
               <OwlMascot mood={mood} skin={avatarSkin} size={34} />
@@ -289,7 +332,7 @@ export function FloatingAiAssistantHost() {
               </div>
               <button
                 type="button"
-                onClick={() => setOpen(true)}
+                onClick={() => { setAutoMinimizedForAgent(false); setOpen(true) }}
                 className="rounded-lg p-1.5 text-[#5D6779] transition hover:bg-[#F1F3F5] dark:text-slate-300 dark:hover:bg-slate-800"
                 aria-label="Mở khung chat"
                 title="Mở khung chat"

@@ -116,6 +116,69 @@ interface Props {
   probeB?: CircuitPin | null
   onProbePin?: (ref: CircuitPin) => void
   readOnly?: boolean                         // share view: không kéo/nối/xóa
+  omitDefs?: boolean                         // bỏ <defs> nội bộ khi đã mount CircuitSvgDefs dùng chung
+  thumbType?: string                         // chế độ thumbnail tĩnh: chỉ render artwork của 1 loại linh kiện
+}
+
+/** Bộ <defs> SVG dùng chung (gradient, pattern, filter) cho CircuitCanvas và thumbnail linh kiện. */
+export function CircuitSvgDefs() {
+  return (
+    <defs>
+      <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="11" cy="11" r="1.4" fill="#d0d3d9" /></pattern>
+      <filter id="sh" x="-30%" y="-30%" width="160%" height="160%">
+        <feDropShadow dx="0" dy="2.5" stdDeviation="2.5" floodColor="#1c1f26" floodOpacity="0.25" />
+      </filter>
+      {/* texture vân mạch (copper pour hatch) — phủ mờ trên PCB */}
+      <pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+        <line x1="0" y1="0" x2="0" y2="7" stroke="#ffffff" strokeOpacity="0.028" strokeWidth="0.9" />
+      </pattern>
+      {/* ánh sheen nhẹ góc trái-trên — bóng mặt solder mask */}
+      <radialGradient id="sheen" cx="0.25" cy="0.15" r="1.1">
+        <stop offset="0" stopColor="#ffffff" stopOpacity="0.10" />
+        <stop offset="0.45" stopColor="#ffffff" stopOpacity="0.03" />
+        <stop offset="1" stopColor="#ffffff" stopOpacity="0" />
+      </radialGradient>
+      <linearGradient id="headerBlk" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stopColor="#22262d" /><stop offset="1" stopColor="#0e1116" />
+      </linearGradient>
+      <linearGradient id="copper" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stopColor="#e0b04a" /><stop offset="1" stopColor="#b07f1e" />
+      </linearGradient>
+      {/* vỏ kính LED: lõi trắng mờ + viền sẫm */}
+      <radialGradient id="ledLens" cx="0.5" cy="0.4" r="0.75">
+        <stop offset="0" stopColor="#ffffff" stopOpacity="0.55" />
+        <stop offset="0.55" stopColor="#ffffff" stopOpacity="0.12" />
+        <stop offset="1" stopColor="#000000" stopOpacity="0.28" />
+      </radialGradient>
+      <radialGradient id="knob" cx="0.4" cy="0.32" r="0.95">
+        <stop offset="0" stopColor="#5a6270" /><stop offset="0.6" stopColor="#2c313a" /><stop offset="1" stopColor="#14171c" />
+      </radialGradient>
+      <linearGradient id="pcbBlack" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stopColor="#262b33" /><stop offset="1" stopColor="#12151a" />
+      </linearGradient>
+      <linearGradient id="pcbBlue" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stopColor="#2e6cb5" /><stop offset="1" stopColor="#1b4a80" />
+      </linearGradient>
+      <linearGradient id="unoPcb" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stopColor="#1593a8" /><stop offset="1" stopColor="#0b6b7c" />
+      </linearGradient>
+      <linearGradient id="metal" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stopColor="#eceff4" /><stop offset=".5" stopColor="#bcc2cc" /><stop offset="1" stopColor="#8f96a3" />
+      </linearGradient>
+      <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stopColor="#eccb60" /><stop offset=".55" stopColor="#c9a227" /><stop offset="1" stopColor="#8a6d14" />
+      </linearGradient>
+      <linearGradient id="plastic" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stopColor="#454c59" /><stop offset="1" stopColor="#22252c" />
+      </linearGradient>
+      <radialGradient id="glassDome" cx=".35" cy=".28" r=".95">
+        <stop offset="0" stopColor="#ffffff" stopOpacity=".9" /><stop offset=".55" stopColor="#ffffff" stopOpacity=".25" /><stop offset="1" stopColor="#ffffff" stopOpacity="0" />
+      </radialGradient>
+      <radialGradient id="meshCap" cx=".4" cy=".35" r=".9">
+        <stop offset="0" stopColor="#e6eaf0" /><stop offset=".7" stopColor="#aab1bd" /><stop offset="1" stopColor="#787f8c"/>
+      </radialGradient>
+    </defs>
+  )
 }
 
 const LED_COLORS: Record<string, { on: string; dim: string }> = {
@@ -125,7 +188,7 @@ const LED_COLORS: Record<string, { on: string; dim: string }> = {
   yellow: { on: '#f5a524', dim: '#713f12' },
 }
 
-export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, onKeypad, onIrRemote, onRfidTap, onPinCommand, elec, ic595, dev, pwm, devMap, probeMode, probeA, probeB, onProbePin, readOnly }: Props) {
+export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, onKeypad, onIrRemote, onRfidTap, onPinCommand, elec, ic595, dev, pwm, devMap, probeMode, probeA, probeB, onProbePin, readOnly, omitDefs, thumbType }: Props) {
   const svgRef = useRef<SVGSVGElement>(null)
   const [pending, setPending] = useState<CircuitPin | null>(null)
   const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null)
@@ -356,6 +419,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
   // ---------- vẽ linh kiện ----------
   /** Linh kiện có artwork phóng to: chân vẽ riêng ngoài nhóm phóng nên luôn đúng cỡ. */
   function renderPins(part: CircuitPart) {
+    if (thumbType) return null
     const sc = partDef(part).s
     return sc && sc !== 1 ? null : pinsLayer(part)
   }
@@ -893,12 +957,14 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
           <path key={dy} d={`M ${part.x + 19} ${part.y + dy} q 9 -6 18 0 q -9 6 -18 0`} fill="none" stroke="#f5d024" strokeWidth={1.1} />
         ))}
         <ellipse cx={part.x + 22} cy={part.y + 13} rx={4} ry={6} fill="#fff" opacity={0.18} />
+        {!thumbType && (
         <foreignObject overflow="visible" x={part.x + 2} y={part.y + 38} width={52} height={18}>
           <input type="range" min={0} max={1000} value={lux} title={`${lux} lux`}
             onPointerDown={e => e.stopPropagation()}
             onChange={e => apply(Number(e.target.value))}
             style={rangeStyle(part, 50)} />
         </foreignObject>
+        )}
         <text x={part.x + 28} y={part.y + 55} textAnchor="middle" fontSize={6.5} fill="#6b7280">LDR {lux}lx</text>
         {renderPins(part)}
       </g>
@@ -1027,12 +1093,14 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
         <line x1={part.x + 32} y1={part.y + 20} x2={part.x + 32} y2={part.y + 44} stroke="#9aa0a8" strokeWidth={1.8} />
         <circle cx={part.x + 22} cy={part.y + 12} r="11" fill={t > 60 ? '#a34a24' : t < 10 ? '#2a5f8f' : '#3d6b4a'} stroke="#4a4f57" strokeWidth={1.2} />
         <ellipse cx={part.x + 18} cy={part.y + 8} rx="3.5" ry="5" fill="#fff" opacity="0.2" />
+        {!thumbType && (
         <foreignObject overflow="visible" x={part.x - 2} y={part.y + 26} width={50} height={18}>
           <input type="range" min={-20} max={120} value={t} title={`${t}°C — NTC đổi trở kháng thật trong solver`}
             onPointerDown={e => e.stopPropagation()}
             onChange={e => onChange({ ...doc, parts: doc.parts.map(q => q.id === part.id ? { ...q, props: { ...q.props, temp: Number(e.target.value) } } : q) })}
             style={rangeStyle(part, 48)} />
         </foreignObject>
+        )}
         <text x={part.x + 22} y={part.y + 58} textAnchor="middle" fontSize={6.5} fill="#6b7280">NTC {t}°C</text>
         {renderPins(part)}
       </g>
@@ -1109,6 +1177,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
   /** Slider chỉnh prop của part (foreignObject input range). */
   function propSlider(part: CircuitPart, x: number, y: number, w: number,
     min: number, max: number, value: number, prop: string, onAfter?: (v: number, p: CircuitPart) => void) {
+    if (thumbType) return null
     return (
       <foreignObject overflow="visible" x={x} y={y} width={w} height={18}>
         <input type="range" min={min} max={max} value={value}
@@ -3554,6 +3623,25 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     }
   }
 
+  if (thumbType) {
+    const part: CircuitPart = { id: `th_${thumbType}`, type: thumbType, x: 0, y: 0, props: {} }
+    const def = partDef(part)
+    const sc = def.s ?? 1
+    const vw = def.w / sc
+    const vh = def.h / sc
+    const pad = Math.max(2, Math.min(6, Math.min(vw, vh) * 0.06))
+    return (
+      <svg
+        viewBox={`${-pad} ${-pad} ${vw + pad * 2} ${vh + pad * 2}`}
+        preserveAspectRatio="xMidYMid meet"
+        className="h-full w-full pointer-events-none select-none"
+        aria-hidden
+      >
+        {renderPartArt(part)}
+      </svg>
+    )
+  }
+
   const pendPos = pending ? pinPos(doc, pending) : null
 
   return (
@@ -3561,61 +3649,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     <svg ref={svgRef} viewBox="0 0 1200 720" className="h-full w-full select-none"
       onPointerDown={onBgDown} onPointerMove={onMove} onPointerUp={onUp} onClick={() => setMenu(null)}
       style={{ background: 'var(--color-paper-50, #f6f5f1)', cursor: panning ? 'grabbing' : undefined, touchAction: 'none' }}>
-      <defs>
-        <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="11" cy="11" r="1.4" fill="#d0d3d9" /></pattern>
-        <filter id="sh" x="-30%" y="-30%" width="160%" height="160%">
-          <feDropShadow dx="0" dy="2.5" stdDeviation="2.5" floodColor="#1c1f26" floodOpacity="0.25" />
-        </filter>
-        {/* texture vân mạch (copper pour hatch) — phủ mờ trên PCB */}
-        <pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-          <line x1="0" y1="0" x2="0" y2="7" stroke="#ffffff" strokeOpacity="0.028" strokeWidth="0.9" />
-        </pattern>
-        {/* ánh sheen nhẹ góc trái-trên — bóng mặt solder mask */}
-        <radialGradient id="sheen" cx="0.25" cy="0.15" r="1.1">
-          <stop offset="0" stopColor="#ffffff" stopOpacity="0.10" />
-          <stop offset="0.45" stopColor="#ffffff" stopOpacity="0.03" />
-          <stop offset="1" stopColor="#ffffff" stopOpacity="0" />
-        </radialGradient>
-        <linearGradient id="headerBlk" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#22262d" /><stop offset="1" stopColor="#0e1116" />
-        </linearGradient>
-        <linearGradient id="copper" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#e0b04a" /><stop offset="1" stopColor="#b07f1e" />
-        </linearGradient>
-        {/* vỏ kính LED: lõi trắng mờ + viền sẫm */}
-        <radialGradient id="ledLens" cx="0.5" cy="0.4" r="0.75">
-          <stop offset="0" stopColor="#ffffff" stopOpacity="0.55" />
-          <stop offset="0.55" stopColor="#ffffff" stopOpacity="0.12" />
-          <stop offset="1" stopColor="#000000" stopOpacity="0.28" />
-        </radialGradient>
-        <radialGradient id="knob" cx="0.4" cy="0.32" r="0.95">
-          <stop offset="0" stopColor="#5a6270" /><stop offset="0.6" stopColor="#2c313a" /><stop offset="1" stopColor="#14171c" />
-        </radialGradient>
-        <linearGradient id="pcbBlack" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#262b33" /><stop offset="1" stopColor="#12151a" />
-        </linearGradient>
-        <linearGradient id="pcbBlue" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#2e6cb5" /><stop offset="1" stopColor="#1b4a80" />
-        </linearGradient>
-        <linearGradient id="unoPcb" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#1593a8" /><stop offset="1" stopColor="#0b6b7c" />
-        </linearGradient>
-        <linearGradient id="metal" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#eceff4" /><stop offset=".5" stopColor="#bcc2cc" /><stop offset="1" stopColor="#8f96a3" />
-        </linearGradient>
-        <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#eccb60" /><stop offset=".55" stopColor="#c9a227" /><stop offset="1" stopColor="#8a6d14" />
-        </linearGradient>
-        <linearGradient id="plastic" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#454c59" /><stop offset="1" stopColor="#22252c" />
-        </linearGradient>
-        <radialGradient id="glassDome" cx=".35" cy=".28" r=".95">
-          <stop offset="0" stopColor="#ffffff" stopOpacity=".9" /><stop offset=".55" stopColor="#ffffff" stopOpacity=".25" /><stop offset="1" stopColor="#ffffff" stopOpacity="0" />
-        </radialGradient>
-        <radialGradient id="meshCap" cx=".4" cy=".35" r=".9">
-          <stop offset="0" stopColor="#e6eaf0" /><stop offset=".7" stopColor="#aab1bd" /><stop offset="1" stopColor="#787f8c"/>
-        </radialGradient>
-      </defs>
+      {!omitDefs && <CircuitSvgDefs />}
       <style>{`.spin{animation:canvspin .8s linear infinite;transform-box:fill-box;transform-origin:center}@keyframes canvspin{to{transform:rotate(360deg)}}`}</style>
       <g transform={`translate(${view.x},${view.y}) scale(${view.k})`}>
       <rect data-bg x={-12000} y={-12000} width={24000} height={24000} fill="url(#dots)" style={{ cursor: panning ? 'grabbing' : 'grab' }} />

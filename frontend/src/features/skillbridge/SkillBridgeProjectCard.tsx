@@ -21,6 +21,8 @@ interface SkillBridgeCardResponse {
   nextMilestone?: { id: string; title: string; dueAt: string; status: string } | null
   isReadOnly?: boolean
   canCreateTasks?: boolean
+  membersCanScheduleMeetings?: boolean
+  canScheduleMeetings?: boolean
 }
 
 export function useSkillBridgeCard(slug?: string, projectId?: string, enabled = true) {

@@ -141,7 +141,7 @@ export function AgentPrompts() {
           </div>
           <div
             className={cx(
-              'mt-1.5 whitespace-pre-wrap break-words text-[11.5px] leading-relaxed text-[#5D6779] dark:text-slate-300',
+              'mt-1.5 max-h-56 overflow-y-auto whitespace-pre-wrap break-words text-[11.5px] leading-relaxed text-[#5D6779] dark:text-slate-300',
               prompt.kind === 'http' && 'font-mono text-[11px]',
             )}
           >
