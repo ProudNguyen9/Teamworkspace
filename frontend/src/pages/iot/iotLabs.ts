@@ -874,8 +874,8 @@ void loop() {
 {"id":"tmp1","type":"tmp36","x":720,"y":540,"props":{"temp":25}}
 ],"wires":[
 {"id":"w1","a":{"part":"pot1","pin":"W"},"b":{"part":"board1","pin":"GPIO34"},"color":"#f5a524"},
-{"id":"w2","a":{"part":"pot1","pin":"1"},"b":{"part":"board1","pin":"3V3"},"color":"#e5484d"},
-{"id":"w3","a":{"part":"pot1","pin":"3"},"b":{"part":"board1","pin":"GND3"},"color":"#24262b"},
+{"id":"w2","a":{"part":"pot1","pin":"3"},"b":{"part":"board1","pin":"3V3"},"color":"#e5484d"},
+{"id":"w3","a":{"part":"pot1","pin":"1"},"b":{"part":"board1","pin":"GND3"},"color":"#24262b"},
 {"id":"w4","a":{"part":"tmp1","pin":"OUT"},"b":{"part":"board1","pin":"GPIO35"},"color":"#5d9cec"},
 {"id":"w5","a":{"part":"tmp1","pin":"VCC"},"b":{"part":"board1","pin":"3V3"},"color":"#e5484d"},
 {"id":"w6","a":{"part":"tmp1","pin":"GND"},"b":{"part":"board1","pin":"GND3"},"color":"#24262b"}
@@ -959,8 +959,8 @@ void loop() {
 {"id":"pot1","type":"slide-pot","x":720,"y":80,"props":{"value":50}},
 {"id":"reed1","type":"reed","x":720,"y":340,"props":{"on":false}}
 ],"wires":[
-{"id":"w1","a":{"part":"pot1","pin":"1"},"b":{"part":"board1","pin":"3V3"},"color":"#e5484d"},
-{"id":"w2","a":{"part":"pot1","pin":"3"},"b":{"part":"board1","pin":"GND2"},"color":"#24262b"},
+{"id":"w1","a":{"part":"pot1","pin":"3"},"b":{"part":"board1","pin":"3V3"},"color":"#e5484d"},
+{"id":"w2","a":{"part":"pot1","pin":"1"},"b":{"part":"board1","pin":"GND2"},"color":"#24262b"},
 {"id":"w3","a":{"part":"pot1","pin":"W"},"b":{"part":"board1","pin":"GPIO34"},"color":"#f5a524"},
 {"id":"w4","a":{"part":"reed1","pin":"1"},"b":{"part":"board1","pin":"GPIO35"},"color":"#00a57d"},
 {"id":"w5","a":{"part":"reed1","pin":"2"},"b":{"part":"board1","pin":"3V3"},"color":"#e5484d"}
@@ -1070,6 +1070,51 @@ void loop() {
     checks: [
       { type: 'serial', pattern: 'GPS FIX lat=1040', desc: 'Đọc được vĩ độ từ câu $GNRMC' },
       { type: 'serial', pattern: 'lon=10640', desc: 'Đọc được kinh độ từ câu $GNRMC' },
+    ],
+  },
+  {
+    id: 'blynk',
+    name: 'Lab 19 · Blynk: LED + DHT22',
+    desc: 'V0 điều khiển LED qua chân vào GPIO23. Tab Blynk gửi nhiệt độ và độ ẩm DHT22 lên V1, V2.',
+    sketch: `// Lab 19 - Trong tab Blynk, ket noi V0 (Switch 0/1) voi GPIO23.
+// Cau noi doc truc tiep cam bien ao: V1 = nhiet do, V2 = do am.
+// Khong dan Auth Token vao sketch.
+const int SWITCH_PIN = 23;
+const int LED_PIN = 2;
+int lastLevel = -1;
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(SWITCH_PIN, INPUT_PULLDOWN);
+  pinMode(LED_PIN, OUTPUT);
+}
+
+void loop() {
+  int level = digitalRead(SWITCH_PIN);
+  if (level != lastLevel) {
+    digitalWrite(LED_PIN, level);
+    Serial.printf("GPIO23=%d -> LED %s\\n", level, level ? "ON" : "OFF");
+    lastLevel = level;
+  }
+  delay(20);
+}
+`,
+    circuit: `{"version":2,"parts":[
+{"id":"board1","type":"esp32-devkit","x":420,"y":140,"props":{}},
+{"id":"r1","type":"resistor","x":580,"y":292,"props":{"ohms":330}},
+{"id":"led1","type":"led","x":686,"y":246,"props":{"color":"green"}},
+{"id":"dht1","type":"dht22","x":272,"y":164,"props":{"temp":23.5,"hum":60}}
+],"wires":[
+{"id":"w1","a":{"part":"board1","pin":"GPIO2"},"b":{"part":"r1","pin":"1"},"color":"#00a57d"},
+{"id":"w2","a":{"part":"r1","pin":"2"},"b":{"part":"led1","pin":"A"},"color":"#00a57d"},
+{"id":"w3","a":{"part":"led1","pin":"K"},"b":{"part":"board1","pin":"GND3"},"color":"#24262b","points":[{"x":710,"y":328}]},
+{"id":"w4","a":{"part":"dht1","pin":"DAT"},"b":{"part":"board1","pin":"GPIO27"},"color":"#f5a524"},
+{"id":"w5","a":{"part":"dht1","pin":"VCC"},"b":{"part":"board1","pin":"3V3"},"color":"#e5484d","points":[{"x":282,"y":364},{"x":530,"y":364}]},
+{"id":"w6","a":{"part":"dht1","pin":"GND"},"b":{"part":"board1","pin":"GND2"},"color":"#24262b"}
+],"blynk":[{"pin":0,"signal":"input:23"},{"pin":1,"signal":"sensor:dht1:temp"},{"pin":2,"signal":"sensor:dht1:hum"}]}`,
+    checks: [
+      { type: 'serial', pattern: 'GPIO23=1 -> LED ON', desc: 'Sketch nhận mức cao ở GPIO23 và bật LED' },
+      { type: 'pin', gpio: 2, expect: 'toggle', desc: 'GPIO2 đổi mức khi bật rồi tắt công tắc' },
     ],
   },
 ]

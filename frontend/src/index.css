@@ -503,3 +503,9 @@ input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; marg
 .animate-toast-progress { animation: toast-progress 1.4s ease-in-out infinite alternate; }
 .scrollbar-none { scrollbar-width: none; -ms-overflow-style: none; }
 .scrollbar-none::-webkit-scrollbar { display: none; }
+
+/* IoT canvas: số đo/caption mô phỏng + thanh trượt chỉ hiện khi rê chuột vào linh kiện
+   — canvas tĩnh trông như phần cứng thật, không có chữ phụ đè lên mạch. */
+.pt [data-ro] { visibility: hidden; opacity: 0; transition: opacity .12s ease, visibility 0s linear .12s; }
+.pt:hover [data-ro], .pt:focus-within [data-ro] { visibility: visible; opacity: 1; transition: opacity .12s ease; }
+.pt text[data-ro] { paint-order: stroke; stroke: #ffffff; stroke-width: 2.4px; stroke-linejoin: round; }

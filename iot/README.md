@@ -27,8 +27,53 @@ docker build -f emulator/Dockerfile -t dntu/iot-sim .                         # 
 
 - `GET/PUT /api/v1/workspaces/{slug}/projects/{pid}/iot/` — sketch + circuit (1-1 với project kind=Iot)
 - `POST …/iot/sim` · `GET …/iot/sim` — mở/đọc phiên
+- `GET …/iot/blynk` — kiểm tra cấu hình của đồ án, chỉ trả về `configured` và `server`
 - `GET/DELETE /api/v1/iot/sim/{sid}` · `POST …/pin` · `POST …/serial`
-- Hub `/hubs/iot-sim`: `JoinSession`, `SetPin`, `WriteSerial`; events `status|build|serial|pin|state`
+- Hub `/hubs/iot-sim`: `JoinSession`, `SetPin`, `WriteSerial`, `WatchBlynk`; events `status|build|serial|pin|state`
+
+## Kết nối Blynk Cloud không cần board thật
+
+Backend dùng [Device HTTPS API](https://docs.blynk.io/en/blynk.cloud/device-https-api) để đồng bộ Virtual Pin.
+Sketch chạy trong mô phỏng, **không cần Wi-Fi, thư viện Blynk hay token trong sketch**.
+Đây không phải phiên kết nối liên tục bằng `Blynk.begin()`: trạng thái Online/Offline trong Blynk có thể khác với “Đang đồng bộ” trong lab.
+
+### 1. Tạo thiết bị trên Blynk
+
+Trong [Blynk Console](https://blynk.cloud/), tạo Template, thêm ba Datastream kiểu **Virtual Pin** rồi lưu.
+Tạo Device từ Template này, nên dùng riêng cho đồ án thử nghiệm. Gắn các widget trong ứng dụng Blynk IoT:
+
+| Chân | Kiểu và khoảng | Widget | Lab 19 |
+|---|---|---|---|
+| `V0` | Integer, 0–1, mặc định 0 | Switch (không dùng nút nhấn nhả) | Lái `GPIO23`. Sketch đọc mức này rồi bật/tắt LED `GPIO2`. |
+| `V1` | Double, −40–80 °C | Value Display hoặc Gauge | Nhiệt độ DHT22 |
+| `V2` | Double, 0–100 % | Value Display hoặc Gauge | Độ ẩm DHT22 |
+
+Bật rồi tắt công tắc một lần để `V0` có giá trị. Nếu ứng dụng chặn điều khiển khi Offline, kiểm tra **Connection Lifecycle** của Template.
+
+### 2. Khai báo token ở backend
+
+1. Mở đồ án IoT bằng tài khoản có quyền sửa. Trong tab **Blynk** ở bảng dưới, chọn **Sao chép lệnh PowerShell**.
+2. Chạy lệnh ở thư mục gốc repo trên máy chạy API. Khi được hỏi, nhập **Auth Token** lấy từ **Device Info**. Lệnh dùng `Read-Host -AsSecureString` và chuyển JSON qua stdin cho `dotnet user-secrets`, không ghi token vào lịch sử lệnh.
+3. Chọn **Kiểm tra lại**. Nếu cấu hình chưa được nạp, khởi động lại API ở chế độ Development. “Đã cấu hình” chỉ xác nhận đã có token; Blynk kiểm tra token khi kết nối.
+
+Khóa cấu hình là `Blynk:Projects:<GUID đồ án>:AuthToken` (GUID sau `/projects/` trong URL).
+User Secrets chỉ dùng cho máy phát triển. Khi triển khai, cấp biến môi trường `Blynk__Projects__<GUID đồ án>__AuthToken` cho tiến trình API qua kho bí mật.
+Không ghi token vào mã nguồn, file mạch, frontend hoặc log. Mọi người có quyền sửa đồ án đều có thể điều khiển Device này qua mô phỏng, không cần biết token.
+
+Mặc định API dùng `blynk.cloud`. Nếu token đúng nhưng bị từ chối, đặt thêm khóa `Blynk:Projects:<GUID đồ án>:Server` theo vùng ở góc dưới Blynk Console, ví dụ `sgp1.blynk.cloud` (không kèm `https://`).
+Backend chỉ chấp nhận [các máy chủ vùng của Blynk](https://docs.blynk.io/en/blynk.cloud/device-https-api/troubleshooting).
+
+### 3. Chạy thử và đổi ánh xạ
+
+1. Dùng đồ án thử hoặc sao lưu mạch đang làm: nạp bài mẫu thay cả mạch lẫn sketch, và chạy sẽ lưu chúng. Chọn **Bài lab mẫu → Lab 19 · Blynk: LED + DHT22**.
+2. Ở chế độ **Sim**, nhấn **Biên dịch & chạy** (`F5`). Đợi QEMU chạy rồi chọn **Blynk → Kết nối Blynk**.
+3. Bật/tắt `V0` từ điện thoại. Kiểm tra LED và dòng `GPIO23=1 -> LED ON` trong Serial monitor. Đổi tab trong bảng dưới không ngắt đồng bộ.
+4. Di chuột lên DHT22 và kéo thanh chỉnh nhiệt độ, độ ẩm. `V1` và `V2` lấy trực tiếp giá trị cảm biến ảo, không phải dữ liệu đọc từ Serial.
+5. Chọn **Ngắt Blynk** trước khi đổi cấu hình. **Thêm chân** cho phép gán công tắc vào chân `INPUT`, hoặc gửi mức GPIO và số đo của cảm biến ra Blynk. Lưu bằng `Ctrl+S`. Chọn một chân vào riêng, không nối thêm nguồn lái cùng chân.
+
+Mỗi đồ án chỉ đồng bộ một phiên tại một thời điểm, tối đa 16 Virtual Pin khác nhau (`V0`–`V255`).
+Backend đọc các công tắc cùng lúc khoảng mỗi giây; các số đo được gửi lần đầu rồi chỉ gửi phần thay đổi. Xung ngắn hơn chu kỳ đọc có thể bị bỏ qua.
+Ngắt Blynk, dừng mô phỏng, rời lab hoặc mất kết nối sẽ nhả các chân điều khiển. Nếu Blynk báo giới hạn yêu cầu, chờ rồi kết nối lại.
 
 ## Dev E2E (tránh port 5215 đang bận)
 

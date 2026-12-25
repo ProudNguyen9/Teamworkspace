@@ -463,14 +463,16 @@ public sealed partial class SimManager(DockerCli docker, IHubContext<IotSimHub> 
 
     public async Task StopAsync(Guid sid, string reason, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         if (!_sessions.TryRemove(sid, out var s)) return;
         s.Status = "stopped";
         try { await Push(s, "status", new { s = "stopped", msg = reason }); } catch { }
         try { s.Cts.Cancel(); } catch { }
         s.PinTcp?.Dispose(); s.SerialTcp?.Dispose();
         try { s.Mqtt?.Dispose(); } catch { }
-        if (s.ContainerName is not null) await docker.RemoveAsync(s.ContainerName, ct);
-        if (s.BuildContainer is not null) await docker.RemoveAsync(s.BuildContainer, ct);
+        // Sau TryRemove, reaper không còn thấy phiên. Dọn xong cả khi tab đóng; DockerCli có timeout riêng.
+        if (s.ContainerName is not null) await docker.RemoveAsync(s.ContainerName, CancellationToken.None);
+        if (s.BuildContainer is not null) await docker.RemoveAsync(s.BuildContainer, CancellationToken.None);
         try { Directory.Delete(s.Dir, true); } catch { }
     }
 

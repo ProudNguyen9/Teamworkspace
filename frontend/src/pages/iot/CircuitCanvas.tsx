@@ -1,15 +1,17 @@
 // Canvas mạch SVG: vẽ ESP32 + linh kiện + dây nối, tương tác nối dây/kéo/nhấn nút.
-import { analogCommand, loadPower, netLevelOf } from './partIO'
-import { useEffect, useMemo, useRef, useState, type PointerEvent, type MouseEvent, type ReactNode } from 'react'
+import { loadPower, netLevelOf } from './partIO'
+import { useEffect, useMemo, useRef, useState, type PointerEvent, type MouseEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { Minus, Plus, Scan } from 'lucide-react'
 import { cx } from '../../lib/utils'
 import {
-  buildNets, boardGpioFor, netOf, newId, partDef, pinPos, WIRE_COLORS,
-  ANALOG_FEEDS, I2C_SENSOR_ADDR, I2C_FEEDS,
+  buildNets, isBoardPart, boardGpioFor, netOf, newId, partDef, pinPos, WIRE_COLORS, adcChannelOf, analogMv, SOLVED_ANALOG,
+  ANALOG_FEEDS, I2C_SENSOR_ADDR, I2C_FEEDS, snapToBreadboard,
   type CircuitDoc, type CircuitPart, type CircuitPin, type CircuitWire, type PinDef,
 } from './iotModel'
 
 const snap8 = (v: number) => Math.round(v / 8) * 8
+/** Clipboard chung giữa các canvas (Ctrl+C / Ctrl+V). */
+let canvasClip: { parts: CircuitPart[]; wires: CircuitWire[] } | null = null
 /** Khoảng cách điểm → đoạn thẳng (chọn segment để chèn điểm gấp dây). */
 function distToSeg(p: { x: number; y: number }, a: { x: number; y: number }, b: { x: number; y: number }) {
   const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy
@@ -19,6 +21,8 @@ function distToSeg(p: { x: number; y: number }, a: { x: number; y: number }, b: 
 import type { ElecResult } from './circuitSim'
 import type { DevTarget } from './simSpec'
 import { WokwiEl } from './WokwiPart'
+import { BreadboardArt } from './BreadboardArt'
+import { bbHoleAt } from './breadboard'
 import { WOKWI_MAP, type WokwiCtx, type WokwiDef } from './wokwiMap'
 
 // ---- Framebuffer hex → data URL (màn SPI/TFT nhanh, tránh hàng nghìn node SVG) ----
@@ -134,10 +138,14 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
   const [hoverPin, setHoverPin] = useState<{ x: number; y: number; label: string; v: number | null } | null>(null)
   // control overlay (slider cảm biến…) chỉ hiện khi hover part — canvas sạch kiểu Wokwi
   const [ovShow, setOvShow] = useState<string | null>(null)
+  const [sel, setSel] = useState<string[]>([])
+  const [selWire, setSelWire] = useState<string | null>(null)
+  const wrapRef = useRef<HTMLDivElement>(null)
+  const [bbHover, setBbHover] = useState<{ part: string; id: string; x: number; y: number } | null>(null)
   const ovTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const ovEnter = (id: string) => { if (ovTimer.current) { clearTimeout(ovTimer.current); ovTimer.current = null } setOvShow(id) }
   const ovLeave = (id: string) => { ovTimer.current = setTimeout(() => setOvShow(v => v === id ? null : v), 180) }
-  const drag = useRef<{ id: string; ox: number; oy: number; moved: boolean } | null>(null)
+  const drag = useRef<{ id: string; ox: number; oy: number; moved: boolean; carry?: string[] } | null>(null)
   const wireDrag = useRef<{ id: string; idx: number } | null>(null)
   // khung nhìn kiểu Wokwi: cuộn chuột = zoom tại con trỏ, kéo nền / chuột giữa = di chuyển, nút +/−/vừa khung
   const [view, setView] = useState({ x: 0, y: 0, k: 1 })
@@ -213,6 +221,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     const t = e.target as Element
     if (!(e.button === 1 || (e.button === 0 && (t === svgRef.current || t.hasAttribute('data-bg'))))) return
     e.preventDefault()
+    if (e.button === 0) { setSel([]); setSelWire(null) }
     pan.current = { cx: e.clientX, cy: e.clientY, ox: viewRef.current.x, oy: viewRef.current.y }
     setPanning(true)
     svgRef.current!.setPointerCapture(e.pointerId)
@@ -241,15 +250,22 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
   function onPartDown(e: PointerEvent, part: CircuitPart) {
     if ((e.target as HTMLElement).dataset.pin) return
     e.stopPropagation()
+    setSelWire(null)
+    setSel(s => e.shiftKey || e.ctrlKey || e.metaKey ? (s.includes(part.id) ? s.filter(i => i !== part.id) : [...s, part.id]) : s.includes(part.id) ? s : [part.id])
     if (readOnly) return
     const p = toSvg(e)
-    drag.current = { id: part.id, ox: p.x - part.x, oy: p.y - part.y, moved: false }
+    // kéo breadboard → mang theo các linh kiện đang cắm trên nó
+    const carry = part.type === 'breadboard'
+      ? doc.parts.filter(q => q.type !== 'breadboard' && partDef(q).pins.some(pin => bbHoleAt(q.x + pin.dx - part.x, q.y + pin.dy - part.y, 4.8))).map(q => q.id)
+      : undefined
+    drag.current = { id: part.id, ox: p.x - part.x, oy: p.y - part.y, moved: false, carry }
     ;(e.currentTarget as Element).setPointerCapture?.(e.pointerId)
   }
   /** Kéo giữa dây → thêm điểm gấp tại segment gần nhất rồi kéo; kéo điểm cũ → di chuyển. */
   function onWireDown(e: PointerEvent, w: CircuitWire, a: { x: number; y: number }, b: { x: number; y: number }) {
     if (e.button !== 0 || readOnly || probeMode) return
     e.stopPropagation()
+    setSel([]); setSelWire(w.id)
     const p = toSvg(e)
     const pts = w.points ?? []
     const grab = 14 / view.k
@@ -297,16 +313,46 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     if (!d) return
     const part = partAt(d.id)
     if (!part) return
-    const nx = Math.round((p.x - d.ox) / 8) * 8
-    const ny = Math.round((p.y - d.oy) / 8) * 8
+    const gx = Math.round((p.x - d.ox) / 8) * 8
+    const gy = Math.round((p.y - d.oy) / 8) * 8
+    // gần breadboard → chân hút vào lỗ (không theo lưới 8px)
+    const sn = snapToBreadboard(doc, part, p.x - d.ox, p.y - d.oy) ?? { x: gx, y: gy }
+    const nx = sn.x, ny = sn.y
     if (nx !== part.x || ny !== part.y) {
       d.moved = true
-      onChange({ ...doc, parts: doc.parts.map(q => q.id === d.id ? { ...q, x: nx, y: ny } : q) })
+      const ddx = nx - part.x, ddy = ny - part.y
+      onChange({ ...doc, parts: doc.parts.map(q => q.id === d.id ? { ...q, x: nx, y: ny }
+        : d.carry?.includes(q.id) ? { ...q, x: Math.round((q.x + ddx) * 10) / 10, y: Math.round((q.y + ddy) * 10) / 10 } : q) })
+    }
+  }
+  /** Lỗ breadboard dưới con trỏ (nếu có). */
+  function holeUnder(part: CircuitPart, e: { clientX: number; clientY: number }) {
+    const p = toSvg(e)
+    const h = bbHoleAt(p.x - part.x, p.y - part.y, 4.8)
+    return h ? { id: h.id, x: part.x + h.x, y: part.y + h.y } : null
+  }
+  /** Dây thả lên chân/lỗ mà không bắt được sự kiện (dây khác che lên trên) → tìm chân dưới con trỏ. */
+  function finishWireAt(e: { clientX: number; clientY: number }) {
+    if (!pending) return
+    let ref: CircuitPin | null = null
+    for (const el of document.elementsFromPoint(e.clientX, e.clientY)) {
+      const r = (el as HTMLElement).dataset?.ref
+      if (r) { const i = r.indexOf('|'); ref = { part: r.slice(0, i), pin: r.slice(i + 1) }; break }
+    }
+    if (!ref) for (const bb of doc.parts) if (bb.type === 'breadboard') {
+      const h = holeUnder(bb, e)
+      if (h) { ref = { part: bb.id, pin: h.id }; break }
+    }
+    if (ref && (ref.part !== pending.part || ref.pin !== pending.pin)) {
+      const used = new Set(doc.wires.map(w => w.color))
+      const color = WIRE_COLORS.find(c => !used.has(c)) ?? WIRE_COLORS[doc.wires.length % WIRE_COLORS.length]
+      onChange({ ...doc, wires: [...doc.wires, { id: newId('w'), a: pending, b: ref, color }] })
     }
   }
   const rfidTapped = useRef<Record<string, number>>({})
-  function onUp() {
+  function onUp(e: PointerEvent) {
     if (pan.current) { pan.current = null; setPanning(false); return }
+    if (pending && !probeMode) finishWireAt(e)
     const d = drag.current
     drag.current = null; wireDrag.current = null; setPending(null); setCursor(null)
     // RFID: thả thẻ gần đầu đọc (< 110px) → quẹt thẻ
@@ -338,6 +384,64 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     if (menu.kind === 'wire') onChange({ ...doc, wires: doc.wires.filter(w => w.id !== menu.id) })
     else onChange({ ...doc, parts: doc.parts.filter(p => p.id !== menu.id), wires: doc.wires.filter(w => w.a.part !== menu.id && w.b.part !== menu.id) })
     setMenu(null)
+  }
+
+  function removeParts(ids: string[]) {
+    onChange({ ...doc, parts: doc.parts.filter(p => !ids.includes(p.id)), wires: doc.wires.filter(w => !ids.includes(w.a.part) && !ids.includes(w.b.part)) })
+  }
+  function copySel() {
+    const parts = doc.parts.filter(p => sel.includes(p.id))
+    if (!parts.length) return false
+    canvasClip = { parts, wires: doc.wires.filter(w => sel.includes(w.a.part) && sel.includes(w.b.part)) }
+    return true
+  }
+  function pasteClip(off = 24) {
+    if (!canvasClip) return
+    const map = new Map(canvasClip.parts.map(p => [p.id, newId(p.type.slice(0, 3))]))
+    const parts = canvasClip.parts.map(p => ({ ...p, id: map.get(p.id)!, x: p.x + off, y: p.y + off, props: { ...p.props } }))
+    const wires = canvasClip.wires.map(w => ({
+      ...w, id: newId('w'), a: { ...w.a, part: map.get(w.a.part)! }, b: { ...w.b, part: map.get(w.b.part)! },
+      points: w.points?.map(q => ({ x: q.x + off, y: q.y + off })),
+    }))
+    onChange({ ...doc, parts: [...doc.parts, ...parts], wires: [...doc.wires, ...wires] })
+    setSel(parts.map(p => p.id)); setSelWire(null)
+    canvasClip = { parts: canvasClip.parts.map(p => ({ ...p, x: p.x + off, y: p.y + off })), wires: canvasClip.wires }
+  }
+  function onKey(e: KeyboardEvent<HTMLDivElement>) {
+    if ((e.target as HTMLElement).closest('input, textarea, select, [contenteditable]')) return
+    const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase()
+    if (e.key === 'Escape') {
+      if (pending || menu || sel.length || selWire) { setPending(null); setCursor(null); setMenu(null); setSel([]); setSelWire(null); e.preventDefault(); e.stopPropagation() }
+      return
+    }
+    if (!mod && !e.altKey) {
+      if (e.key === '+' || e.key === '=') { e.preventDefault(); zoomAt(1.25); return }
+      if (e.key === '-' || e.key === '_') { e.preventDefault(); zoomAt(1 / 1.25); return }
+      if (e.key === '0') { e.preventDefault(); setView({ x: 0, y: 0, k: 1 }); return }
+      if (k === 'f') { e.preventDefault(); fitView(); return }
+    }
+    if (mod && k === 'a') { e.preventDefault(); setSel(doc.parts.map(p => p.id)); setSelWire(null); return }
+    if (readOnly) { if (mod && k === 'c') copySel(); return }
+    if (e.key === 'Delete' || e.key === 'Backspace') {
+      e.preventDefault()
+      if (sel.length) { removeParts(sel); setSel([]) }
+      else if (selWire) { onChange({ ...doc, wires: doc.wires.filter(w => w.id !== selWire) }); setSelWire(null) }
+      return
+    }
+    if (mod && k === 'c') { if (copySel()) e.preventDefault(); return }
+    if (mod && k === 'x') { if (copySel()) { e.preventDefault(); removeParts(sel); setSel([]) } return }
+    if (mod && k === 'v') { e.preventDefault(); pasteClip(); return }
+    if (mod && k === 'd') { e.preventDefault(); if (copySel()) pasteClip(); return }
+    if (e.key.startsWith('Arrow') && sel.length) {
+      e.preventDefault()
+      const st = e.shiftKey ? 1 : 8
+      const dx = e.key === 'ArrowLeft' ? -st : e.key === 'ArrowRight' ? st : 0
+      const dy = e.key === 'ArrowUp' ? -st : e.key === 'ArrowDown' ? st : 0
+      const ids = new Set(sel)
+      for (const q of doc.parts) if (ids.has(q.id) && q.type === 'breadboard')
+        for (const c of doc.parts) if (c.type !== 'breadboard' && partDef(c).pins.some(pin => bbHoleAt(c.x + pin.dx - q.x, c.y + pin.dy - q.y, 4.8))) ids.add(c.id)
+      onChange({ ...doc, parts: doc.parts.map(q => ids.has(q.id) ? { ...q, x: Math.round((q.x + dx) * 10) / 10, y: Math.round((q.y + dy) * 10) / 10 } : q) })
+    }
   }
 
   function gpioState(pin: PinDef): number | null {
@@ -376,7 +480,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
       const pa = isProbe(ref, probeA), pb = isProbe(ref, probeB)
       const v = (pa || pb) ? netVolt(ref) : null
       return (
-        <g key={pin.id} data-pin="1" transform={`translate(${part.x + pin.dx},${part.y + pin.dy})`}
+        <g key={pin.id} data-pin="1" data-ref={`${part.id}|${pin.id}`} transform={`translate(${part.x + pin.dx},${part.y + pin.dy})`}
           onPointerDown={e => onPinDown(e, ref)}
           onPointerUp={e => onPinUp(e, ref)}
           onPointerEnter={() => {
@@ -385,7 +489,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
           }}
           onPointerLeave={() => setHoverPin(null)}
           style={{ cursor: 'crosshair' }}>
-          <circle r={hitR} fill="rgba(0,0,0,0)" data-pin="1" />
+          <circle r={hitR} fill="rgba(0,0,0,0)" data-pin="1" data-ref={`${part.id}|${pin.id}`} />
           {/* lỗ mạ vàng: vành annular + lỗ tối, màu trạng thái phát ra từ lỗ */}
           {st === 1 && <circle r={wk ? 5.5 : 7.5} fill="#00a57d" opacity={0.3} data-pin="1" />}
           <circle r={ringR ?? (pin.gpio != null ? 5 : 4.5)} data-pin="1"
@@ -539,7 +643,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
           <path d={`M ${part.x + 18} ${part.y + 2} q 2 -5 0 -8 q -2 5 4 4`} fill="none" stroke="#8a8f98" strokeWidth={1.2} opacity={0.8} />
           <text x={part.x + 22} y={part.y - 6} textAnchor="middle" fontSize={6} fill="#ff6b35">CHÁY</text>
         </>}
-        <text x={part.x + 22} y={part.y + 56} textAnchor="middle" fontSize={7} fill="#6b7280">
+        <text data-ro="1" x={part.x + 22} y={part.y + 56} textAnchor="middle" fontSize={7} fill="#6b7280">
           LED{iMa != null && running ? ` ${iMa.toFixed(1)}mA` : ''}
         </text>
         {renderPins(part)}
@@ -580,7 +684,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
             if (pressedRef) { setPressed(part.id, false); if (gpio != null && running) onInjectPin(gpio, null) }
           }}
           style={{ cursor: 'pointer' }} />
-        <text x={part.x + 26} y={part.y + 50} textAnchor="middle" fontSize={6.5} fill="#6b7280" style={{ pointerEvents: 'none' }}>
+        <text data-ro="1" x={part.x + 26} y={part.y + 50} textAnchor="middle" fontSize={6.5} fill="#6b7280" style={{ pointerEvents: 'none' }}>
           {gpio != null ? `→GPIO${gpio}` : 'nút'}
         </text>
         {renderPins(part)}
@@ -605,7 +709,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
           <path d={`M ${part.x + 52} ${part.y + 12} A 18 18 0 0 1 ${part.x + 52} ${part.y + 36}`} fill="none" stroke="#f5a524" strokeWidth={2} opacity={0.8} />
           <path d={`M ${part.x + 58} ${part.y + 6} A 28 28 0 0 1 ${part.x + 58} ${part.y + 42}`} fill="none" stroke="#f5a524" strokeWidth={2} opacity={0.45} />
         </>}
-        <text x={part.x + 32} y={part.y + 54} textAnchor="middle" fontSize={6.5} fill="#6b7280">
+        <text data-ro="1" x={part.x + 32} y={part.y + 54} textAnchor="middle" fontSize={6.5} fill="#6b7280">
           BUZZER{pw && pw.duty > 0.01 ? ` ${Math.round(pw.freq)}Hz` : ''}
         </text>
         {renderPins(part)}
@@ -621,7 +725,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     let angle = lv === 1 ? 40 : lv === 0 ? -40 : 0
     if (pw && pw.freq >= 40 && pw.freq <= 400) {
       const us = pw.duty * (1_000_000 / pw.freq)
-      angle = Math.max(-90, Math.min(90, ((us - 500) / 2000) * 180 - 90))
+      angle = Math.max(-90, Math.min(90, ((us - 544) / 1856) * 180 - 90))
     }
     return (
       <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
@@ -647,7 +751,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
           <circle cx={part.x + 48} cy={part.y + 2} r={2.4} fill="#9aa0a8" />
           <rect x={part.x + 44.8} y={part.y + 6} width={6.4} height={2.4} rx={1} fill="#9aa0a8" opacity={0.7} />
         </g>
-        <text x={part.x + 48} y={part.y + 70} textAnchor="middle" fontSize={6.5} fill="#6b7280">
+        <text data-ro="1" x={part.x + 48} y={part.y + 70} textAnchor="middle" fontSize={6.5} fill="#6b7280">
           SERVO{pw ? ` ${Math.round(angle + 90)}°` : gpio != null ? `→GPIO${gpio}` : ''}
         </text>
         {renderPins(part)}
@@ -748,7 +852,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
         <line x1={part.x + 14.5} y1={part.y + 46.5} x2={part.x + 18.5} y2={part.y + 50.5} stroke="#b07a1a" strokeWidth={0.8} />
         <rect x={part.x + 26} y={part.y + 44} width={9} height={9} rx={1.5} fill="#f08a24" stroke="#b07a1a" />
         <line x1={part.x + 28.5} y1={part.y + 46.5} x2={part.x + 32.5} y2={part.y + 50.5} stroke="#b07a1a" strokeWidth={0.8} />
-        <text x={part.x + 35} y={part.y + 56} textAnchor="middle" fontSize={6.5} fill="#6b7280">PIR{gpio != null ? `→GPIO${gpio}` : ''}</text>
+        <text data-ro="1" x={part.x + 35} y={part.y + 56} textAnchor="middle" fontSize={6.5} fill="#6b7280">PIR{gpio != null ? `→GPIO${gpio}` : ''}</text>
         {renderPins(part)}
       </g>
     )
@@ -757,17 +861,18 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
   const [pirBusy, setPirBusy] = useState<Record<string, boolean>>({})
 
   function renderRelay(part: CircuitPart) {
-    const on = running && netLevel({ part: part.id, pin: 'IN' }) === 1
+    const lv = netLevel({ part: part.id, pin: 'IN' }), on = running && (part.props.activeLow ? lv === 0 : lv === 1)
     return (
       <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
         <rect x={part.x + 4} y={part.y + 4} width={84} height={48} rx={4} fill="url(#pcbBlue)" stroke="#16406e" strokeWidth={1.2} />
         <rect x={part.x + 4} y={part.y + 4} width={84} height={48} rx={4} fill="url(#hatch)" style={{ pointerEvents: 'none' }} />
         {/* khối relay đen SRD + nắp sáng */}
-        <rect x={part.x + 10} y={part.y + 10} width={34} height={34} rx={2} fill="#1c1f26" stroke={on ? '#f5a524' : '#343942'} strokeWidth={on ? 1.6 : 1} />
-        <rect x={part.x + 10} y={part.y + 10} width={34} height={9} rx={2} fill="#22262d" />
+        <rect x={part.x + 10} y={part.y + 10} width={34} height={34} rx={2} fill="url(#songle)" stroke={on ? '#f5a524' : '#343942'} strokeWidth={on ? 1.6 : 1} />
+        <rect x={part.x + 10} y={part.y + 10} width={34} height={5} rx={2} fill="#ffffff" opacity={0.18} />
+        <text x={part.x + 27} y={part.y + 19} textAnchor="middle" fontSize={4.5} fontWeight={700} fill="#ffffff">SONGLE</text>
         <text x={part.x + 27} y={part.y + 26} textAnchor="middle" fontSize={5.5} fill="#e8edf4" fontFamily="monospace">SRD-</text>
         <text x={part.x + 27} y={part.y + 33} textAnchor="middle" fontSize={5.5} fill="#e8edf4" fontFamily="monospace">05VDC</text>
-        <text x={part.x + 27} y={part.y + 40} textAnchor="middle" fontSize={4} fill="#8a8f98" fontFamily="monospace">10A 250VAC</text>
+        <text x={part.x + 27} y={part.y + 40} textAnchor="middle" fontSize={4} fill="#d5e4f7" fontFamily="monospace">10A 250VAC</text>
         {/* opto + LED trạng thái + diode */}
         <rect x={part.x + 48} y={part.y + 12} width={8} height={8} rx={1} fill="#22262d" stroke="#3a4048" />
         <rect x={part.x + 48} y={part.y + 24} width={5} height={8} rx={1} fill="#3a1a1e" stroke="#5a3238" strokeWidth={0.5} />
@@ -784,7 +889,13 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
             <line x1={part.x + 71} y1={part.y + cy} x2={part.x + 75} y2={part.y + cy} stroke="#3a4048" strokeWidth={0.9} />
           </g>
         ))}
-        <text x={part.x + 46} y={part.y + 52} textAnchor="middle" fontSize={6.5} fill="#b8c9dd">RELAY {on ? 'ON' : ''}</text>
+        <text data-ro="1" x={part.x + 40} y={part.y + 52} textAnchor="middle" fontSize={6.5} fill="#b8c9dd">RELAY {on ? 'ON' : ''}</text>
+        <g data-ro="1" onPointerDown={e => { e.stopPropagation(); onChange({ ...doc, parts: doc.parts.map(q => q.id === part.id ? { ...q, props: { ...q.props, activeLow: !q.props.activeLow } } : q) }) }} style={{ cursor: 'pointer' }}>
+          <text x={part.x + 70} y={part.y + 44} textAnchor="middle" fontSize={4} fill="#8fa3bf">L  H</text>
+          <rect x={part.x + 63} y={part.y + 46} width={14} height={6} rx={0.8} fill="#0d1b2e" stroke="#3a4a63" strokeWidth={0.5} />
+          <rect x={part.x + (part.props.activeLow ? 63.6 : 69.4)} y={part.y + 46.6} width={7} height={4.8} rx={0.8} fill="#f5d024" />
+          <title>Jumper mức kích — {part.props.activeLow ? 'LOW (mức thấp hút)' : 'HIGH (mức cao hút)'}</title>
+        </g>
         {renderPins(part)}
       </g>
     )
@@ -799,25 +910,28 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     const spd = pw ? ` ${Math.round(pw.duty * 100)}%` : ''
     return (
       <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
-        <circle cx={part.x + 56} cy={part.y + 30} r={26} fill="url(#metal)" stroke={spin ? '#00a57d' : '#5c6470'} strokeWidth={spin ? 2.5 : 1.4} />
-        {/* 2 tai tiếp điểm + vành nắp sau */}
-        <rect x={part.x + 26} y={part.y + 24} width={7} height={12} rx={1.5} fill="url(#gold)" stroke="#8a6d14" strokeWidth={0.5} />
-        <rect x={part.x + 26} y={part.y + 40} width={7} height={12} rx={1.5} fill="url(#gold)" stroke="#8a6d14" strokeWidth={0.5} />
-        <circle cx={part.x + 56} cy={part.y + 30} r={23.5} fill="none" stroke="#8a919e" strokeWidth={0.8} opacity={0.7} />
-        <circle cx={part.x + 56} cy={part.y + 30} r={20} fill="#dfe3ea" stroke="#b9bfc9" strokeWidth={0.7} />
+        <rect x={part.x + 0} y={part.y + 27} width={15} height={20} rx={1.5} fill="url(#pcbBlue)" stroke="#16406e" strokeWidth={0.6} />
+        <rect x={part.x + 5.5} y={part.y + 33} width={7} height={8} rx={0.6} fill="#1a1d24" />
+        <path d={`M ${part.x + 14} ${part.y + 33} C ${part.x + 20} ${part.y + 33}, ${part.x + 22} ${part.y + 28}, ${part.x + 30} ${part.y + 28}`} fill="none" stroke="#c62828" strokeWidth={1.6} strokeLinecap="round" />
+        <path d={`M ${part.x + 14} ${part.y + 41} C ${part.x + 20} ${part.y + 41}, ${part.x + 22} ${part.y + 46}, ${part.x + 30} ${part.y + 46}`} fill="none" stroke="#1c1f26" strokeWidth={1.6} strokeLinecap="round" />
+        {/* động cơ 130 nhìn ngang: thân inox bo tròn, nắp nhựa đen sau có 2 tab hàn, vành trước + trục nhô */}
+        <rect x={part.x + 30} y={part.y + 14} width={5} height={36} rx={1.5} fill="#16181d" stroke="#0b0c0f" strokeWidth={0.5} />
+        <rect x={part.x + 27} y={part.y + 25} width={5} height={5} rx={0.8} fill="url(#gold)" stroke="#8a6d14" strokeWidth={0.4} />
+        <rect x={part.x + 27} y={part.y + 43} width={5} height={5} rx={0.8} fill="url(#gold)" stroke="#8a6d14" strokeWidth={0.4} />
+        <path d={`M ${part.x + 35} ${part.y + 12} H ${part.x + 68} Q ${part.x + 74} ${part.y + 12} ${part.x + 74} ${part.y + 18} V ${part.y + 46} Q ${part.x + 74} ${part.y + 52} ${part.x + 68} ${part.y + 52} H ${part.x + 35} Z`} fill="url(#metal)" stroke={spin ? '#00a57d' : '#5c6470'} strokeWidth={spin ? 2 : 1} />
+        <rect x={part.x + 35} y={part.y + 12} width={33} height={4.5} fill="#fff" opacity={0.28} />
+        <rect x={part.x + 35} y={part.y + 47.5} width={33} height={4.5} fill="#000" opacity={0.18} />
+        <rect x={part.x + 40} y={part.y + 24} width={22} height={16} rx={1.5} fill="#f2f3f5" opacity={0.9} />
+        <text x={part.x + 51} y={part.y + 31.5} textAnchor="middle" fontSize={4.4} fontWeight={700} fill="#2a2f38">RF-130</text>
+        <text x={part.x + 51} y={part.y + 37} textAnchor="middle" fontSize={3.3} fill="#4a4f57">DC 3-6V</text>
+        <rect x={part.x + 74} y={part.y + 24} width={4} height={16} rx={1} fill="#b9bfc9" stroke="#7d8390" strokeWidth={0.4} />
+        <rect x={part.x + 78} y={part.y + 30} width={8} height={4} rx={1} fill="url(#metal)" stroke="#7d8390" strokeWidth={0.4} />
         {spin ? (
-          <g className="spin" style={{ animationDuration: `${Math.max(.25, 1 - (pw ? pw.duty : .5))}s`, animationDirection: in1 ? 'normal' : 'reverse' }}>
-            <ellipse cx={part.x + 56} cy={part.y + 30} rx={4} ry={16} fill="#f5a524" opacity={0.9} />
-            <ellipse cx={part.x + 56} cy={part.y + 30} rx={16} ry={4} fill="#f5a524" opacity="0.9" />
-          </g>
+          <ellipse cx={part.x + 84} cy={part.y + 32} rx={3.4} ry={17} fill="#f5a524" opacity={0.5} />
         ) : (
-          <>
-            <circle cx={part.x + 56} cy={part.y + 30} r={11} fill="none" stroke="#b9bfc9" strokeWidth={0.8} />
-            <text x={part.x + 56} y={part.y + 34.5} textAnchor="middle" fontSize={12} fill="#6b7280">M</text>
-          </>
+          <rect x={part.x + 82.6} y={part.y + 18} width={2.8} height={28} rx={1.4} fill="#f5a524" opacity={0.95} />
         )}
-        <circle cx={part.x + 56} cy={part.y + 30} r={4} fill="#5c6470" stroke="#343942" strokeWidth={0.6} />
-        <text x={part.x + 56} y={part.y + 66} textAnchor="middle" fontSize={6.5} fill="#6b7280">
+        <text data-ro="1" x={part.x + 56} y={part.y + 66} textAnchor="middle" fontSize={6.5} fill="#6b7280">
           DC {!en ? '· EN off' : in1 === in2 ? '· hãm' : `· quay${spd}`}
         </text>
         {renderPins(part)}
@@ -857,13 +971,13 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
         <rect x={part.x + 40} y={part.y + 10} width={16} height={10} rx={1.5} fill="#22262d" stroke="#3a4048" />
         <rect x={part.x + 42} y={part.y + 12} width={12} height={6} rx={0.8} fill="none" stroke="#3a4048" strokeWidth={0.5} />
         <rect x={part.x + 30} y={part.y + 10} width={7} height={4} rx={1} fill="url(#metal)" stroke="#8a8f98" strokeWidth={0.5} />
-        <foreignObject overflow="visible" x={part.x + 26} y={part.y + 2} width={44} height={20}>
+        <foreignObject data-ro="1" overflow="visible" x={part.x + 26} y={part.y + 2} width={44} height={20}>
           <input type="range" min={2} max={200} value={dist} title={`${dist} cm`}
             onPointerDown={e => e.stopPropagation()}
             onChange={e => onChange({ ...doc, parts: doc.parts.map(q => q.id === part.id ? { ...q, props: { ...q.props, distance: Number(e.target.value) } } : q) })}
             style={rangeStyle(part, 42)} />
         </foreignObject>
-        <text x={part.x + 48} y={part.y + 44} textAnchor="middle" fontSize={7} fill="#b8c9dd">{dist}cm</text>
+        <text data-ro="1" x={part.x + 48} y={part.y + 44} textAnchor="middle" fontSize={7} fill="#b8c9dd">{dist}cm</text>
         {renderPins(part)}
       </g>
     )
@@ -878,6 +992,9 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     }
     return (
       <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
+        {/* 2 chân thép mạ thiếc từ đế xuống lỗ cắm */}
+        <line x1={part.x + 16.8} y1={part.y + 30} x2={part.x + 16.8} y2={part.y + 65} stroke="#aab0b8" strokeWidth={1.3} />
+        <line x1={part.x + 40} y1={part.y + 30} x2={part.x + 40} y2={part.y + 65} stroke="#aab0b8" strokeWidth={1.3} />
         <circle cx={part.x + 28} cy={part.y + 20} r={16} fill="#8e5b32" stroke="#5b3a1e" strokeWidth={1.4} />
         <circle cx={part.x + 28} cy={part.y + 20} r={13.5} fill="none" stroke="#7a4522" strokeWidth={0.7} />
         {/* serpentine photoresist phủ mặt */}
@@ -885,13 +1002,13 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
           <path key={dy} d={`M ${part.x + 19} ${part.y + dy} q 9 -6 18 0 q -9 6 -18 0`} fill="none" stroke="#f5d024" strokeWidth={1.1} />
         ))}
         <ellipse cx={part.x + 22} cy={part.y + 13} rx={4} ry={6} fill="#fff" opacity={0.18} />
-        <foreignObject overflow="visible" x={part.x + 2} y={part.y + 38} width={52} height={18}>
+        <foreignObject data-ro="1" overflow="visible" x={part.x + 2} y={part.y + 38} width={52} height={18}>
           <input type="range" min={0} max={1000} value={lux} title={`${lux} lux`}
             onPointerDown={e => e.stopPropagation()}
             onChange={e => apply(Number(e.target.value))}
             style={rangeStyle(part, 50)} />
         </foreignObject>
-        <text x={part.x + 28} y={part.y + 55} textAnchor="middle" fontSize={6.5} fill="#6b7280">LDR {lux}lx</text>
+        <text data-ro="1" x={part.x + 28} y={part.y + 55} textAnchor="middle" fontSize={6.5} fill="#6b7280">LDR {lux}lx</text>
         {renderPins(part)}
       </g>
     )
@@ -915,13 +1032,13 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
           <line x1={part.x + 21} y1={part.y + 20} x2={part.x + 35} y2={part.y + 20} stroke="#8a8272" strokeWidth={1.6} />
         </g>
         <circle cx={part.x + 28} cy={part.y + 20} r={2.2} fill="#5c6470" />
-        <foreignObject overflow="visible" x={part.x + 2} y={part.y + 38} width={52} height={18}>
+        <foreignObject data-ro="1" overflow="visible" x={part.x + 2} y={part.y + 38} width={52} height={18}>
           <input type="range" min={0} max={100} value={v} title={`${v}%`}
             onPointerDown={e => e.stopPropagation()}
             onChange={e => apply(Number(e.target.value))}
             style={rangeStyle(part, 50)} />
         </foreignObject>
-        <text x={part.x + 28} y={part.y + 56} textAnchor="middle" fontSize={6.5} fill="#6b7280">POT {v}%</text>
+        <text data-ro="1" x={part.x + 28} y={part.y + 56} textAnchor="middle" fontSize={6.5} fill="#6b7280">POT {v}%</text>
         {renderPins(part)}
       </g>
     )
@@ -949,7 +1066,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
         {[d1, d2, mul, 9].map((b, i) => (
           <rect key={i} x={part.x + 16 + i * 8} y={part.y + 4} width={4} height={16} fill={BAND_COLORS[b]} />
         ))}
-        <text x={part.x + 32} y={part.y + 33} textAnchor="middle" fontSize={6.5} fill="#6b7280">
+        <text data-ro="1" x={part.x + 32} y={part.y + 33} textAnchor="middle" fontSize={6.5} fill="#6b7280">
           {ohms >= 1000 ? `${ohms / 1000}kΩ` : `${ohms}Ω`}{iMa != null && running ? ` ${iMa.toFixed(1)}mA` : ''}
         </text>
         {renderPins(part)}
@@ -960,16 +1077,17 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     const uf = Number(part.props.uf ?? 100)
     return (
       <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
-        <line x1={part.x + 12} y1={part.y + 18} x2={part.x + 12} y2={part.y + 38} stroke="#9aa0a8" strokeWidth={1.8} />
-        <line x1={part.x + 28} y1={part.y + 18} x2={part.x + 28} y2={part.y + 38} stroke="#9aa0a8" strokeWidth={1.8} />
-        {/*  - :    +   */}
-        <rect x={part.x + 5} y={part.y + 4} width={30} height="17" rx="4" fill="#1c1f26" stroke="#343942" />
-        <rect x={part.x + 5} y={part.y + 4} width={30} height={6} rx="3" fill="url(#metal)" opacity="0.9" />
-        {/* vạch khắc chữ K trên nắp tụ */}
-        <path d={`M ${part.x + 11} ${part.y + 5.5} l 4 3 M ${part.x + 15} ${part.y + 5.5} l -4 3`} stroke="#5c6470" strokeWidth={0.7} />
-        <rect x={part.x + 23} y={part.y + 5} width="10" height="15" fill="#c9cdd4" opacity="0.85" />
-        <line x1={part.x + 28} y1={part.y + 7} x2={part.x + 28} y2={part.y + 18} stroke="#3a4048" strokeWidth="1" />
-        <text x={part.x + 20} y={part.y + 32} textAnchor="middle" fontSize={6.5} fill="#6b7280">{uf}µF</text>
+        {/* tụ hoá radial đứng: thân trụ xanh sẫm, dải cực âm bạc có dấu −, nắp nhôm có rãnh chữ K, đế cao su đen */}
+        <line x1={part.x + 10.8} y1={part.y + 28} x2={part.x + 10.8} y2={part.y + 38} stroke="#aab0b8" strokeWidth={1.4} />
+        <line x1={part.x + 29.2} y1={part.y + 28} x2={part.x + 29.2} y2={part.y + 38} stroke="#aab0b8" strokeWidth={1.4} />
+        <path d={`M ${part.x + 8} ${part.y + 8} V ${part.y + 26} A 12 3.4 0 0 0 ${part.x + 32} ${part.y + 26} V ${part.y + 8} Z`} fill="url(#capBody)" stroke="#0b1a33" strokeWidth={0.6} />
+        <path d={`M ${part.x + 26.2} ${part.y + 8.6} V ${part.y + 28.4} Q ${part.x + 28.8} ${part.y + 28} ${part.x + 31.9} ${part.y + 26.4} V ${part.y + 8} Z`} fill="#c9ced6" opacity={0.92} />
+        {[11, 15.5, 20, 24].map(dy => <rect key={dy} x={part.x + 27.6} y={part.y + dy} width={2.8} height={0.9} fill="#2b2f36" />)}
+        <path d={`M ${part.x + 8} ${part.y + 23.2} A 12 3.4 0 0 0 ${part.x + 32} ${part.y + 23.2} V ${part.y + 26} A 12 3.4 0 0 1 ${part.x + 8} ${part.y + 26} Z`} fill="#0d0f12" opacity={0.55} />
+        <ellipse cx={part.x + 20} cy={part.y + 8} rx={12} ry={3.4} fill="url(#metal)" stroke="#6a7078" strokeWidth={0.5} />
+        <ellipse cx={part.x + 20} cy={part.y + 8} rx={9} ry={2.3} fill="none" stroke="#8a8f98" strokeWidth={0.4} />
+        <path d={`M ${part.x + 15} ${part.y + 8} H ${part.x + 25} M ${part.x + 20} ${part.y + 6.2} V ${part.y + 9.8}`} stroke="#7d8390" strokeWidth={0.5} fill="none" />
+        <text x={part.x + 16.5} y={part.y + 19} textAnchor="middle" fontSize={3.4} fontWeight={700} fill="#f1f3f6" fontFamily="monospace" transform={`rotate(-90 ${part.x + 16.5} ${part.y + 19})`}>{uf}µF 16V</text>
         {renderPins(part)}
       </g>
     )
@@ -980,14 +1098,13 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     const iMa = elec?.elemI.get(`${part.id}:ce`)
     return (
       <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
-        {[12, 28, 44].map(dx => <line key={dx} x1={part.x + dx} y1={part.y + 42} x2={part.x + dx} y2={part.y + 64} stroke="#9aa0a8" strokeWidth={1.8} />)}
+        {thLegs(part, [12, 28, 44], 42, 1.4)}
         <path d={`M ${part.x + 8} ${part.y + 42} L ${part.x + 8} ${part.y + 14} A 20 20 0 0 1 ${part.x + 48} ${part.y + 14} L ${part.x + 48} ${part.y + 42} Z`}
           fill={on ? '#1f4e79' : 'url(#plastic)'} stroke={on ? '#00a57d' : '#4a4f57'} strokeWidth={on ? 2 : 1.2} />
-        <rect x={part.x + 8} y={part.y + 20} width="5" height="22" fill="#0c0e12" opacity="0.6" />
-        <text x={part.x + 28} y={part.y + 28} textAnchor="middle" fontSize={9} fontWeight={700} fill={on ? '#00a57d' : '#8a8f98'}>{npn ? 'NPN' : 'PNP'}</text>
-        <text x={part.x + 28} y={part.y + 38} textAnchor="middle" fontSize={6} fill="#6b7280">{npn ? 'S8050' : 'S8550'}</text>
+        <text data-ro="1" x={part.x + 28} y={part.y + 28} textAnchor="middle" fontSize={9} fontWeight={700} fill={on ? '#00a57d' : '#8a8f98'}>{npn ? 'NPN' : 'PNP'}</text>
+        <text x={part.x + 28} y={part.y + 38} textAnchor="middle" fontSize={6} fill="#9aa0a8">{npn ? 'S8050' : 'S8550'}</text>
         {on && <circle cx={part.x + 46} cy={part.y + 18} r={4} fill="#00a57d" />}
-        <text x={part.x + 28} y={part.y + 56} textAnchor="middle" fontSize={6} fill="#6b7280">
+        <text data-ro="1" x={part.x + 28} y={part.y + 56} textAnchor="middle" fontSize={6} fill="#6b7280">
           {on ? `ON${iMa != null ? ` ${iMa.toFixed(1)}mA` : ''}` : 'off'} E·B·C
         </text>
         {renderPins(part)}
@@ -999,12 +1116,13 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     const conducting = running && (iMa ?? 0) > 0.05
     return (
       <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
-        <line x1={part.x} y1={part.y + 12} x2={part.x + 14} y2={part.y + 12} stroke="#9aa0a8" strokeWidth={1.8} />
-        <line x1={part.x + 42} y1={part.y + 12} x2={part.x + 56} y2={part.y + 12} stroke="#9aa0a8" strokeWidth={1.8} />
-        <rect x={part.x + 14} y={part.y + 4} width={28} height={16} rx={6} fill={conducting ? '#8a2020' : '#3a1a1e'} stroke={conducting ? '#e5484d' : '#5a3238'} />
-        <rect x={part.x + 14} y={part.y + 5} width={28} height={6} rx="3" fill="#fff" opacity={0.12} />
-        <rect x={part.x + 35} y={part.y + 4} width={5} height={16} fill="#c9cdd4" />
-        <text x={part.x + 28} y={part.y + 32} textAnchor="middle" fontSize={6.5} fill="#6b7280">
+        <line x1={part.x} y1={part.y + 12} x2={part.x + 15} y2={part.y + 12} stroke="#aab0b8" strokeWidth={1.4} />
+        <line x1={part.x + 41} y1={part.y + 12} x2={part.x + 56} y2={part.y + 12} stroke="#aab0b8" strokeWidth={1.4} />
+        {/* 1N4007 DO-41: thân epoxy đen, vạch bạc phía cathode */}
+        <rect x={part.x + 15} y={part.y + 6} width={26} height={12} rx={4} fill="url(#cylBlackH)" stroke="#0b0c0f" strokeWidth={0.5} />
+        <rect x={part.x + 34} y={part.y + 6} width={3.6} height={12} fill="#c4c9d1" />
+        <rect x={part.x + 15} y={part.y + 7} width={26} height={2.6} rx={1.3} fill="#fff" opacity={conducting ? 0.18 : 0.1} />
+        <text data-ro="1" x={part.x + 28} y={part.y + 32} textAnchor="middle" fontSize={6.5} fill="#6b7280">
           1N4007{iMa != null && running ? ` ${iMa.toFixed(1)}mA` : ''}
         </text>
         {renderPins(part)}
@@ -1017,15 +1135,17 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
       <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
         <line x1={part.x + 12} y1={part.y + 20} x2={part.x + 12} y2={part.y + 44} stroke="#9aa0a8" strokeWidth={1.8} />
         <line x1={part.x + 32} y1={part.y + 20} x2={part.x + 32} y2={part.y + 44} stroke="#9aa0a8" strokeWidth={1.8} />
-        <circle cx={part.x + 22} cy={part.y + 12} r="11" fill={t > 60 ? '#a34a24' : t < 10 ? '#2a5f8f' : '#3d6b4a'} stroke="#4a4f57" strokeWidth={1.2} />
-        <ellipse cx={part.x + 18} cy={part.y + 8} rx="3.5" ry="5" fill="#fff" opacity="0.2" />
-        <foreignObject overflow="visible" x={part.x - 2} y={part.y + 26} width={50} height={18}>
+        <circle cx={part.x + 22} cy={part.y + 12} r="11" fill="url(#knob)" stroke="#0c0d10" strokeWidth={1.2} />
+        <circle cx={part.x + 22} cy={part.y + 12} r="9.2" fill="none" stroke={t > 60 ? '#e5714a' : t < 10 ? '#5d9cec' : '#3a3f47'} strokeWidth={0.9} opacity={0.9} />
+        <ellipse cx={part.x + 18} cy={part.y + 7.5} rx="3.5" ry="4.2" fill="#fff" opacity="0.16" />
+        <text x={part.x + 22} y={part.y + 14.4} textAnchor="middle" fontSize={5} fontWeight={700} fill="#d9dde4" fontFamily="monospace">103</text>
+        <foreignObject data-ro="1" overflow="visible" x={part.x - 2} y={part.y + 26} width={50} height={18}>
           <input type="range" min={-20} max={120} value={t} title={`${t}°C — NTC đổi trở kháng thật trong solver`}
             onPointerDown={e => e.stopPropagation()}
             onChange={e => onChange({ ...doc, parts: doc.parts.map(q => q.id === part.id ? { ...q, props: { ...q.props, temp: Number(e.target.value) } } : q) })}
             style={rangeStyle(part, 48)} />
         </foreignObject>
-        <text x={part.x + 22} y={part.y + 58} textAnchor="middle" fontSize={6.5} fill="#6b7280">NTC {t}°C</text>
+        <text data-ro="1" x={part.x + 22} y={part.y + 58} textAnchor="middle" fontSize={6.5} fill="#6b7280">NTC {t}°C</text>
         {renderPins(part)}
       </g>
     )
@@ -1075,9 +1195,23 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     return t && t.kind === kind ? dev?.[`${kind}:${t.idx}`] : undefined
   }
   /** Inject mV vào kênh ADC của GPIO mà chân ref nối vào. */
-  function setAnalog(ref: CircuitPin, mv: number) {
-    const c = analogCommand(doc, nets, ref, mv)
-    if (c) onPinCommand?.(c)
+  function setAnalog(ref: CircuitPin, mv3v3: number) {
+    const g = boardGpioFor(nets, ref)
+    if (g == null) return
+    // biến trở/LDR/NTC… đang nằm trong mạch đã giải → áp thật do bộ giải mạch đẩy xuống ADC (IotLabPage)
+    const ptype = doc.parts.find(p => p.id === ref.part)?.type ?? ''
+    const nk = netOf(nets, ref)?.key
+    if (SOLVED_ANALOG.has(ptype) && nk != null && elec?.netV.has(nk)) return
+    const mv = analogMv(doc, nets, ref.part, mv3v3)
+    // Board AVR: A0-A5 = gpio 14-19 → kênh ADC 0-5 trực tiếp.
+    const net = netOf(nets, ref)
+    const avrBoard = net?.pins.some(q => {
+      const t = doc.parts.find(p => p.id === q.part)?.type
+      return t === 'arduino-uno' || t === 'arduino-nano'
+    })
+    if (avrBoard && g >= 14 && g <= 19) { onPinCommand?.(`adc 0 ${g - 14} ${Math.round(mv)}`); return }
+    const ch = adcChannelOf(g)
+    if (ch) onPinCommand?.(`adc ${ch.unit} ${ch.ch} ${Math.round(mv)}`)
   }
   /** PWM trên GPIO mà chân ref nối vào (route+pwm events). */
   function pwmOf(ref: CircuitPin) {
@@ -1093,7 +1227,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
   function propSlider(part: CircuitPart, x: number, y: number, w: number,
     min: number, max: number, value: number, prop: string, onAfter?: (v: number, p: CircuitPart) => void) {
     return (
-      <foreignObject overflow="visible" x={x} y={y} width={w} height={18}>
+      <foreignObject data-ro="1" overflow="visible" x={x} y={y} width={w} height={18}>
         <input type="range" min={min} max={max} value={value}
           onPointerDown={e => e.stopPropagation()}
           onChange={e => {
@@ -1126,7 +1260,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
         )}
         <rect x={part.x + 24} y={part.y + 44} width={52} height={14} fill="#3a6ea5" />
         <text x={part.x + 50} y={part.y + 54} textAnchor="middle" fontSize={6.5} fill="#fff" fontFamily="monospace" fontWeight={700}>AM2302</text>
-        <text x={part.x + 50} y={part.y + 64} textAnchor="middle" fontSize={6.5} fill="#6b7280">
+        <text data-ro="1" x={part.x + 50} y={part.y + 64} textAnchor="middle" fontSize={6.5} fill="#6b7280">
           {t.toFixed(0)}°C · {h.toFixed(0)}%{g == null ? ' ·chưa nối' : ''}
         </text>
         {propSlider(part, part.x + 2, part.y + 56, 46, -10, 80, t, 'temp', v => arm(v, h))}
@@ -1167,7 +1301,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
         <g transform={`translate(${part.x + 10},${part.y + 12}) scale(0.9375)`}>
           {px.map((p, i) => <rect key={i} x={p.x} y={p.y} width={1.15} height={1.15} fill="#7fd4ff" />)}
         </g>
-        <text x={part.x + 70} y={part.y + 86} textAnchor="middle" fontSize={6} fill="#6b7280">
+        <text data-ro="1" x={part.x + 70} y={part.y + 86} textAnchor="middle" fontSize={6} fill="#6b7280">
           SSD1306{running && !wired ? ' ·chưa nối I2C' : ''}
         </text>
         {renderPins(part)}
@@ -1228,8 +1362,16 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     return (
       <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
         {/* module matrix: PCB + khung bezel + pip lõm trong giếng */}
-        <rect x={part.x + 2} y={part.y + 2} width={100} height={88} rx={5} fill="#101318" stroke="#4a4f57" strokeWidth={1.2} />
-        <rect x={part.x + 7} y={part.y + 7} width={90} height={78} rx={3} fill="#22262d" stroke="#000" strokeWidth={0.8} />
+        <rect x={part.x + 2} y={part.y + 2} width={100} height={100} rx={4} fill="#1d6f48" stroke="#0e3d27" strokeWidth={1.2} />
+        <rect x={part.x + 2} y={part.y + 2} width={100} height={100} rx={4} fill="url(#hatch)" style={{ pointerEvents: 'none' }} />
+        {[[7, 95], [97, 95]].map(([hx, hy], i) => (
+          <g key={'mh' + i}><circle cx={part.x + hx} cy={part.y + hy} r={2.6} fill="none" stroke="url(#gold)" strokeWidth={1} /><circle cx={part.x + hx} cy={part.y + hy} r={1.4} fill="#0a0c0f" /></g>
+        ))}
+        <rect x={part.x + 22} y={part.y + 88} width={34} height={9} rx={1} fill="#16181d" stroke="#343942" strokeWidth={0.6} />
+        {Array.from({ length: 8 }, (_, i) => <g key={'lg' + i}><line x1={part.x + 24.5 + i * 4} y1={part.y + 85.5} x2={part.x + 24.5 + i * 4} y2={part.y + 88} stroke="#aab0b8" strokeWidth={0.8} /><line x1={part.x + 24.5 + i * 4} y1={part.y + 97} x2={part.x + 24.5 + i * 4} y2={part.y + 99.5} stroke="#aab0b8" strokeWidth={0.8} /></g>)}
+        <text x={part.x + 39} y={part.y + 94.6} textAnchor="middle" fontSize={3.6} fill="#9aa3b0" fontFamily="monospace">MAX7219</text>
+        {[[62, 90], [69, 90], [76, 90]].map(([cx, cy], i) => <rect key={'sc' + i} x={part.x + cx} y={part.y + cy} width={5} height={3} rx={0.4} fill={i === 1 ? '#b98a52' : '#1c1d21'} />)}
+        <rect x={part.x + 7} y={part.y + 7} width={90} height={78} rx={2} fill="#16181d" stroke="#000" strokeWidth={0.8} />
         <rect x={part.x + 10} y={part.y + 10} width={84} height={72} rx={2} fill="#1a0d10" />
         {Array.from({ length: 8 }, (_, r) =>
           Array.from({ length: 8 }, (_, c) => {
@@ -1244,9 +1386,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
             )
           })
         )}
-        <text x={part.x + 52} y={part.y + 98} textAnchor="middle" fontSize={6} fill="#6b7280">
-          MAX7219{running && !wired ? ' ·chưa nối SPI' : ''}
-        </text>
+        {running && !wired && <text data-ro="1" x={part.x + 80} y={part.y + 97} textAnchor="middle" fontSize={4.5} fill="#f5d9a0">chưa nối SPI</text>}
         {renderPins(part)}
       </g>
     )
@@ -1304,7 +1444,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
             onClick={e => e.stopPropagation()} />
           <ellipse cx={4 + (jx / 100) * 60 - 3} cy={4 + (jy / 100) * 60 - 4} rx={4} ry={3} fill="#5a6270" opacity={0.6} />
         </g>
-        <text x={part.x + 50} y={part.y + 104} textAnchor="middle" fontSize={6} fill="#6b7280">
+        <text data-ro="1" x={part.x + 50} y={part.y + 104} textAnchor="middle" fontSize={6} fill="#6b7280">
           JOY X{jx} Y{jy}{sw ? ' ·SW' : ''}
         </text>
         {renderPins(part)}
@@ -1316,13 +1456,12 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     const t = Number(part.props.temp ?? 25)
     return (
       <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
-        {[8, 22, 36].map(dx => <line key={dx} x1={part.x + dx} y1={part.y + 40} x2={part.x + dx} y2={part.y + 64} stroke="#9aa0a8" strokeWidth={1.8} />)}
+        {thLegs(part, [8, 22, 36], 40, 1.4)}
         <path d={`M ${part.x + 6} ${part.y + 40} L ${part.x + 6} ${part.y + 16} A 16 16 0 0 1 ${part.x + 38} ${part.y + 16} L ${part.x + 38} ${part.y + 40} Z`}
           fill="url(#plastic)" stroke="#4a4f57" strokeWidth={1.2} />
-        <rect x={part.x + 6} y={part.y + 22} width="5" height="18" fill="#0c0e12" opacity="0.6" />
         <text x={part.x + 22} y={part.y + 30} textAnchor="middle" fontSize={7} fill="#c9cdd4">TMP36</text>
         {propSlider(part, part.x - 4, part.y + 40, 48, -40, 125, t, 'temp', v => setAnalog({ part: part.id, pin: 'OUT' }, 500 + v * 10))}
-        <text x={part.x + 22} y={part.y + 52} textAnchor="middle" fontSize={6} fill="#6b7280" style={{ pointerEvents: 'none' }}>{t}°C</text>
+        <text data-ro="1" x={part.x + 22} y={part.y + 52} textAnchor="middle" fontSize={6} fill="#6b7280" style={{ pointerEvents: 'none' }}>{t}°C</text>
         {renderPins(part)}
       </g>
     )
@@ -1353,7 +1492,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
           if (d0 != null && running) onInjectPin(d0, v > th ? 0 : 1)
           void np
         })}
-        <text x={part.x + 44} y={part.y + 74} textAnchor="middle" fontSize={6} fill="#6b7280">MQ2 {ppm}ppm</text>
+        <text data-ro="1" x={part.x + 44} y={part.y + 74} textAnchor="middle" fontSize={6} fill="#6b7280">MQ2 {ppm}ppm</text>
         {renderPins(part)}
       </g>
     )
@@ -1363,22 +1502,22 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     const m = Number(part.props.moist ?? 40)
     return (
       <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
-        {/* que dò mạ vàng nhọn + vân serpentine */}
-        {[0, 1, 2].map(i => (
-          <g key={i}>
-            <path d={`M ${part.x + 9 + i * 16} ${part.y + 30} L ${part.x + 9 + i * 16} ${part.y + 62} L ${part.x + 13.5 + i * 16} ${part.y + 70} L ${part.x + 18 + i * 16} ${part.y + 62} L ${part.x + 18 + i * 16} ${part.y + 30} Z`}
-              fill="url(#gold)" stroke="#8a6d14" strokeWidth={0.7} />
-            <path d={`M ${part.x + 10.5 + i * 16} ${part.y + 40} q 3 4 0 8 M ${part.x + 10.5 + i * 16} ${part.y + 52} q 3 4 0 8`}
-              fill="none" stroke="#8a6d14" strokeWidth={0.6} />
-          </g>
-        ))}
-        <rect x={part.x + 6} y={part.y + 4} width={64} height={28} rx={3} fill="url(#pcbBlue)" stroke="#16406e" strokeWidth={1.2} />
-        <rect x={part.x + 12} y={part.y + 10} width={12} height={10} rx={1.5} fill="#22262d" stroke="#3a4048" />
-        <circle cx={part.x + 34} cy={part.y + 15} r={2.6} fill={m > 60 ? '#22c55e' : '#3a4048'} />
-        <circle cx={part.x + 42} cy={part.y + 15} r={2.6} fill={m > 30 ? '#f5a524' : '#3a4048'} />
-        <text x={part.x + 56} y={part.y + 20} textAnchor="middle" fontSize={5} fill="#b8c9dd">SM</text>
+        {/* đầu dò FC-28: bản mạch chẻ 2 nhánh nhọn, vân thiếc zig-zag trên nền đen */}
+        <path d={`M ${part.x + 12} ${part.y + 28} H ${part.x + 64} V ${part.y + 60} L ${part.x + 56} ${part.y + 74} L ${part.x + 48} ${part.y + 60} V ${part.y + 42} H ${part.x + 28} V ${part.y + 60} L ${part.x + 20} ${part.y + 74} L ${part.x + 12} ${part.y + 60} Z`} fill="url(#pcbBlack)" stroke="#5a606a" strokeWidth={0.8} />
+        {[0, 1].map(i => {
+          const x0 = part.x + (i ? 50 : 14), x1 = x0 + 12
+          return <path key={i} d={`M ${x0 + 1.5} ${part.y + 44} H ${x1 - 1.5} M ${x1 - 1.5} ${part.y + 48} H ${x0 + 1.5} M ${x0 + 1.5} ${part.y + 52} H ${x1 - 1.5} M ${x1 - 1.5} ${part.y + 56} H ${x0 + 1.5} M ${x0 + 1.5} ${part.y + 60} H ${x1 - 1.5} M ${x1 - 1.5} ${part.y + 64} H ${x0 + 5}`} fill="none" stroke="#d5d9df" strokeWidth={1.4} strokeLinecap="round" opacity={0.92} />
+        })}
+        <rect x={part.x + 6} y={part.y + 4} width={64} height={26} rx={3} fill="url(#pcbBlue)" stroke="#16406e" strokeWidth={1.2} />
+        <rect x={part.x + 6} y={part.y + 4} width={64} height={26} rx={3} fill="url(#hatch)" style={{ pointerEvents: 'none' }} />
+        {[[10, 8], [66, 8], [10, 26], [66, 26]].map(([hx, hy], i) => <g key={'h' + i}><circle cx={part.x + hx} cy={part.y + hy} r={1.8} fill="none" stroke="url(#gold)" strokeWidth={0.7} /><circle cx={part.x + hx} cy={part.y + hy} r={0.9} fill="#0a0c0f" /></g>)}
+        {smdChip(part, 12, 14, 18, 'LM393')}
+        <rect x={part.x + 36} y={part.y + 14} width={11} height={9} rx={0.8} fill="#1d5fb4" stroke="#0f3a75" strokeWidth={0.5} />
+        <circle cx={part.x + 41.5} cy={part.y + 18.5} r={2.7} fill="url(#gold)" stroke="#8a6d14" strokeWidth={0.3} />
+        <rect x={part.x + 51} y={part.y + 15} width={2.4} height={4.2} rx={0.4} fill={m > 60 ? '#22c55e' : '#1c2a22'} />
+        <rect x={part.x + 56} y={part.y + 15} width={2.4} height={4.2} rx={0.4} fill={m > 30 ? '#ef4444' : '#2a1c1c'} />
         {propSlider(part, part.x + 2, part.y + 40, 60, 0, 100, m, 'moist', v => setAnalog({ part: part.id, pin: 'A0' }, 3300 - (v / 100) * 2100))}
-        <text x={part.x + 38} y={part.y + 62} textAnchor="middle" fontSize={6} fill="#6b7280">SOIL {m}%</text>
+        <text data-ro="1" x={part.x + 38} y={part.y + 62} textAnchor="middle" fontSize={6} fill="#6b7280">SOIL {m}%</text>
         {renderPins(part)}
       </g>
     )
@@ -1404,7 +1543,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
         <rect x={part.x + (pos === 0 ? 13 : pos === 2 ? 33 : 23)} y={part.y + 13.5} width={12} height={9} rx={2}
           fill="url(#metal)" stroke="#8a8f98" strokeWidth={0.7} style={{ cursor: 'pointer' }}
           onPointerDown={e => { e.stopPropagation(); apply(pos === 2 ? 0 : pos + 1) }} />
-        <text x={part.x + 30} y={part.y + 36} textAnchor="middle" fontSize={5.5} fill="#6b7280">SW{pos === 0 ? '·1' : pos === 2 ? '·2' : '·off'}</text>
+        <text data-ro="1" x={part.x + 30} y={part.y + 36} textAnchor="middle" fontSize={5.5} fill="#6b7280">SW{pos === 0 ? '·1' : pos === 2 ? '·2' : '·off'}</text>
         {renderPins(part)}
       </g>
     )
@@ -1507,7 +1646,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     return (
       <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
         {/* bo ULN2003 + động cơ 28BYJ có tai mặt bích + trục + dây màu */}
-        <rect x={part.x + 6} y={part.y + 44} width={104} height={30} rx={4} fill="url(#pcbBlue)" stroke="#16406e" strokeWidth={1.2} />
+        <rect x={part.x + 0} y={part.y + 34} width={110} height={62} rx={3} fill="url(#pcbBlue)" stroke="#16406e" strokeWidth={1.2} />
         <rect x={part.x + 90} y={part.y + 50} width={16} height={14} rx={1.5} fill="#f4f1ea" stroke="#c9c4b8" />
         {/* bó dây màu từ JST lên động cơ */}
         {(['#f08a24', '#f5d024', '#f43f5e', '#8a5a2b'] as const).map((cw, i) => (
@@ -1518,19 +1657,20 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
             fill={netLevel({ part: part.id, pin: p }) ? '#f5a524' : '#16406e'} />
         ))}
         <text x={part.x + 40} y={part.y + 66} textAnchor="middle" fontSize={7} fill="#b8c9dd">ULN2003</text>
-        {/* tai mặt bích 2 bên thân động cơ */}
-        <rect x={part.x + 34} y={part.y + 16} width={9} height={18} rx={2} fill="url(#metal)" stroke="#8a8f98" />
-        <circle cx={part.x + 38.5} cy={part.y + 22} r={2} fill="#a0a6b0" />
-        <rect x={part.x + 73} y={part.y + 16} width={9} height={18} rx={2} fill="url(#metal)" stroke="#8a8f98" />
-        <circle cx={part.x + 77.5} cy={part.y + 22} r={2} fill="#a0a6b0" />
-        {/* thân trụ + nắp trục có vấu */}
-        <circle cx={part.x + 58} cy={part.y + 26} r={18} fill="url(#metal)" stroke="#8a8f98" strokeWidth={1.4} />
-        <circle cx={part.x + 58} cy={part.y + 26} r={13} fill="#c9cdd4" stroke="#a0a6b0" strokeWidth={0.6} />
-        <g transform={`rotate(${ang} ${part.x + 58} ${part.y + 26})`} style={{ transition: 'rotate .1s' }}>
-          <rect x={part.x + 55.5} y={part.y + 15} width={5} height={12} rx={2} fill="#ab1f24" />
+        {/* động cơ 28BYJ-48: thân inox Ø28 đặt trên bo, 2 tai bắt vít, nắp trục có vấu, trục xoay theo xung */}
+        <ellipse cx={part.x + 62} cy={part.y + 56} rx={28} ry={5} fill="#000" opacity={0.18} />
+        <rect x={part.x + 29} y={part.y + 21} width={14} height={14} rx={3} fill="url(#metal)" stroke="#8a8f98" />
+        <circle cx={part.x + 35} cy={part.y + 28} r={2.6} fill="#2a2f38" />
+        <rect x={part.x + 81} y={part.y + 21} width={14} height={14} rx={3} fill="url(#metal)" stroke="#8a8f98" />
+        <circle cx={part.x + 89} cy={part.y + 28} r={2.6} fill="#2a2f38" />
+        <circle cx={part.x + 62} cy={part.y + 28} r={26} fill="url(#metal)" stroke="#8a8f98" strokeWidth={1.4} />
+        <circle cx={part.x + 62} cy={part.y + 28} r={22} fill="none" stroke="#fff" strokeOpacity={0.45} strokeWidth={0.8} />
+        <circle cx={part.x + 62} cy={part.y + 28} r={15} fill="#c9cdd4" stroke="#a0a6b0" strokeWidth={0.6} />
+        <g transform={`rotate(${ang} ${part.x + 62} ${part.y + 28})`} style={{ transition: 'rotate .1s' }}>
+          <rect x={part.x + 59.4} y={part.y + 16} width={5.2} height={13} rx={2.2} fill="#ab1f24" />
         </g>
-        <circle cx={part.x + 58} cy={part.y + 26} r={2.6} fill="#5c6470" />
-        <text x={part.x + 58} y={part.y + 86} textAnchor="middle" fontSize={6} fill="#6b7280">
+        <circle cx={part.x + 62} cy={part.y + 28} r={2.6} fill="#5c6470" />
+        <text data-ro="1" x={part.x + 58} y={part.y + 86} textAnchor="middle" fontSize={6} fill="#6b7280">
           STEPPER·{running ? `${Math.round(prev.steps)} steps` : 'idle'}
         </text>
         {renderPins(part)}
@@ -1695,13 +1835,13 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     return (
       <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
         {/* TSOP: vòm bán cầu đen + mặt phẳng + 3 chân */}
-        {[10, 22, 34].map(dx => <line key={dx} x1={part.x + dx} y1={part.y + 36} x2={part.x + dx} y2={part.y + 50} stroke="#9aa0a8" strokeWidth={1.6} />)}
+        {thLegs(part, [10, 22, 34], 36, 1.4)}
         <rect x={part.x + 4} y={part.y + 14} width={36} height={22} rx={3} fill="url(#plastic)" stroke={receiving ? '#e5484d' : '#4a4f57'} strokeWidth={receiving ? 2 : 1.2} />
         <path d={`M ${part.x + 12} ${part.y + 16} A 10 10 0 0 1 ${part.x + 32} ${part.y + 16} L ${part.x + 32} ${part.y + 22} L ${part.x + 12} ${part.y + 22} Z`}
           fill={receiving ? '#5a1d1f' : '#2a2e36'} stroke={receiving ? '#e5484d' : '#343942'} />
         <ellipse cx={part.x + 18} cy={part.y + 15} rx={3.5} ry={4.5} fill="url(#glassDome)" opacity={0.5} />
         {receiving && <circle cx={part.x + 22} cy={part.y + 12} r={12} fill="none" stroke="#e5484d" strokeWidth={1.5} opacity={0.6} />}
-        <text x={part.x + 22} y={part.y + 42} textAnchor="middle" fontSize={6} fill="#6b7280">IR{gpio != null ? `→GPIO${gpio}` : ''}</text>
+        <text data-ro="1" x={part.x + 22} y={part.y + 42} textAnchor="middle" fontSize={6} fill="#6b7280">IR{gpio != null ? `→GPIO${gpio}` : ''}</text>
         {renderPins(part)}
       </g>
     )
@@ -1730,7 +1870,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
             </g>
           )
         })}
-        <text x={part.x + 32} y={part.y + 112} textAnchor="middle" fontSize={6} fill="#6b7280">REMOTE NEC</text>
+        <text data-ro="1" x={part.x + 32} y={part.y + 112} textAnchor="middle" fontSize={6} fill="#6b7280">REMOTE NEC</text>
       </g>
     )
   }
@@ -1756,12 +1896,20 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
   function renderRfidCard(part: CircuitPart) {
     return (
       <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
-        <rect x={part.x + 4} y={part.y + 6} width={76} height={40} rx={4} fill="#f4f1ea" stroke="#c9c4b8" strokeWidth={1.2} />
-        <rect x={part.x + 4} y={part.y + 6} width={76} height={10} rx={4} fill="#ab1f24" opacity={0.9} />
-        <rect x={part.x + 10} y={part.y + 22} width={14} height={10} rx={1.5} fill="url(#gold)" stroke="#b07a1a" />
-        <text x={part.x + 50} y={part.y + 30} textAnchor="middle" fontSize={6.5} fill="#5b5243" fontFamily="monospace">{String(part.props.uid ?? 'A1B2C3D4')}</text>
-        <text x={part.x + 46} y={part.y + 38} textAnchor="middle" fontSize={4.4} fill="#8a8272">kéo lại gần đầu đọc để quẹt</text>
-      </g>
+        {/* thẻ sinh viên DNTU (MIFARE 13.56 MHz) — anten cuộn chìm bên trong thẻ */}
+        <rect x={part.x + 4} y={part.y + 6} width={76} height={44} rx={3.5} fill="#fbfaf6" stroke="#d6d1c4" strokeWidth={0.8} />
+        {[0, 3, 6].map(d => <rect key={d} x={part.x + 9 + d} y={part.y + 11 + d} width={66 - d * 2} height={34 - d * 2} rx={2} fill="none" stroke="#c9a227" strokeOpacity={0.12} strokeWidth={0.6} />)}
+        <rect x={part.x + 4} y={part.y + 6} width={76} height={11} rx={3.5} fill="#ab1f24" />
+        <rect x={part.x + 4} y={part.y + 13} width={76} height={4} fill="#ab1f24" />
+        <text x={part.x + 9} y={part.y + 14} fontSize={5} fontWeight={700} fill="#fff" fontFamily="Fraunces, serif">DNTU</text>
+        <text x={part.x + 75} y={part.y + 14} textAnchor="end" fontSize={3.4} fill="#f4d9da">THẺ SINH VIÊN</text>
+        <rect x={part.x + 9} y={part.y + 21} width={14} height={18} rx={1} fill="#e4e1d8" />
+        <circle cx={part.x + 16} cy={part.y + 27} r={3.2} fill="#c9c4b8" />
+        <path d={`M ${part.x + 10.5} ${part.y + 38} q 5.5 -8 11 0`} fill="#c9c4b8" />
+        {[23, 28, 33].map(dy => <rect key={dy} x={part.x + 27} y={part.y + dy} width={dy === 23 ? 34 : 24} height={2} rx={1} fill="#dcd8ce" />)}
+        <text x={part.x + 76} y={part.y + 47} textAnchor="end" fontSize={3} fill="#a8a294" fontFamily="monospace">MIFARE 13.56MHz</text>
+        <text data-ro="1" x={part.x + 42} y={part.y + 58} textAnchor="middle" fontSize={5} fill="#5b5243" fontFamily="monospace">UID {String(part.props.uid ?? 'A1B2C3D4')} · kéo lại gần đầu đọc để quẹt</text>
+        </g>
     )
   }
 
@@ -1863,7 +2011,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
   /** Công suất cấp cho tải: áp thật giữa '+' và '−' (relay hở thì tải tắt). */
   const powered = (part: CircuitPart) => loadPower({ nets, pinStates, pwm, elec, running }, part.id)
   /** PCB module nhỏ: bo xanh + lỗ vít 4 góc + silkscreen tên. */
-  function modPcb(part: CircuitPart, inner: ReactNode, opt?: { label?: string; pcb?: 'blue' | 'red' | 'purple' | 'black' }) {
+  function modPcb(part: CircuitPart, inner: ReactNode, opt?: { label?: string; pcb?: 'blue' | 'red' | 'purple' | 'black'; smd?: boolean }) {
     const def = partDef(part)
     const s = def.s ?? 1
     const w = def.w / s, h = def.h / s
@@ -1886,11 +2034,32 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
             <circle cx={part.x + hx} cy={part.y + hy} r={1.7} fill="#0a0c0f" />
           </g>
         ))}
+        {/* linh kiện dán 0603 (điện trở đen, tụ nâu, 2 đầu mạ thiếc) cạnh lỗ vít phải-trên — breakout thật luôn có */}
+        {opt?.smd !== false && [['#1c1d21', 0], ['#b98a52', 5], ['#1c1d21', 10]].map(([c, dy], i) => (
+          <g key={'smd' + i} style={{ pointerEvents: 'none' }}>
+            <rect x={part.x + w - 21} y={part.y + 14 + Number(dy)} width={7} height={3} rx={0.4} fill={String(c)} />
+            <rect x={part.x + w - 21} y={part.y + 14 + Number(dy)} width={1.6} height={3} fill="#c9ced6" />
+            <rect x={part.x + w - 15.6} y={part.y + 14 + Number(dy)} width={1.6} height={3} fill="#c9ced6" />
+          </g>
+        ))}
         {inner}
-        <text x={part.x + w / 2} y={part.y + h - 4} textAnchor="middle" fontSize={4.5} fill={ink} fontFamily="monospace" style={{ pointerEvents: 'none' }}>{opt?.label ?? def.name}</text>
+        <text x={part.x + w / 2} y={part.y + h - (def.hdr ? 11 : 4)} textAnchor="middle" fontSize={4.5} fill={ink} fontFamily="monospace" style={{ pointerEvents: 'none' }}>{opt?.label ?? (part.type === 'touch' ? '' : (def.name.split(/\s+/).find(t => /^(?=.*\d)(?=.*[A-Z]{2})[A-Za-z0-9-]+$/.test(t)) ?? ''))}</text>
         {renderPins(part)}
       </g>
     )
+  }
+  /** Chân linh kiện xuyên lỗ: từ đáy thân (xs, y0 — toạ độ artwork) xuống, uốn ra đúng tâm từng lỗ cắm phía dưới. */
+  function thLegs(part: CircuitPart, xs: number[], y0: number, w = 1.4) {
+    const def = partDef(part), sc = def.s ?? 1
+    const pins = def.pins.filter(q => q.side === 'b').sort((a, b) => a.dx - b.dx)
+    return xs.map((fx, i) => {
+      const pn = pins[i]
+      if (!pn) return null
+      const px = part.x + pn.dx / sc, py = part.y + pn.dy / sc
+      const bx = part.x + fx
+      return <path key={i} d={`M ${bx} ${part.y + y0} L ${bx} ${part.y + y0 + 5} L ${px} ${Math.max(part.y + y0 + 5, py - 7)} L ${px} ${py}`}
+        fill="none" stroke="#aab0b8" strokeWidth={w} strokeLinejoin="round" style={{ pointerEvents: 'none' }} />
+    })
   }
   /** Chip SMD nhỏ trên module. */
   const smdChip = (part: CircuitPart, x: number, y: number, w: number, label: string) => (
@@ -1910,10 +2079,11 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     </g>
   )
   /** Biến trở tinh chỉnh (trim pot) trên module. */
-  const trimPot = (part: CircuitPart, x: number, y: number, c = '#f08a24') => (
+  const trimPot = (part: CircuitPart, x: number, y: number, c = '#1d5fb4') => (
     <g>
-      <rect x={part.x + x} y={part.y + y} width={10} height={10} rx={1.5} fill={c} stroke="#b07a1a" strokeWidth={0.6} />
-      <line x1={part.x + x + 2.5} y1={part.y + y + 5} x2={part.x + x + 7.5} y2={part.y + y + 5} stroke="#b07a1a" strokeWidth={1} />
+      <rect x={part.x + x} y={part.y + y} width={11} height={10} rx={1} fill={c} stroke="#0f3a75" strokeWidth={0.6} />
+      <circle cx={part.x + x + 5.5} cy={part.y + y + 5} r={3} fill="url(#gold)" stroke="#8a6d14" strokeWidth={0.3} />
+      <line x1={part.x + x + 3.8} y1={part.y + y + 5} x2={part.x + x + 7.2} y2={part.y + y + 5} stroke="#5c4a10" strokeWidth={0.6} />
     </g>
   )
   /** Đẩy giá trị thanh ghi I2C hiện tại của part vào sim (sau khi đổi props). */
@@ -2074,7 +2244,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
         <rect x={part.x + 10} y={part.y + 5} width={40} height={14} rx={7} fill="#cfe8f5" opacity={0.5} stroke="#8ab4cc" strokeWidth={0.8} />
         <line x1={part.x + 12} y1={part.y + 12} x2={part.x + 30} y2={part.y + (on ? 12 : 8)} stroke="#c9a227" strokeWidth={1.4} />
         <line x1={part.x + 30} y1={part.y + 12} x2={part.x + 48} y2={part.y + 12} stroke="#c9a227" strokeWidth={1.4} />
-        <text x={part.x + 30} y={part.y - 2} textAnchor="middle" fontSize={6} fill="#6b7280">REED {on ? 'đóng' : 'hở'}</text>
+        <text data-ro="1" x={part.x + 30} y={part.y - 2} textAnchor="middle" fontSize={6} fill="#6b7280">REED {on ? 'đóng' : 'hở'}</text>
         {renderPins(part)}
       </g>
     )
@@ -2084,7 +2254,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     return (
       <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}
         onClick={e => { e.stopPropagation(); injectTo(part, 'OUT', on ? 0 : 1); digToggle(part, 'OUT', 'on') }}>
-        {[14, 22, 30].map(dx => <line key={dx} x1={part.x + dx} y1={part.y + 40} x2={part.x + dx} y2={part.y + 64} stroke="#9aa0a8" strokeWidth={1.6} />)}
+        {thLegs(part, [14, 22, 30], 40, 1.4)}
         <path d={`M ${part.x + 6} ${part.y + 40} L ${part.x + 6} ${part.y + 20} A 16 16 0 0 1 ${part.x + 38} ${part.y + 20} L ${part.x + 38} ${part.y + 40} Z`}
           fill="url(#plastic)" stroke={on ? '#f5d024' : '#4a4f57'} strokeWidth={1.2} />
         <text x={part.x + 22} y={part.y + 32} textAnchor="middle" fontSize={7} fill={on ? '#f5d024' : '#8a8f98'} fontFamily="monospace" fontWeight={700}>A3144</text>
@@ -2099,14 +2269,23 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     return modPcb(part, (
       <>
         <g onPointerDown={e => { e.stopPropagation(); digToggle(part, 'OUT', 'on') }} style={{ cursor: 'pointer' }}>
-          <circle cx={part.x + 28} cy={part.y + 18} r={7} fill="#e8edf4" stroke="#9aa0a8" strokeWidth={0.8} />
-          <circle cx={part.x + 48} cy={part.y + 18} r={7} fill="#2c313a" stroke={on ? '#f5d024' : '#4a4f57'} strokeWidth={1} />
-          {on && <line x1={part.x + 36} y1={part.y + 18} x2={part.x + 40} y2={part.y + 18} stroke="#e5484d" strokeWidth={1.4} strokeDasharray="2 1.4" />}
+          {/* 2 LED 5mm nằm sát mép bo: đèn hồng ngoại trong suốt + photodiode đen, có vành đế và chân */}
+          <rect x={part.x + 20} y={part.y + 16} width={16} height={5} rx={1} fill="#d9dde4" stroke="#9aa0a8" strokeWidth={0.5} />
+          <path d={`M ${part.x + 21.5} ${part.y + 16} V ${part.y + 9} A 6.5 6.5 0 0 1 ${part.x + 34.5} ${part.y + 9} V ${part.y + 16} Z`} fill="#eef2f8" stroke="#9aa0a8" strokeWidth={0.7} />
+          <path d={`M ${part.x + 24} ${part.y + 15} V ${part.y + 9} A 3.5 3.5 0 0 1 ${part.x + 28} ${part.y + 6.4}`} fill="none" stroke="#fff" strokeWidth={1.2} opacity={0.9} />
+          <rect x={part.x + 42} y={part.y + 16} width={16} height={5} rx={1} fill="#2a2e36" stroke="#14161a" strokeWidth={0.5} />
+          <path d={`M ${part.x + 43.5} ${part.y + 16} V ${part.y + 9} A 6.5 6.5 0 0 1 ${part.x + 56.5} ${part.y + 9} V ${part.y + 16} Z`} fill="#1b1e24" stroke={on ? '#f5d024' : '#0a0b0e'} strokeWidth={0.9} />
+          <path d={`M ${part.x + 46} ${part.y + 15} V ${part.y + 9} A 3.5 3.5 0 0 1 ${part.x + 50} ${part.y + 6.4}`} fill="none" stroke="#fff" strokeWidth={1} opacity={0.25} />
+          {on && <line x1={part.x + 38} y1={part.y + 8} x2={part.x + 41} y2={part.y + 8} stroke="#e5484d" strokeWidth={1.4} strokeDasharray="2 1.4" />}
           <title>Vật cản IR — click để đặt vật trước mặt</title>
         </g>
         {on && <rect x={part.x + 30} y={part.y + 6} width={16} height={8} rx={1} fill="#8a8f98" opacity={0.6} />}
-        {trimPot(part, 20, 38)}{trimPot(part, 46, 38)}
-        {stLed(part, 64, 42, on, '#e5484d')}
+        <rect x={part.x + 26} y={part.y + 30} width={13} height={11} rx={1} fill="#1d5fb4" stroke="#0f3a75" strokeWidth={0.6} />
+        <circle cx={part.x + 32.5} cy={part.y + 35.5} r={3.1} fill="url(#gold)" stroke="#8a6d14" strokeWidth={0.3} />
+        <line x1={part.x + 30.6} y1={part.y + 35.5} x2={part.x + 34.4} y2={part.y + 35.5} stroke="#5c4a10" strokeWidth={0.6} />
+        {smdChip(part, 44, 31, 16, 'LM393')}
+        {stLed(part, 20, 38, true, '#22c55e')}
+        {stLed(part, 66, 42, on, '#e5484d')}
       </>
     ))
   }
@@ -2115,11 +2294,15 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     const on = gray < 40
     return modPcb(part, (
       <>
-        <rect x={part.x + 20} y={part.y + 10} width={20} height={16} rx={2} fill="#1c1f26" stroke="#343942" />
-        <circle cx={part.x + 26} cy={part.y + 18} r={4} fill="#e8edf4" />
-        <circle cx={part.x + 34} cy={part.y + 18} r={4} fill="#2c313a" stroke="#4a4f57" />
-        <rect x={part.x + 44} y={part.y + 8} width={24} height={20} rx={2} fill={`hsl(0 0% ${gray}%)`} stroke="#4a4f57" strokeWidth={0.8} />
-        <text x={part.x + 56} y={part.y + 22} textAnchor="middle" fontSize={4.5} fill={gray > 50 ? '#1c1f26' : '#c9cdd4'}>vạch</text>
+        <rect x={part.x + 18} y={part.y + 6} width={26} height={20} rx={2} fill="#121418" stroke="#343942" />
+        <rect x={part.x + 18} y={part.y + 6} width={26} height={3} rx={1} fill="#fff" opacity={0.12} />
+        <circle cx={part.x + 26} cy={part.y + 16} r={5.2} fill="#eef2f8" stroke="#9aa0a8" strokeWidth={0.6} />
+        <ellipse cx={part.x + 24.6} cy={part.y + 14.4} rx={1.8} ry={1.2} fill="#fff" />
+        <circle cx={part.x + 36} cy={part.y + 16} r={5.2} fill="#1b1e24" stroke="#4a4f57" strokeWidth={0.6} />
+        <ellipse cx={part.x + 34.6} cy={part.y + 14.4} rx={1.8} ry={1.2} fill="#fff" opacity={0.25} />
+        <g data-ro="1"><rect x={part.x + 44} y={part.y + 8} width={24} height={20} rx={2} fill={`hsl(0 0% ${gray}%)`} stroke="#4a4f57" strokeWidth={0.8} />
+        <text x={part.x + 56} y={part.y + 22} textAnchor="middle" fontSize={4.5} fill={gray > 50 ? '#1c1f26' : '#c9cdd4'}>mặt đo</text></g>
+        {trimPot(part, 50, 12)}
         {feedSlider(part, part.x + 14, part.y + 32, 48, 0, 100, 'gray')}
         {stLed(part, 68, 40, on)}
         {smdChip(part, 12, 44, 14, 'LM393')}
@@ -2135,7 +2318,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
         <text x={part.x + 30} y={part.y + 18} textAnchor="middle" fontSize={4} fill="#3a4048">XTAL</text>
         {stLed(part, 56, 16, clkBlink[part.id] ?? false, '#f5d024')}
         {propSlider(part, part.x + 10, part.y + 30, 56, 1, 100, hz, 'hz')}
-        <text x={part.x + 38} y={part.y + 44} textAnchor="middle" fontSize={4.5} fill="#8a8f98">{hz}Hz → OUT</text>
+        <text data-ro="1" x={part.x + 38} y={part.y + 44} textAnchor="middle" fontSize={4.5} fill="#8a8f98">{hz}Hz → OUT</text>
       </>
     ))
   }
@@ -2144,7 +2327,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
   function to92(part: CircuitPart, label: string, inner?: ReactNode) {
     return (
       <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
-        {[14, 22, 30].map(dx => <line key={dx} x1={part.x + dx} y1={part.y + 40} x2={part.x + dx} y2={part.y + 64} stroke="#9aa0a8" strokeWidth={1.6} />)}
+        {thLegs(part, [14, 22, 30], 40, 1.4)}
         <path d={`M ${part.x + 6} ${part.y + 40} L ${part.x + 6} ${part.y + 20} A 16 16 0 0 1 ${part.x + 38} ${part.y + 20} L ${part.x + 38} ${part.y + 40} Z`}
           fill="url(#plastic)" stroke="#4a4f57" strokeWidth={1.2} />
         <text x={part.x + 22} y={part.y + 32} textAnchor="middle" fontSize={6.5} fill="#8a8f98" fontFamily="monospace" fontWeight={700}>{label}</text>
@@ -2157,7 +2340,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     const t = Number(part.props.temp ?? 25)
     return to92(part, 'LM35', (
       <>
-        <text x={part.x + 22} y={part.y + 52} textAnchor="middle" fontSize={6} fill="#6b7280">{t}°C</text>
+        <text data-ro="1" x={part.x + 22} y={part.y + 52} textAnchor="middle" fontSize={6} fill="#6b7280">{t}°C</text>
         {propSlider(part, part.x - 4, part.y + 40, 48, -40, 150, t, 'temp', (v) => setAnalog({ part: part.id, pin: 'OUT' }, v * 10))}
       </>
     ))
@@ -2179,12 +2362,18 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     const r = Number(part.props.rain ?? 0)
     return modPcb(part, (
       <>
-        {[0, 1, 2, 3, 4].map(i => <line key={i} x1={part.x + 18 + i * 10} y1={part.y + 8} x2={part.x + 18 + i * 10} y2={part.y + 26} stroke="#c9a227" strokeWidth={2.4} strokeDasharray="2.5 2" />)}
-        {r > 30 && <ellipse cx={part.x + 40} cy={part.y + 17} rx={16} ry={5} fill="#5d9cec" opacity={0.35} />}
-        {feedSlider(part, part.x + 10, part.y + 32, 56, 0, 100, 'rain')}
-        {stLed(part, 66, 40, r > 30, '#5d9cec')}
+        <rect x={part.x + 8} y={part.y + 6} width={60} height={26} rx={1.5} fill="#0e1014" stroke="#2a2e36" strokeWidth={0.6} />
+        {Array.from({ length: 9 }, (_, i) => {
+          const y = part.y + 9 + i * 2.7
+          return <path key={i} d={i % 2 ? `M ${part.x + 62} ${y} H ${part.x + 14} V ${y + 1.3}` : `M ${part.x + 14} ${y} H ${part.x + 62}`} fill="none" stroke="#d8d2c0" strokeWidth={1.1} strokeLinecap="round" />
+        })}
+        <rect x={part.x + 8} y={part.y + 6} width={60} height={26} rx={1.5} fill="url(#sheen)" style={{ pointerEvents: 'none' }} />
+        {r > 30 && [[22, 18], [38, 14], [50, 22], [30, 26]].map(([dx, dy], i) => <ellipse key={i} cx={part.x + dx} cy={part.y + dy} rx={3.2} ry={2.4} fill="#7fb6f0" opacity={0.75} stroke="#cfe6ff" strokeWidth={0.4} />)}
+        {feedSlider(part, part.x + 10, part.y + 36, 56, 0, 100, 'rain')}
+        {stLed(part, 66, 42, r > 30, '#5d9cec')}
+        {smdChip(part, 12, 40, 14, 'LM393')}
       </>
-    ))
+    ), { pcb: 'black' })
   }
   function renderSound(part: CircuitPart) {
     const db = Number(part.props.db ?? 30)
@@ -2215,7 +2404,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
         {smdChip(part, 14, 40, 14, 'LM393')}
         {trimPot(part, 58, 38)}
         {stLed(part, 68, 44, ppm > 800, '#e5484d')}
-        <text x={part.x + 44} y={part.y + 62} textAnchor="middle" fontSize={6.5} fill="#6b7280">{label} {ppm}ppm</text>
+        <text data-ro="1" x={part.x + 44} y={part.y + 62} textAnchor="middle" fontSize={6.5} fill="#6b7280">{label} {ppm}ppm</text>
         {feedSlider(part, part.x + 8, part.y + 52, 72, 50, part.type === 'mq135' ? 400 : 2000, 'ppm')}
         {renderPins(part)}
       </g>
@@ -2225,8 +2414,11 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     const wl = Number(part.props.level ?? 40)
     return modPcb(part, (
       <>
-        <rect x={part.x + 14} y={part.y + 6} width={20} height={34} rx={1.5} fill="#0e8a5f" stroke="#0a6b49" />
-        {Array.from({ length: 8 }, (_, i) => <line key={i} x1={part.x + 16} y1={part.y + 9 + i * 4} x2={part.x + 32} y2={part.y + 9 + i * 4} stroke="#c9a227" strokeWidth={1.2} opacity={wl / 100 > i / 8 ? 1 : 0.3} />)}
+        <rect x={part.x + 10} y={part.y + 5} width={28} height={36} rx={1.5} fill="#1b3f2e" stroke="#0e2a1d" />
+        {Array.from({ length: 10 }, (_, i) => <g key={i}>
+          <line x1={part.x + 12.5} y1={part.y + 8 + i * 3.4} x2={part.x + 35.5} y2={part.y + 8 + i * 3.4} stroke={i % 2 ? '#c7ccd4' : '#d9b45a'} strokeWidth={1.5} strokeLinecap="round" opacity={(10 - i) / 10 <= wl / 100 + 0.05 ? 1 : 0.35} />
+        </g>)}
+        {wl > 0 && <rect x={part.x + 10} y={part.y + 41 - 36 * (wl / 100)} width={28} height={36 * (wl / 100)} fill="#5d9cec" opacity={0.28} />}
         {feedSlider(part, part.x + 40, part.y + 12, 30, 0, 100, 'level')}
       </>
     ))
@@ -2236,11 +2428,15 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     const bend = (b / 100) * 40
     return (
       <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
-        <path d={`M ${part.x + 4} ${part.y + 8} Q ${part.x + 50} ${part.y + 8 + bend} ${part.x + 96} ${part.y + 8}`} fill="none" stroke="#8a5a2b" strokeWidth={9} strokeLinecap="round" />
-        <path d={`M ${part.x + 4} ${part.y + 8} Q ${part.x + 50} ${part.y + 8 + bend} ${part.x + 96} ${part.y + 8}`} fill="none" stroke="#a06a35" strokeWidth={6} />
-        <rect x={part.x + 88} y={part.y + 2} width={10} height={14} rx={1.5} fill="url(#metal)" stroke="#7d8390" />
+        <path d={`M ${part.x + 4} ${part.y + 8} Q ${part.x + 50} ${part.y + 8 + bend} ${part.x + 88} ${part.y + 8}`} fill="none" stroke="#141315" strokeWidth={9} strokeLinecap="round" />
+        <path d={`M ${part.x + 10} ${part.y + 8} Q ${part.x + 50} ${part.y + 8 + bend} ${part.x + 80} ${part.y + 8}`} fill="none" stroke="#b79d5c" strokeWidth={5.4} strokeLinecap="round" />
+        <path d={`M ${part.x + 10} ${part.y + 6.6} Q ${part.x + 50} ${part.y + 6.6 + bend} ${part.x + 80} ${part.y + 6.6}`} fill="none" stroke="#fff" strokeOpacity={0.22} strokeWidth={1} />
+        <rect x={part.x + 86} y={part.y + 3} width={12} height={10} rx={1} fill="url(#metal)" stroke="#7d8390" strokeWidth={0.6} />
+        <rect x={part.x + 87.5} y={part.y + 5} width={9} height={6} rx={0.6} fill="url(#gold)" opacity={0.85} />
+        <rect x={part.x + 12} y={part.y + 6.6} width={16} height={2.8} fill="none" />
+        <text x={part.x + 46} y={part.y + 9.6 + bend / 2} textAnchor="middle" fontSize={3.4} fontWeight={700} fill="#2a2415" letterSpacing={0.5} style={{ pointerEvents: 'none' }}>FLEX SENSOR</text>
         {propSlider(part, part.x + 20, part.y + 14, 60, 0, 100, b, 'bend', (_v, np) => setAnalog({ part: part.id, pin: 'SIG' }, 800 + (Number(np.props.bend) / 100) * 1800))}
-        <text x={part.x + 50} y={part.y + 30} textAnchor="middle" fontSize={5.5} fill="#6b7280">FLEX {b}°</text>
+        <text data-ro="1" x={part.x + 50} y={part.y + 30} textAnchor="middle" fontSize={5.5} fill="#6b7280">FLEX {b}°</text>
         {renderPins(part)}
       </g>
     )
@@ -2249,11 +2445,19 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     const f = Number(part.props.force ?? 0)
     return (
       <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
-        <circle cx={part.x + 30} cy={part.y + 24} r={24} fill="#1c1f26" stroke={f > 60 ? '#f5a524' : '#4a4f57'} strokeWidth={1.4} />
-        <circle cx={part.x + 30} cy={part.y + 24} r={17} fill="#2a2e36" />
-        {f > 0 && <circle cx={part.x + 30} cy={part.y + 24} r={10 + f / 14} fill="none" stroke="#f5a524" strokeWidth={1.2} opacity={0.5} />}
+        {/* FSR402: đĩa cảm ứng + đuôi màng mỏng 2 vệt bạc + đầu bấm kim loại */}
+        <rect x={part.x + 25.5} y={part.y + 38} width={9} height={22} fill="#d7c9a6" opacity={0.9} />
+        <rect x={part.x + 27} y={part.y + 38} width={1.8} height={22} fill="#b9bec6" />
+        <rect x={part.x + 31.2} y={part.y + 38} width={1.8} height={22} fill="#b9bec6" />
+        <rect x={part.x + 24.4} y={part.y + 58} width={2.2} height={6} fill="url(#metal)" />
+        <rect x={part.x + 33.5} y={part.y + 58} width={2.2} height={6} fill="url(#metal)" />
+        <circle cx={part.x + 30} cy={part.y + 22} r={19} fill="#d7c9a6" opacity={0.9} />
+        <circle cx={part.x + 30} cy={part.y + 22} r={16} fill="#1e2024" stroke={f > 60 ? '#f5a524' : '#0c0d10'} strokeWidth={0.8} />
+        <circle cx={part.x + 30} cy={part.y + 22} r={12} fill="none" stroke="#33363d" strokeWidth={0.6} />
+        <ellipse cx={part.x + 24} cy={part.y + 15} rx={5} ry={3} fill="#fff" opacity={0.08} />
+        {f > 0 && <circle cx={part.x + 30} cy={part.y + 22} r={6 + f / 12} fill="none" stroke="#f5a524" strokeWidth={1.1} opacity={0.5} />}
         {propSlider(part, part.x + 8, part.y + 44, 44, 0, 100, f, 'force', (_v, np) => setAnalog({ part: part.id, pin: 'SIG' }, (Number(np.props.force) / 100) * 3300))}
-        <text x={part.x + 30} y={part.y + 56} textAnchor="middle" fontSize={5.5} fill="#6b7280">FSR {f}%</text>
+        <text data-ro="1" x={part.x + 30} y={part.y + 56} textAnchor="middle" fontSize={5.5} fill="#6b7280">FSR {f}%</text>
         {renderPins(part)}
       </g>
     )
@@ -2265,7 +2469,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
         <circle cx={part.x + 30} cy={part.y + 18} r={11} fill="#16181d" stroke="#4a4f57" strokeWidth={1.4} />
         <path d={`M ${part.x + 24} ${part.y + 18} h 3 l 2 -6 l 3 12 l 2 -6 h 3`} fill="none" stroke="#e5484d" strokeWidth={1.2} />
         {feedSlider(part, part.x + 10, part.y + 32, 56, 40, 180, 'bpm')}
-        <text x={part.x + 56} y={part.y + 44} textAnchor="middle" fontSize={5} fill="#6b7280">{bpm}bpm</text>
+        <text data-ro="1" x={part.x + 56} y={part.y + 44} textAnchor="middle" fontSize={5} fill="#6b7280">{bpm}bpm</text>
       </>
     ))
   }
@@ -2287,7 +2491,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
         <rect x={part.x + 14} y={part.y + 10} width={12} height={22} rx={1.5} fill="#0e8a5f" stroke="#0a6b49" />
         {[14, 24].map(cy => <circle key={cy} cx={part.x + 20} cy={part.y + cy} r={3.6} fill="#0a6b49" />)}
         {feedSlider(part, part.x + 10, part.y + 38, 56, -30, 30, 'amps')}
-        <text x={part.x + 46} y={part.y + 52} textAnchor="middle" fontSize={4.5} fill="#8a8f98">{a}A</text>
+        <text data-ro="1" x={part.x + 46} y={part.y + 52} textAnchor="middle" fontSize={4.5} fill="#8a8f98">{a}A</text>
       </>
     ))
   }
@@ -2297,8 +2501,10 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
       <>
         <rect x={part.x + 30} y={part.y + 10} width={16} height={10} rx={1} fill="#22262d" stroke="#3a4048" />
         <text x={part.x + 38} y={part.y + 18} textAnchor="middle" fontSize={4} fill="#8a8f98">30k/7.5k</text>
+        <rect x={part.x + 7} y={part.y + 8} width={17} height={26} rx={1.5} fill="#1d5fb4" stroke="#0f3a75" strokeWidth={0.7} />
+        {[14, 28].map(cy => <g key={cy}><circle cx={part.x + 17} cy={part.y + cy - 4} r={4} fill="url(#metal)" stroke="#6a7078" strokeWidth={0.5} /><line x1={part.x + 14.6} y1={part.y + cy - 4} x2={part.x + 19.4} y2={part.y + cy - 4} stroke="#4a4f57" strokeWidth={0.8} /><rect x={part.x + 7} y={part.y + cy - 3} width={4} height={6} fill="#0f3a75" opacity={0.7} /></g>)}
         {feedSlider(part, part.x + 10, part.y + 28, 56, 0, 25, 'vin')}
-        <text x={part.x + 38} y={part.y + 44} textAnchor="middle" fontSize={5} fill="#b8c9dd">{v}V</text>
+        <text data-ro="1" x={part.x + 38} y={part.y + 44} textAnchor="middle" fontSize={5} fill="#b8c9dd">{v}V</text>
       </>
     ))
   }
@@ -2306,8 +2512,12 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     const ntu = Number(part.props.ntu ?? 50)
     return modPcb(part, (
       <>
-        <rect x={part.x + 16} y={part.y + 8} width={16} height={24} rx={6} fill="#cfe8f5" opacity={0.7} stroke="#8ab4cc" />
-        <rect x={part.x + 16} y={part.y + (8 + 24 * Math.min(1, ntu / 300))} width={16} height={24 * (1 - Math.min(1, ntu / 300))} rx={4} fill="#a06a35" opacity={0.5} />
+        {/* đầu dò độ đục: khối nhựa trắng chữ U có khe đo, LED phát bên trái – photodiode bên phải */}
+        <path d={`M ${part.x + 8} ${part.y + 6} H ${part.x + 40} V ${part.y + 30} Q ${part.x + 40} ${part.y + 34} ${part.x + 36} ${part.y + 34} H ${part.x + 12} Q ${part.x + 8} ${part.y + 34} ${part.x + 8} ${part.y + 30} Z M ${part.x + 18} ${part.y + 6} V ${part.y + 24} H ${part.x + 30} V ${part.y + 6} Z`} fill="#eceff4" stroke="#9aa0a8" strokeWidth={0.7} fillRule="evenodd" />
+        <rect x={part.x + 18} y={part.y + 6} width={12} height={18} fill="#5d9cec" opacity={Math.max(0.12, 0.55 - Math.min(1, ntu / 300) * 0.43)} />
+        <rect x={part.x + 18} y={part.y + 6} width={12} height={18} fill="#a06a35" opacity={Math.min(0.7, ntu / 300)} />
+        <circle cx={part.x + 13} cy={part.y + 15} r={2.4} fill="#cfe0f0" stroke="#7d8fa6" strokeWidth={0.4} />
+        <circle cx={part.x + 35} cy={part.y + 15} r={2.4} fill="#1c1f26" stroke="#4a4f57" strokeWidth={0.4} />
         {feedSlider(part, part.x + 38, part.y + 14, 32, 0, 300, 'ntu')}
         {stLed(part, 58, 36, ntu > 150, '#f5a524')}
       </>
@@ -2317,10 +2527,19 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     const ph = Number(part.props.ph ?? 7)
     return modPcb(part, (
       <>
-        <rect x={part.x + 16} y={part.y + 8} width={14} height={26} rx={6} fill={ph < 7 ? '#e5484d' : '#5d9cec'} opacity={0.7} stroke="#4a4f57" />
-        <rect x={part.x + 34} y={part.y + 10} width={10} height={22} rx={1.5} fill="#22262d" stroke="#3a4048" />
+        {/* đầu BNC cắm điện cực pH: vỏ inox, rãnh khoá lưỡi lê, lõi vàng */}
+        <circle cx={part.x + 25} cy={part.y + 21} r={11.5} fill="url(#metal)" stroke="#6a7078" strokeWidth={0.7} />
+        <circle cx={part.x + 25} cy={part.y + 21} r={8.2} fill="#c9ced6" stroke="#8a8f98" strokeWidth={0.6} />
+        <circle cx={part.x + 25} cy={part.y + 21} r={5.6} fill="#1c1f26" />
+        <circle cx={part.x + 25} cy={part.y + 21} r={4.2} fill="#e8e3d0" />
+        <circle cx={part.x + 25} cy={part.y + 21} r={1.6} fill="url(#gold)" />
+        <rect x={part.x + 11.6} y={part.y + 19.8} width={2.6} height={2.4} rx={0.5} fill="#8a8f98" />
+        <rect x={part.x + 35.8} y={part.y + 19.8} width={2.6} height={2.4} rx={0.5} fill="#8a8f98" />
+        <circle cx={part.x + 50} cy={part.y + 14} r={5.5} fill="url(#knob)" stroke="#6b7280" strokeWidth={0.5} />
+        {smdChip(part, 42, 24, 16, 'LM358')}
+        <circle cx={part.x + 66} cy={part.y + 28} r={1.8} fill={ph < 7 ? '#e5484d' : '#5d9cec'} />
         {feedSlider(part, part.x + 10, part.y + 40, 56, 0, 14, 'ph')}
-        <text x={part.x + 58} y={part.y + 36} textAnchor="middle" fontSize={5} fill="#b8c9dd">pH {ph}</text>
+        <text data-ro="1" x={part.x + 58} y={part.y + 36} textAnchor="middle" fontSize={5} fill="#b8c9dd">pH {ph}</text>
       </>
     ))
   }
@@ -2331,7 +2550,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
         <rect x={part.x + 30} y={part.y + 8} width={16} height={14} rx={1.5} fill="#3d2a66" stroke="#2a1d47" />
         <rect x={part.x + 34} y={part.y + 11} width={8} height={8} rx={1} fill="#8b5cf6" opacity={uvi > 2 ? 0.9 : 0.35} />
         {feedSlider(part, part.x + 10, part.y + 30, 56, 0, 15, 'uvi')}
-        <text x={part.x + 38} y={part.y + 46} textAnchor="middle" fontSize={4.5} fill="#b8c9dd">UV {uvi}</text>
+        <text data-ro="1" x={part.x + 38} y={part.y + 46} textAnchor="middle" fontSize={4.5} fill="#b8c9dd">UV {uvi}</text>
       </>
     ))
   }
@@ -2341,10 +2560,18 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
       <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
         <path d={`M ${part.x + 8} ${part.y + 6} L ${part.x + 68} ${part.y + 6} L ${part.x + 68} ${part.y + 40} L ${part.x + 38} ${part.y + 72} L ${part.x + 8} ${part.y + 40} Z`}
           fill="url(#pcbBlack)" stroke="#4a4f57" strokeWidth={1.2} />
-        {Array.from({ length: 9 }, (_, i) => <line key={i} x1={part.x + 12} y1={part.y + 34 + i * 4} x2={part.x + 64} y2={part.y + 34 + i * 4} stroke="#3a4048" strokeWidth={0.8} opacity={0.7} />)}
+        {/* vùng cảm biến điện dung: 2 bản mạch lồng nhau phủ mặt nạ hàn xanh sẫm */}
+        <path d={`M ${part.x + 16} ${part.y + 42} V ${part.y + 44} L ${part.x + 38} ${part.y + 66} L ${part.x + 60} ${part.y + 44} V ${part.y + 42} Z`} fill="#16352b" stroke="#2c5a49" strokeWidth={0.6} />
+        {[0, 1, 2, 3, 4].map(i => <path key={'t' + i} d={`M ${part.x + 20 + i * 2} ${part.y + 44 + i * 4} L ${part.x + 38} ${part.y + 62 - i * 0.2 - 0} L ${part.x + 56 - i * 2} ${part.y + 44 + i * 4}`} fill="none" stroke="#3b8a6f" strokeWidth={0.9} opacity={0.7} />)}
+        <rect x={part.x + 14} y={part.y + 10} width={14} height={8} rx={1} fill="#16181d" stroke="#343942" strokeWidth={0.5} />
+        <text x={part.x + 21} y={part.y + 15.8} textAnchor="middle" fontSize={3.4} fill="#7d8fa6" fontFamily="monospace">TLC555</text>
+        <rect x={part.x + 50} y={part.y + 26} width={7} height={3} rx={0.5} fill="#1c1d21" />
+        <rect x={part.x + 50} y={part.y + 26} width={1.5} height={3} fill="#c9ced6" /><rect x={part.x + 55.5} y={part.y + 26} width={1.5} height={3} fill="#c9ced6" />
+        {/* vạch giới hạn cắm sâu (silkscreen trắng) — que dò thật chỉ có 1 vạch này */}
+        {[0].map(i => <line key={i} x1={part.x + 14} y1={part.y + 36} x2={part.x + 62} y2={part.y + 36} strokeDasharray="3 2" stroke="#e8eaee" strokeWidth={0.8} opacity={0.7} />)}
         <rect x={part.x + 30} y={part.y + 10} width={16} height={12} rx={1} fill="#22262d" stroke="#3a4048" />
         {stLed(part, 56, 16, m > 60, '#00a57d')}
-        <text x={part.x + 38} y={part.y + 30} textAnchor="middle" fontSize={5.5} fill="#c9cdd4">{m}%</text>
+        <text data-ro="1" x={part.x + 38} y={part.y + 30} textAnchor="middle" fontSize={5.5} fill="#c9cdd4">{m}%</text>
         {feedSlider(part, part.x + 10, part.y + 44, 56, 0, 100, 'moist')}
         {renderPins(part)}
       </g>
@@ -2365,7 +2592,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
         </g>
         <circle cx={part.x + 40} cy={part.y + 40} r={9} fill="#22262d" stroke="#4a4f57" />
         <circle cx={part.x + 40} cy={part.y + 40} r={3.5} fill="#8a8f98" />
-        <text x={part.x + 40} y={part.y + 84} textAnchor="middle" fontSize={5.5} fill="#6b7280">FAN {on > 0 ? 'ON' : ''}</text>
+        <text data-ro="1" x={part.x + 40} y={part.y + 84} textAnchor="middle" fontSize={5.5} fill="#6b7280">FAN {on > 0 ? 'ON' : ''}</text>
         {renderPins(part)}
       </g>
     )
@@ -2374,10 +2601,17 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     const on = powered(part)
     return (
       <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
-        <rect x={part.x + 10} y={part.y + 8} width={44} height={48} rx={20} fill="url(#plastic)" stroke={on ? '#5d9cec' : '#4a4f57'} strokeWidth={1.4} />
-        <rect x={part.x + 26} y={part.y} width={12} height={14} rx={2} fill="#22262d" stroke="#3a4048" />
-        <path d={`M ${part.x + 20} ${part.y + 30} q 10 ${on ? -10 : 0} 10 0 q 10 ${on ? 10 : 0} 10 0`} fill="none" stroke="#5d9cec" strokeWidth={2} opacity={on ? 0.9 : 0.3} />
-        <text x={part.x + 32} y={part.y + 64} textAnchor="middle" fontSize={5.5} fill="#6b7280">PUMP {on ? 'ON' : ''}</text>
+        {/* bơm chìm mini: thân trụ nhựa đen, ống xả trên, khe hút dưới, 2 dây đỏ/đen ra lỗ cắm */}
+        <path d={`M ${part.x + 28.3} ${part.y + 54} L ${part.x + 28.3} ${part.y + 68}`} stroke="#c62828" strokeWidth={1.4} fill="none" />
+        <path d={`M ${part.x + 35.7} ${part.y + 54} L ${part.x + 35.7} ${part.y + 68}`} stroke="#1c1f26" strokeWidth={1.4} fill="none" />
+        <rect x={part.x + 27} y={part.y + 2} width={10} height={14} rx={1.5} fill="url(#cylBlack)" stroke="#0b0c0f" strokeWidth={0.5} />
+        <rect x={part.x + 25.5} y={part.y + 10} width={13} height={3} rx={1} fill="#26292f" />
+        <rect x={part.x + 14} y={part.y + 14} width={36} height={42} rx={7} fill="url(#cylBlack)" stroke="#0b0c0f" strokeWidth={0.7} />
+        <rect x={part.x + 14} y={part.y + 22} width={36} height={2} fill="#0b0c0f" opacity={0.6} />
+        {[0, 1, 2, 3, 4].map(i => <rect key={i} x={part.x + 18 + i * 6} y={part.y + 46} width={3} height={7} rx={1.2} fill="#08090b" />)}
+        <text x={part.x + 32} y={part.y + 36} textAnchor="middle" fontSize={4} fill="#8a919c" fontFamily="monospace">DC 3-5V</text>
+        {on && [0, 1, 2].map(i => <circle key={i} cx={part.x + 32 + (i - 1) * 3} cy={part.y - 1 - i * 2} r={1.3} fill="#5d9cec" opacity={0.75} />)}
+        <text data-ro="1" x={part.x + 32} y={part.y + 64} textAnchor="middle" fontSize={5.5} fill="#6b7280">PUMP {on ? 'ON' : ''}</text>
         {renderPins(part)}
       </g>
     )
@@ -2387,11 +2621,15 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     const jx = on ? Math.sin(spinAng * 0.6) * 1.5 : 0
     return (
       <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
-        <circle cx={part.x + 24 + jx} cy={part.y + 24} r={20} fill="url(#metal)" stroke={on ? '#f5a524' : '#7d8390'} strokeWidth={1.4} />
-        <path d={`M ${part.x + 24 + jx} ${part.y + 24} A 11 11 0 0 1 ${part.x + 35 + jx} ${part.y + 24} L ${part.x + 24 + jx} ${part.y + 24} Z`} fill="#4a4f57" />
-        <line x1={part.x + 8} y1={part.y + 40} x2={part.x + 4} y2={part.y + 48} stroke="#e5484d" strokeWidth={1.6} />
-        <line x1={part.x + 40} y1={part.y + 40} x2={part.x + 44} y2={part.y + 48} stroke="#3d7dd8" strokeWidth={1.6} />
-        <text x={part.x + 24} y={part.y + 52} textAnchor="middle" fontSize={5.5} fill="#6b7280">VIBRO</text>
+        {/* motor rung đồng xu 10 mm: vỏ thép, tai nhựa đen + 2 dây đỏ/xanh ra lỗ cắm */}
+        <path d={`M ${part.x + 21} ${part.y + 38} C ${part.x + 20} ${part.y + 42}, ${part.x + 18} ${part.y + 42}, ${part.x + 17.9} ${part.y + 46}`} stroke="#c62828" strokeWidth={1.2} fill="none" />
+        <path d={`M ${part.x + 27} ${part.y + 38} C ${part.x + 28} ${part.y + 42}, ${part.x + 30} ${part.y + 42}, ${part.x + 30.1} ${part.y + 46}`} stroke="#2f6fd6" strokeWidth={1.2} fill="none" />
+        <rect x={part.x + 19 + jx} y={part.y + 34} width={10} height={5} rx={1} fill="#1c1f26" />
+        <circle cx={part.x + 24 + jx} cy={part.y + 19} r={17} fill="url(#metal)" stroke="#7d8390" strokeWidth={0.8} />
+        <circle cx={part.x + 24 + jx} cy={part.y + 19} r={13} fill="none" stroke="#a7adb7" strokeWidth={0.6} />
+        <circle cx={part.x + 24 + jx} cy={part.y + 19} r={2} fill="#9aa1ab" />
+        <text x={part.x + 24 + jx} y={part.y + 27} textAnchor="middle" fontSize={3.2} fill="#6a7078" fontFamily="monospace">1027 3V</text>
+        <text data-ro="1" x={part.x + 24} y={part.y + 52} textAnchor="middle" fontSize={5.5} fill="#6b7280">VIBRO{on ? ' ON' : ''}</text>
         {renderPins(part)}
       </g>
     )
@@ -2400,10 +2638,16 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     const on = powered(part)
     return (
       <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
-        <rect x={part.x + 8} y={part.y + 12} width={44} height={28} rx={3} fill="#1c1f26" stroke={on ? '#f5a524' : '#4a4f57'} strokeWidth={1.4} />
-        {[0, 1, 2, 3].map(i => <line key={i} x1={part.x + 14 + i * 9} y1={part.y + 14} x2={part.x + 14 + i * 9} y2={part.y + 38} stroke="#c9a227" strokeWidth={3} opacity={0.8} />)}
-        <rect x={part.x + (on ? 30 : 12)} y={part.y + 20} width={40} height={12} rx={5} fill="url(#metal)" stroke="#7d8390" style={{ transition: 'x .15s' }} />
-        <text x={part.x + 40} y={part.y + 52} textAnchor="middle" fontSize={5.5} fill="#6b7280">SOLENOID {on ? 'HÚT' : ''}</text>
+        {/* 2 dây đỏ/đen từ cuộn xuống lỗ cắm */}
+        <path d={`M ${part.x + 24} ${part.y + 40} C ${part.x + 24} ${part.y + 46}, ${part.x + 36.3} ${part.y + 44}, ${part.x + 36.3} ${part.y + 52}`} stroke="#c62828" strokeWidth={1.2} fill="none" />
+        <path d={`M ${part.x + 30} ${part.y + 40} C ${part.x + 30} ${part.y + 46}, ${part.x + 43.7} ${part.y + 44}, ${part.x + 43.7} ${part.y + 52}`} stroke="#1c1f26" strokeWidth={1.2} fill="none" />
+        <path d={`M ${part.x + 8} ${part.y + 10} H ${part.x + 52} V ${part.y + 42} H ${part.x + 8}`} fill="none" stroke="url(#metal)" strokeWidth={3} strokeLinejoin="round" />
+        <rect x={part.x + 12} y={part.y + 14} width={36} height={24} rx={3} fill="#e8c23a" stroke="#b8941c" strokeWidth={0.6} />
+        <rect x={part.x + 12} y={part.y + 14} width={36} height={6} rx={3} fill="#fff4b8" opacity={0.45} />
+        {[18, 26, 34, 42].map(x => <line key={x} x1={part.x + x} y1={part.y + 14} x2={part.x + x} y2={part.y + 38} stroke="#b8941c" strokeWidth={0.5} opacity={0.6} />)}
+        <rect x={part.x + (on ? 22 : 34)} y={part.y + 21} width={42} height={10} rx={2} fill="url(#metal)" stroke="#6a7078" strokeWidth={0.6} style={{ transition: 'x .15s' }} />
+        <circle cx={part.x + (on ? 62 : 74)} cy={part.y + 26} r={1.6} fill="#6a7078" style={{ transition: 'cx .15s' }} />
+        <text data-ro="1" x={part.x + 40} y={part.y + 52} textAnchor="middle" fontSize={5.5} fill="#6b7280">SOLENOID {on ? 'HÚT' : ''}</text>
         {renderPins(part)}
       </g>
     )
@@ -2421,7 +2665,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
           <path d={`M ${part.x + 74} ${part.y + 24} A 16 16 0 0 1 ${part.x + 74} ${part.y + 48}`} fill="none" stroke="#f5a524" strokeWidth={2} />
           <path d={`M ${part.x + 80} ${part.y + 18} A 24 24 0 0 1 ${part.x + 80} ${part.y + 54}`} fill="none" stroke="#f5a524" strokeWidth={2} opacity={0.6} />
         </>}
-        <text x={part.x + 40} y={part.y + 74} textAnchor="middle" fontSize={5.5} fill="#6b7280">8Ω{pw && pw.duty > 0.01 ? ` ${Math.round(pw.freq)}Hz` : ''}</text>
+        <text data-ro="1" x={part.x + 40} y={part.y + 74} textAnchor="middle" fontSize={5.5} fill="#6b7280">8Ω{pw && pw.duty > 0.01 ? ` ${Math.round(pw.freq)}Hz` : ''}</text>
         {renderPins(part)}
       </g>
     )
@@ -2431,12 +2675,15 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     const lit = running && a === 1 && k === 0
     return (
       <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
-        {lit && <circle cx={part.x + 22} cy={part.y + 18} r={20} fill="#e5484d" opacity={0.15} />}
-        <line x1={part.x + 12} y1={part.y + 38} x2={part.x + 12} y2={part.y + 64} stroke="#9aa0a8" strokeWidth={1.8} />
-        <line x1={part.x + 32} y1={part.y + 34} x2={part.x + 32} y2={part.y + 64} stroke="#9aa0a8" strokeWidth={1.8} />
-        <path d={`M ${part.x + 9} ${part.y + 36} L ${part.x + 9} ${part.y + 30} A 13 13 0 0 1 ${part.x + 35} ${part.y + 30} L ${part.x + 35} ${part.y + 36} Z`}
-          fill={lit ? '#7d2323' : '#3a3f47'} stroke="#4a4f57" strokeWidth={1} />
-        <text x={part.x + 22} y={part.y + 58} textAnchor="middle" fontSize={6.5} fill="#6b7280">IR-LED</text>
+        {lit && <circle cx={part.x + 22} cy={part.y + 22} r={18} fill="#8b5cf6" opacity={0.18} />}
+        <line x1={part.x + 11} y1={part.y + 38} x2={part.x + 11} y2={part.y + 64} stroke="#aab0b8" strokeWidth={1.4} />
+        <line x1={part.x + 33} y1={part.y + 38} x2={part.x + 33} y2={part.y + 64} stroke="#aab0b8" strokeWidth={1.4} />
+        {/* LED 5 mm: chóp epoxy tím-xanh trong + gờ đế */}
+        <path d={`M ${part.x + 11} ${part.y + 36} L ${part.x + 11} ${part.y + 18} A 11 11 0 0 1 ${part.x + 33} ${part.y + 18} L ${part.x + 33} ${part.y + 36} Z`} fill={lit ? '#4c3d9e' : '#2d2f66'} opacity={0.92} />
+        <path d={`M ${part.x + 11} ${part.y + 36} L ${part.x + 11} ${part.y + 18} A 11 11 0 0 1 ${part.x + 33} ${part.y + 18} L ${part.x + 33} ${part.y + 36} Z`} fill="url(#ledLens)" />
+        <rect x={part.x + 9} y={part.y + 34} width={24.5} height={4} rx={0.8} fill="#34377a" />
+        <rect x={part.x + 14} y={part.y + 14} width={3} height={14} rx={1.5} fill="#fff" opacity={0.35} />
+        <text data-ro="1" x={part.x + 22} y={part.y + 58} textAnchor="middle" fontSize={6.5} fill="#6b7280">IR-LED</text>
         {renderPins(part)}
       </g>
     )
@@ -2448,7 +2695,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     let angle = lv2 === 1 ? 40 : lv2 === 0 ? -40 : 0
     if (pw && pw.freq >= 40 && pw.freq <= 400) {
       const us = pw.duty * (1_000_000 / pw.freq)
-      angle = Math.max(-90, Math.min(90, ((us - 500) / 2000) * 180 - 90))
+      angle = Math.max(-90, Math.min(90, ((us - 544) / 1856) * 180 - 90))
     }
     return (
       <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
@@ -2462,7 +2709,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
         <g transform={`rotate(${angle} ${part.x + 48} ${part.y + 20})`} style={{ transition: 'rotate .18s' }}>
           <rect x={part.x + 44} y={part.y - 2} width={8} height={28} rx={3.5} fill="#d8dce2" stroke="#8a8f98" />
         </g>
-        <text x={part.x + 48} y={part.y + 70} textAnchor="middle" fontSize={6.5} fill="#6b7280">MG996R{pw ? ` ${Math.round(angle + 90)}°` : ''}</text>
+        <text data-ro="1" x={part.x + 48} y={part.y + 70} textAnchor="middle" fontSize={6.5} fill="#6b7280">MG996R{pw ? ` ${Math.round(angle + 90)}°` : ''}</text>
         {renderPins(part)}
       </g>
     )
@@ -2480,7 +2727,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
           <circle cx={part.x + 42} cy={part.y + 36} r={6} fill="#8a8f98" stroke="#5c6470" />
           <rect x={part.x + 40} y={part.y + 14} width={4} height={8} fill="#e5484d" />
         </g>
-        <text x={part.x + 42} y={part.y + 76} textAnchor="middle" fontSize={5.5} fill="#6b7280">NEMA17 {[a1, b1].map(v => v ? '▮' : '▯').join('')}</text>
+        <text data-ro="1" x={part.x + 42} y={part.y + 76} textAnchor="middle" fontSize={5.5} fill="#6b7280">NEMA17 {[a1, b1].map(v => v ? '▮' : '▯').join('')}</text>
         {renderPins(part)}
       </g>
     )
@@ -2509,20 +2756,38 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
         {smdChip(part, 42, 20, 30, 'ULN2003A')}
         {ins.map((v, i) => <g key={'a' + i}>{stLed(part, 22 + i * 24, 18, v === 1)}</g>)}
         {ins.map((v, i) => <g key={'b' + i}>{stLed(part, 22 + i * 24, 32, v === 1, '#f5d024')}</g>)}
-        <rect x={part.x + 20} y={part.y + 48} width={80} height={10} rx={2} fill="url(#headerBlk)" stroke="#0a0c0f" />
+        <rect x={part.x + 34} y={part.y + 44} width={52} height={14} rx={1.5} fill="#f1efe8" stroke="#b9b6aa" strokeWidth={0.6} />
+        <rect x={part.x + 54} y={part.y + 56} width={12} height={2.5} fill="#cfcabd" />
+        {[0, 1, 2, 3, 4].map(i => <rect key={i} x={part.x + 38.5 + i * 9.4} y={part.y + 46.5} width={5.4} height={7.5} rx={0.6} fill="#d8d3c4" stroke="#9c9786" strokeWidth={0.4} />)}
+        {[0, 1, 2, 3, 4].map(i => <rect key={'p' + i} x={part.x + 40.4 + i * 9.4} y={part.y + 48} width={1.6} height={4.5} fill="#c8a228" />)}
+        <text x={part.x + 60} y={part.y + 43} textAnchor="middle" fontSize={3.6} fill="#c9d6e8" fontFamily="monospace">5-12V · MOTOR</text>
       </>
     ), { label: 'ULN2003 ×4' })
   }
   function renderA4988(part: CircuitPart) {
     const steps = stepCount[part.id] ?? 0
     const dir = lv(part, 'DIR')
-    return renderDip(part, 'A4988', `STEP·DIR ${dir === 1 ? 'CW' : 'CCW'}`, (
-      <>
-        <circle cx={part.x + 33} cy={part.y + 20} r={6} fill="url(#knob)" stroke="#6b7280" strokeWidth={0.6} />
-        <line x1={part.x + 33} y1={part.y + 20} x2={part.x + 37} y2={part.y + 16} stroke="#e5484d" strokeWidth={1} />
-        <text x={part.x + 33} y={part.y + partDef(part).h - 6} textAnchor="middle" fontSize={4.5} fill="#8a8f98">{steps} steps</text>
-      </>
-    ))
+    const { w, h } = partDef(part), x = part.x, y = part.y
+    return (
+      <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
+        <rect x={x} y={y + 2} width={w} height={h - 4} rx={2} fill="#b3262d" stroke="#7a161b" strokeWidth={0.8} />
+        <rect x={x} y={y + 2} width={w} height={h - 4} rx={2} fill="url(#hatch)" style={{ pointerEvents: 'none' }} />
+        {/* biến trở chỉnh dòng Vref */}
+        <circle cx={x + w / 2} cy={y + 24} r={6} fill="url(#metal)" stroke="#6a7078" strokeWidth={0.6} />
+        <line x1={x + w / 2 - 3.5} y1={y + 24} x2={x + w / 2 + 3.5} y2={y + 24} stroke="#4a4f57" strokeWidth={1.2} />
+        {/* tản nhiệt nhôm dán lên IC */}
+        <rect x={x + 17} y={y + 52} width={w - 34} height={40} rx={1.5} fill="url(#metal)" stroke="#6a7078" strokeWidth={0.6} />
+        {Array.from({ length: 6 }, (_, i) => <rect key={i} x={x + 19 + i * ((w - 38) / 6)} y={y + 54} width={2.6} height={36} rx={0.6} fill="#8f96a1" />)}
+        {/* tụ + điện trở cảm dòng R100 */}
+        <rect x={x + 20} y={y + 104} width={9} height={5} rx={0.6} fill="#1c1d21" />
+        <rect x={x + w - 29} y={y + 104} width={9} height={5} rx={0.6} fill="#1c1d21" />
+        <rect x={x + w / 2 - 6} y={y + 120} width={12} height={6} rx={0.6} fill="#b98a52" />
+        <text x={x + w / 2} y={y + 140} textAnchor="middle" fontSize={6} fontWeight={700} fill="#f3d4d6" fontFamily="monospace">A4988</text>
+        <text x={x + w / 2} y={y + 148} textAnchor="middle" fontSize={4} fill="#e3b3b6" fontFamily="monospace">StepStick</text>
+        <text data-ro="1" x={x + w / 2} y={y + 160} textAnchor="middle" fontSize={5} fill="#ffffff" fontFamily="monospace">{dir === 1 ? 'CW' : 'CCW'} · {steps} steps</text>
+        {renderPins(part)}
+      </g>
+    )
   }
   function renderHc165(part: CircuitPart) {
     const sw = Number(part.props.sw ?? 0)
@@ -2546,25 +2811,39 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     ))
   }
   function renderRelayN(part: CircuitPart, n: number) {
-    const st = (i: number) => running && lv(part, `IN${i}`) === 1
-    const per = Math.ceil(n / (n <= 2 ? 1 : 2))
+    const st = (i: number) => running && (part.props.activeLow ? lv(part, `IN${i}`) === 0 : lv(part, `IN${i}`) === 1)
+    // module relay thật: các relay Songle xếp 1 hàng, mỗi kênh 1 cầu đấu vít xanh (NO/COM/NC) + LED đỏ
+    const rw = n <= 2 ? 32 : 18, gap = n <= 2 ? 10 : 3
+    const x0 = part.x + (92 - (n * rw + (n - 1) * gap)) / 2
+    const k = rw / 34
     return modPcb(part, (
       <>
         {Array.from({ length: n }, (_, i) => {
-          const cx2 = part.x + 10 + (i % per) * 40
-          const cy2 = part.y + 8 + Math.floor(i / per) * 24
-          const on = st(i + 1)
+          const x = x0 + i * (rw + gap), on = st(i + 1)
           return (
             <g key={i}>
-              <rect x={cx2} y={cy2} width={34} height={20} rx={2} fill="#1c4f8a" stroke={on ? '#f5a524' : '#16406e'} strokeWidth={on ? 1.4 : 0.8} />
-              <text x={cx2 + 17} y={cy2 + 9} textAnchor="middle" fontSize={4.5} fill="#e8edf4" fontFamily="monospace">SRD</text>
-              <text x={cx2 + 17} y={cy2 + 16} textAnchor="middle" fontSize={4} fill="#8ab4dc">05VDC</text>
-              <circle cx={cx2 + 40} cy={cy2 + 10} r={2.4} fill={on ? '#e5484d' : '#2c313a'} />
+              <rect x={x} y={part.y + 11} width={rw} height={23} rx={1.5} fill="url(#songle)" stroke={on ? '#f5a524' : '#0f3f80'} strokeWidth={on ? 1.2 : 0.6} />
+              <rect x={x} y={part.y + 11} width={rw} height={3.5} rx={1.5} fill="#ffffff" opacity={0.18} />
+              <text x={x + rw / 2} y={part.y + 20} textAnchor="middle" fontSize={4.4 * Math.max(k, 0.7)} fontWeight={700} fill="#ffffff">SONGLE</text>
+              <text x={x + rw / 2} y={part.y + 26} textAnchor="middle" fontSize={3.8 * Math.max(k, 0.7)} fill="#d5e4f7" fontFamily="monospace">SRD-05VDC</text>
+              <text x={x + rw / 2} y={part.y + 31} textAnchor="middle" fontSize={3 * Math.max(k, 0.7)} fill="#b9d2f1" fontFamily="monospace">10A 250V</text>
+              <rect x={x} y={part.y + 36} width={rw} height={11} rx={1} fill="#0e8a5f" stroke="#0a6b49" strokeWidth={0.6} />
+              {[0, 1, 2].map(t => {
+                const cx = x + rw * (t + 0.5) / 3, r = Math.min(3.2, rw / 7.5)
+                return (
+                  <g key={t}>
+                    <circle cx={cx} cy={part.y + 41.5} r={r} fill="url(#metal)" stroke="#5c6470" strokeWidth={0.4} />
+                    <line x1={cx - r * 0.7} y1={part.y + 41.5} x2={cx + r * 0.7} y2={part.y + 41.5} stroke="#3a4048" strokeWidth={0.8} />
+                  </g>
+                )
+              })}
+              <circle cx={x + rw / 2} cy={part.y + 50.5} r={1.8} fill={on ? '#ff3b3b' : '#4a2a2d'} />
+              {on && <circle cx={x + rw / 2} cy={part.y + 50.5} r={3.6} fill="#ff3b3b" opacity={0.3} />}
             </g>
           )
         })}
       </>
-    ), { label: `RELAY ×${n}` })
+    ), { label: `RELAY ×${n}`, smd: false })
   }
   function renderLedBar(part: CircuitPart) {
     return (
@@ -2608,11 +2887,20 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
   function renderBat9v(part: CircuitPart) {
     return (
       <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
-        <rect x={part.x + 6} y={part.y + 8} width={52} height={66} rx={6} fill="#2c313a" stroke="#4a4f57" strokeWidth={1.4} />
-        <rect x={part.x + 6} y={part.y + 8} width={52} height={20} rx={6} fill="#4a4f57" />
-        <text x={part.x + 32} y={part.y + 46} textAnchor="middle" fontSize={10} fontWeight={700} fill="#c9cdd4" transform={`rotate(-90 ${part.x + 32} ${part.y + 46})`}>9V</text>
-        <rect x={part.x + 16} y={part.y + 56} width={8} height={4} rx={1} fill="#f5a524" />
-        <rect x={part.x + 40} y={part.y + 56} width={8} height={4} rx={1} fill="#5d9cec" />
+        {/* 2 cực bấm: (+) tròn nhỏ, (−) lục giác — đúng tâm 2 lỗ cắm */}
+        <rect x={part.x + 21} y={part.y + 4} width={7.4} height={6} fill="url(#metal)" stroke="#6a7078" strokeWidth={0.4} />
+        <circle cx={part.x + 24.7} cy={part.y + 4} r={3.4} fill="url(#metal)" stroke="#6a7078" strokeWidth={0.5} />
+        <circle cx={part.x + 24.7} cy={part.y + 4} r={1.6} fill="#b8bec8" />
+        <path d={`M ${part.x + 34.6} ${part.y + 4} l 2.35 -4 h 4.7 l 2.35 4 l -2.35 4 h -4.7 Z`} fill="url(#metal)" stroke="#6a7078" strokeWidth={0.5} />
+        <circle cx={part.x + 39.3} cy={part.y + 4} r={2} fill="#3a4048" />
+        {/* nắp kim loại + thân bọc nhãn đen/đồng */}
+        <rect x={part.x + 9} y={part.y + 8} width={46} height={5} rx={1} fill="url(#metal)" stroke="#6a7078" strokeWidth={0.5} />
+        <rect x={part.x + 9} y={part.y + 12} width={46} height={66} rx={2.5} fill="url(#cylBlack)" stroke="#0b0c0f" strokeWidth={0.6} />
+        <rect x={part.x + 9} y={part.y + 52} width={46} height={26} rx={2.5} fill="url(#cylCopper)" />
+        <rect x={part.x + 9} y={part.y + 52} width={46} height={1.2} fill="#f3c77b" opacity={0.7} />
+        <text x={part.x + 32} y={part.y + 34} textAnchor="middle" fontSize={11} fontWeight={800} fill="#f1f2f4">9V</text>
+        <text x={part.x + 32} y={part.y + 42} textAnchor="middle" fontSize={3.6} fill="#a6abb4" letterSpacing={0.6}>ALKALINE · 6LR61</text>
+        <text x={part.x + 15} y={part.y + 20} fontSize={5} fontWeight={700} fill="#e5484d">+</text>
         {renderPins(part)}
       </g>
     )
@@ -2620,15 +2908,23 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
   function renderHolderAa(part: CircuitPart) {
     return (
       <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
-        <rect x={part.x + 4} y={part.y + 8} width={92} height={46} rx={5} fill="#16181d" stroke="#4a4f57" strokeWidth={1.2} />
-        {[0, 1, 2, 3].map(i => (
-          <g key={i}>
-            <rect x={part.x + 8 + i * 22} y={part.y + 12} width={18} height={38} rx={4} fill={i % 2 ? '#2c313a' : '#3a4048'} stroke="#4a4f57" />
-            <rect x={part.x + 14 + i * 22} y={part.y + (i % 2 ? 14 : 46)} width={6} height={4} rx={1} fill="#c9cdd4" />
-          </g>
-        ))}
-        <line x1={part.x - 6} y1={part.y + 30} x2={part.x + 4} y2={part.y + 30} stroke="#e5484d" strokeWidth={2} />
-        <line x1={part.x + 96} y1={part.y + 30} x2={part.x + 106} y2={part.y + 30} stroke="#1c1f26" strokeWidth={2} />
+        {/* dây ra đỏ (+) / đen (−) nối thẳng vào 2 lỗ cắm hai bên */}
+        <path d={`M ${part.x} ${part.y + 30} L ${part.x + 6} ${part.y + 30}`} stroke="#c62828" strokeWidth={1.4} />
+        <path d={`M ${part.x + 94} ${part.y + 30} L ${part.x + 100} ${part.y + 30}`} stroke="#1c1f26" strokeWidth={1.4} />
+        <rect x={part.x + 5} y={part.y + 8} width={90} height={46} rx={3} fill="#17191d" stroke="#3a3f47" strokeWidth={1} />
+        {[0, 1, 2, 3].map(i => {
+          const up = i % 2 === 0, x0 = part.x + 9 + i * 21.5
+          return (
+            <g key={i}>
+              {/* pin AA: thân đồng/đen, núm dương kim loại, lò xo cực âm */}
+              <rect x={x0} y={part.y + 13} width={17} height={36} rx={2.5} fill="url(#cylBlack)" />
+              <rect x={x0} y={up ? part.y + 13 : part.y + 37} width={17} height={12} rx={2.5} fill="url(#cylCopper)" />
+              <rect x={x0 + 5.5} y={up ? part.y + 10.5 : part.y + 49} width={6} height={2.5} rx={0.8} fill="url(#metal)" />
+              <path d={`M ${x0 + 4} ${up ? part.y + 51 : part.y + 11} l 1.5 1.4 l 1.5 -1.4 l 1.5 1.4 l 1.5 -1.4 l 1.5 1.4 l 1.5 -1.4 l 1.5 1.4 l 1.5 -1.4`} fill="none" stroke="#b8bec8" strokeWidth={0.8} />
+              <text x={x0 + 8.5} y={part.y + 33} textAnchor="middle" fontSize={4} fontWeight={700} fill="#e8eaee" transform={`rotate(-90 ${x0 + 8.5} ${part.y + 33})`}>AA 1.5V</text>
+            </g>
+          )
+        })}
         {renderPins(part)}
       </g>
     )
@@ -2636,12 +2932,13 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
   function renderSolar(part: CircuitPart) {
     return (
       <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
-        <rect x={part.x + 4} y={part.y + 4} width={92} height={64} rx={3} fill="#1a2f5c" stroke="#0f1d3d" strokeWidth={1.4} />
-        {Array.from({ length: 5 }, (_, r) => Array.from({ length: 6 }, (_, c) => (
-          <rect key={`${r}-${c}`} x={part.x + 8 + c * 14} y={part.y + 8 + r * 12} width={12} height={10} fill="#2a4a8a" stroke="#1a2f5c" strokeWidth={0.5} />
-        )))}
-        <rect x={part.x + 8} y={part.y + 8} width={80} height={8} fill="#3a5a9c" opacity={0.5} />
-        <text x={part.x + 50} y={part.y + 76} textAnchor="middle" fontSize={5} fill="#6b7280">SOLAR 5V</text>
+        <rect x={part.x + 3} y={part.y + 3} width={94} height={66} rx={2.5} fill="#dfe3ea" stroke="#9aa1ab" strokeWidth={1} />
+        <rect x={part.x + 6} y={part.y + 6} width={88} height={60} rx={1.5} fill="url(#solarCell)" stroke="#0f1d3d" strokeWidth={0.8} />
+        {Array.from({ length: 5 }, (_, c) => <line key={'v' + c} x1={part.x + 6 + (c + 1) * (88 / 6)} y1={part.y + 6} x2={part.x + 6 + (c + 1) * (88 / 6)} y2={part.y + 66} stroke="#c9d1de" strokeWidth={0.8} opacity={0.85} />)}
+        {Array.from({ length: 3 }, (_, r) => <line key={'h' + r} x1={part.x + 6} y1={part.y + 6 + (r + 1) * 15} x2={part.x + 94} y2={part.y + 6 + (r + 1) * 15} stroke="#c9d1de" strokeWidth={0.8} opacity={0.85} />)}
+        {Array.from({ length: 6 * 4 }, (_, i) => <line key={'g' + i} x1={part.x + 6 + (i % 6) * (88 / 6) + 2} y1={part.y + 6 + Math.floor(i / 6) * 15 + 1} x2={part.x + 6 + (i % 6) * (88 / 6) + 2} y2={part.y + 6 + Math.floor(i / 6) * 15 + 14} stroke="#8fa6cf" strokeWidth={0.3} opacity={0.5} />)}
+        <path d={`M ${part.x + 6} ${part.y + 6} L ${part.x + 60} ${part.y + 6} L ${part.x + 6} ${part.y + 44} Z`} fill="#ffffff" opacity={0.1} />
+        <text data-ro="1" x={part.x + 50} y={part.y + 76} textAnchor="middle" fontSize={5} fill="#6b7280">SOLAR 5V</text>
         {renderPins(part)}
       </g>
     )
@@ -2654,9 +2951,17 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
         <circle cx={part.x + 58} cy={part.y + 18} r={8} fill="#8a5a2b" stroke="#6b4a24" />
         <circle cx={part.x + 58} cy={part.y + 18} r={5} fill="#a06a35" />
         {smdChip(part, 44, 34, 16, 'LM2596')}
-        <circle cx={part.x + 20} cy={part.y + 40} r={5} fill="url(#knob)" stroke="#6b7280" />
-        {i2cSlider(part, part.x + 10, part.y + 44, 56, 1.5, 35, vout, 'vout')}
-        <text x={part.x + 66} y={part.y + 42} textAnchor="middle" fontSize={4.5} fill="#b8c9dd">{vout}V</text>
+        <rect x={part.x + 14} y={part.y + 34} width={12} height={10} rx={1} fill="#1d5fb4" stroke="#0f3a75" strokeWidth={0.6} />
+        <circle cx={part.x + 20} cy={part.y + 39} r={3.2} fill="url(#gold)" stroke="#8a6d14" strokeWidth={0.4} />
+        <line x1={part.x + 18} y1={part.y + 39} x2={part.x + 22} y2={part.y + 39} stroke="#5c4a10" strokeWidth={0.6} />
+        {[[6, 8], [6, 22]].map(([cx, cy], i) => (
+          <g key={'ec' + i}>
+            <rect x={part.x + cx} y={part.y + cy} width={14} height={11} rx={2} fill="url(#cylBlack)" stroke="#0b0c0f" strokeWidth={0.5} />
+            <rect x={part.x + cx + 10} y={part.y + cy} width={3.4} height={11} rx={1} fill="#9aa1ab" opacity={0.85} />
+          </g>
+        ))}
+        {i2cSlider(part, part.x + 10, part.y + 46, 56, 1.5, 35, vout, 'vout')}
+        <text data-ro="1" x={part.x + 66} y={part.y + 42} textAnchor="middle" fontSize={4.5} fill="#b8c9dd">{vout}V</text>
       </>
     ))
   }
@@ -2669,7 +2974,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
         <rect x={part.x + 28} y={part.y + 8} width={20} height={14} rx={1.5} fill="#16181d" stroke="#3a4048" />
         <rect x={part.x + 33} y={part.y + 11} width={10} height={8} rx={0.8} fill="#2a3a5c" />
         {i2cSlider(part, part.x + 10, part.y + 28, 56, 0, 10000, lx, 'lux')}
-        <text x={part.x + 38} y={part.y + 44} textAnchor="middle" fontSize={5} fill="#b8c9dd">{lx}lx</text>
+        <text data-ro="1" x={part.x + 38} y={part.y + 44} textAnchor="middle" fontSize={5} fill="#b8c9dd">{lx}lx</text>
       </>
     ))
   }
@@ -2681,7 +2986,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
         {[0, 1, 2, 3].map(i => <line key={i} x1={part.x + 32 + i * 3.4} y1={part.y + 8} x2={part.x + 32 + i * 3.4} y2={part.y + 14} stroke="#3a4a6c" strokeWidth={1} />)}
         {i2cSlider(part, part.x + 4, part.y + 22, 34, -40, 125, t, 'temp')}
         {i2cSlider(part, part.x + 40, part.y + 22, 34, 0, 100, h, 'hum')}
-        <text x={part.x + 38} y={part.y + 38} textAnchor="middle" fontSize={4.5} fill="#b8c9dd">{t}°C {h}%</text>
+        <text data-ro="1" x={part.x + 38} y={part.y + 38} textAnchor="middle" fontSize={4.5} fill="#b8c9dd">{t}°C {h}%</text>
       </>
     ))
   }
@@ -2693,9 +2998,9 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
         <circle cx={part.x + 38} cy={part.y + 11} r={2.4} fill="#5c6470" />
         {i2cSlider(part, part.x + 4, part.y + 22, 34, 300, 1100, pr, 'press')}
         {i2cSlider(part, part.x + 40, part.y + 22, 34, -40, 85, t, 'temp')}
-        <text x={part.x + 38} y={part.y + 38} textAnchor="middle" fontSize={4.2} fill="#b8c9dd">{pr}hPa</text>
+        <text data-ro="1" x={part.x + 38} y={part.y + 38} textAnchor="middle" fontSize={4.2} fill="#b8c9dd">{pr}hPa</text>
       </>
-    ))
+    ), { pcb: 'purple' })
   }
   function renderBmp180(part: CircuitPart) {
     const t = Number(part.props.temp ?? 25)
@@ -2703,7 +3008,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
       <>
         <rect x={part.x + 28} y={part.y + 6} width={20} height={12} rx={1} fill="#c0c8d8" stroke="#8a8f98" />
         {i2cSlider(part, part.x + 10, part.y + 26, 56, -40, 85, t, 'temp')}
-        <text x={part.x + 38} y={part.y + 42} textAnchor="middle" fontSize={4.5} fill="#b8c9dd">{t}°C</text>
+        <text data-ro="1" x={part.x + 38} y={part.y + 42} textAnchor="middle" fontSize={4.5} fill="#b8c9dd">{t}°C</text>
       </>
     ))
   }
@@ -2715,8 +3020,8 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
         <circle cx={part.x + 24} cy={part.y + 16} r={9} fill="#1c1f26" stroke="#3a4048" />
         <circle cx={part.x + 24} cy={part.y + 16} r={7} fill="#0e8a5f" />
         <rect x={part.x + 44} y={part.y + 8} width={22} height={8} rx={1} fill="url(#metal)" stroke="#8a8f98" />
-        <text x={part.x + 38} y={part.y + 34} textAnchor="middle" fontSize={5.5} fill="#b8c9dd" fontFamily="monospace">{`${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`}</text>
-        <text x={part.x + 38} y={part.y + 44} textAnchor="middle" fontSize={4} fill="#7d8fa6">{label}</text>
+        <text data-ro="1" x={part.x + 38} y={part.y + 34} textAnchor="middle" fontSize={5.5} fill="#b8c9dd" fontFamily="monospace">{`${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`}</text>
+        <text data-ro="1" x={part.x + 38} y={part.y + 44} textAnchor="middle" fontSize={4} fill="#7d8fa6">{label}</text>
       </>
     ))
   }
@@ -2726,7 +3031,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
       <>
         {smdChip(part, 30, 10, 16, 'ADS1115')}
         {i2cSlider(part, part.x + 10, part.y + 30, 56, 0, 3300, a0, 'a0')}
-        <text x={part.x + 38} y={part.y + 46} textAnchor="middle" fontSize={4.5} fill="#b8c9dd">A0 {(a0 / 1000).toFixed(2)}V</text>
+        <text data-ro="1" x={part.x + 38} y={part.y + 46} textAnchor="middle" fontSize={4.5} fill="#b8c9dd">A0 {(a0 / 1000).toFixed(2)}V</text>
       </>
     ))
   }
@@ -2736,9 +3041,11 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     return modPcb(part, (
       <>
         {smdChip(part, 28, 8, 20, chip)}
+        <g data-ro="1">
         <circle cx={part.x + 38} cy={part.y + 30} r={12} fill="#16181d" stroke="#3a4048" />
         <g transform={`rotate(${tilt} ${part.x + 38} ${part.y + 30})`}>
           <line x1={part.x + 38} y1={part.y + 30} x2={part.x + 38} y2={part.y + 20} stroke="#f5a524" strokeWidth={1.6} />
+        </g>
         </g>
         {i2cSlider(part, part.x + 2, part.y + 42, 24, -100, 100, ax, 'ax')}
         {i2cSlider(part, part.x + 28, part.y + 42, 24, -100, 100, ay, 'ay')}
@@ -2750,13 +3057,16 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     const mx = Number(part.props.mx ?? 0)
     return modPcb(part, (
       <>
+        {smdChip(part, 30, 6, 16, chip.slice(0, 7))}
+        <g data-ro="1">
         <circle cx={part.x + 38} cy={part.y + 18} r={13} fill="#16181d" stroke="#3a4048" />
         <g transform={`rotate(${mx} ${part.x + 38} ${part.y + 18})`}>
           <line x1={part.x + 38} y1={part.y + 18} x2={part.x + 38} y2={part.y + 8} stroke="#e5484d" strokeWidth={1.6} />
           <line x1={part.x + 38} y1={part.y + 18} x2={part.x + 38} y2={part.y + 28} stroke="#5d9cec" strokeWidth={1.6} />
         </g>
+        </g>
         {i2cSlider(part, part.x + 10, part.y + 34, 56, -180, 180, mx, 'mx')}
-        <text x={part.x + 38} y={part.y + 48} textAnchor="middle" fontSize={4.5} fill="#b8c9dd">{chip} {mx}°</text>
+        <text data-ro="1" x={part.x + 38} y={part.y + 48} textAnchor="middle" fontSize={4.5} fill="#b8c9dd">{chip} {mx}°</text>
       </>
     ))
   }
@@ -2769,7 +3079,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
         <text x={part.x + 38} y={part.y + 32} textAnchor="middle" fontSize={4.5} fill="#3a2a0a">R100</text>
         {i2cSlider(part, part.x + 4, part.y + 40, 34, 0, 26, v, 'volts')}
         {i2cSlider(part, part.x + 40, part.y + 40, 34, 0, 20, a, 'amps')}
-        <text x={part.x + 38} y={part.y + 56} textAnchor="middle" fontSize={4.2} fill="#b8c9dd">{chip} {v}V {a}A</text>
+        <text data-ro="1" x={part.x + 38} y={part.y + 56} textAnchor="middle" fontSize={4.2} fill="#b8c9dd">{chip} {v}V {a}A</text>
       </>
     ))
   }
@@ -2781,7 +3091,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
         <circle cx={part.x + 38} cy={part.y + 16} r={6} fill="#1a1e24" />
         <circle cx={part.x + 38} cy={part.y + 16} r={2.5} fill="#e5484d" opacity={t > 30 ? 0.9 : 0.3} />
         {i2cSlider(part, part.x + 10, part.y + 32, 56, -70, 380, t, 'temp')}
-        <text x={part.x + 38} y={part.y + 48} textAnchor="middle" fontSize={4.5} fill="#b8c9dd">{t}°C</text>
+        <text data-ro="1" x={part.x + 38} y={part.y + 48} textAnchor="middle" fontSize={4.5} fill="#b8c9dd">{t}°C</text>
       </>
     ))
   }
@@ -2793,19 +3103,23 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
         <circle cx={part.x + 34} cy={part.y + 11} r={2.4} fill="#5d9cec" opacity={0.8} />
         <circle cx={part.x + 42} cy={part.y + 11} r={2.4} fill="#8a8f98" />
         {i2cSlider(part, part.x + 10, part.y + 24, 56, 30, 2000, mm, 'mm')}
-        <text x={part.x + 38} y={part.y + 40} textAnchor="middle" fontSize={5} fill="#b8c9dd">{mm}mm</text>
+        <text data-ro="1" x={part.x + 38} y={part.y + 40} textAnchor="middle" fontSize={5} fill="#b8c9dd">{mm}mm</text>
       </>
-    ))
+    ), { pcb: 'purple' })
   }
   function renderMax30102(part: CircuitPart) {
     return modPcb(part, (
       <>
-        <circle cx={part.x + 38} cy={part.y + 16} r={10} fill="#5a1d1f" stroke="#7d2323" strokeWidth={1.2} />
-        <circle cx={part.x + 38} cy={part.y + 16} r={5} fill="#e5484d" opacity={0.7} />
-        <text x={part.x + 38} y={part.y + 36} textAnchor="middle" fontSize={5} fill="#e5484d">♥ SpO2</text>
+        <rect x={part.x + 31} y={part.y + 11} width={14} height={9} rx={1} fill="#101114" stroke="#000" strokeWidth={0.5} />
+        <rect x={part.x + 32.5} y={part.y + 12.5} width={11} height={6} rx={0.6} fill="#1d2230" />
+        <circle cx={part.x + 35} cy={part.y + 15.5} r={1.2} fill={running ? '#ff3b3b' : '#4a2a2d'} />
+        <rect x={part.x + 38.5} y={part.y + 13.5} width={4} height={4} fill="#3a3550" />
+        <rect x={part.x + 32.5} y={part.y + 12.5} width={11} height={2} fill="#fff" opacity={0.12} />
+        <text x={part.x + 38} y={part.y + 27} textAnchor="middle" fontSize={4} fill="#d9c9f2" fontFamily="monospace">MAX30102</text>
+        <text data-ro="1" x={part.x + 38} y={part.y + 36} textAnchor="middle" fontSize={5} fill="#e5484d">SpO2 {Number(part.props.spo2 ?? 98)}%</text>
         {i2cSlider(part, part.x + 10, part.y + 40, 56, 0, 100, Number(part.props.spo2 ?? 98), 'spo2')}
       </>
-    ))
+    ), { pcb: 'purple' })
   }
   function renderAht20(part: CircuitPart) {
     const t = Number(part.props.temp ?? 25), h = Number(part.props.hum ?? 60)
@@ -2815,7 +3129,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
         {[0, 1, 2, 3].map(i => <circle key={i} cx={part.x + 33 + i * 3.4} cy={part.y + 11} r={0.9} fill="#b7b0a0" />)}
         {i2cSlider(part, part.x + 4, part.y + 22, 34, -40, 125, t, 'temp')}
         {i2cSlider(part, part.x + 40, part.y + 22, 34, 0, 100, h, 'hum')}
-        <text x={part.x + 38} y={part.y + 38} textAnchor="middle" fontSize={4.5} fill="#b8c9dd">{t}°C {h}%</text>
+        <text data-ro="1" x={part.x + 38} y={part.y + 38} textAnchor="middle" fontSize={4.5} fill="#b8c9dd">{t}°C {h}%</text>
       </>
     ))
   }
@@ -2826,7 +3140,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
         <rect x={part.x + 30} y={part.y + 6} width={16} height={10} rx={1} fill="#1c1f26" stroke="#3a4048" />
         <circle cx={part.x + 38} cy={part.y + 11} r={2.4} fill={co2 > 1000 ? '#e5484d' : '#00a57d'} />
         {i2cSlider(part, part.x + 10, part.y + 22, 56, 400, 2000, co2, 'co2')}
-        <text x={part.x + 38} y={part.y + 38} textAnchor="middle" fontSize={4.5} fill="#b8c9dd">{co2}ppm CO2</text>
+        <text data-ro="1" x={part.x + 38} y={part.y + 38} textAnchor="middle" fontSize={4.5} fill="#b8c9dd">{co2}ppm CO2</text>
       </>
     ))
   }
@@ -2840,16 +3154,16 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
         </g>
         <circle cx={part.x + 38} cy={part.y + 16} r={3} fill="#8a8f98" />
         {i2cSlider(part, part.x + 10, part.y + 30, 56, 0, 360, deg, 'deg')}
-        <text x={part.x + 38} y={part.y + 46} textAnchor="middle" fontSize={4.5} fill="#b8c9dd">{deg}°</text>
+        <text data-ro="1" x={part.x + 38} y={part.y + 46} textAnchor="middle" fontSize={4.5} fill="#b8c9dd">{deg}°</text>
       </>
-    ))
+    ), { pcb: 'purple' })
   }
   function renderIrRx38(part: CircuitPart) {
     const gpio = boardGpioFor(nets, { part: part.id, pin: 'OUT' })
     const receiving = irFlash === part.id
     return (
       <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
-        {[10, 22, 34].map(dx => <line key={dx} x1={part.x + dx} y1={part.y + 26} x2={part.x + dx} y2={part.y + 40} stroke="#9aa0a8" strokeWidth={1.4} />)}
+        {thLegs(part, [10, 22, 34], 26, 1.4)}
         <rect x={part.x + 6} y={part.y + 8} width={32} height={18} rx={2} fill="url(#plastic)" stroke={receiving ? '#e5484d' : '#4a4f57'} />
         <path d={`M ${part.x + 14} ${part.y + 10} A 8 8 0 0 1 ${part.x + 30} ${part.y + 10} L ${part.x + 30} ${part.y + 16} L ${part.x + 14} ${part.y + 16} Z`} fill={receiving ? '#5a1d1f' : '#2a2e36'} />
         <text x={part.x + 22} y={part.y + 34} textAnchor="middle" fontSize={5} fill="#6b7280">VS1838{gpio != null ? `→${gpio}` : ''}</text>
@@ -2901,13 +3215,37 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
       </g>
     )
   }
+  function renderBreadboard(part: CircuitPart) {
+    const hover = bbHover && bbHover.part === part.id ? bbHover : null
+    const pend = pending && pending.part === part.id ? pinPos(doc, pending) : null
+    return (
+      <g key={part.id} style={{ cursor: 'grab' }} onContextMenu={e => onCtx(e, 'part', part.id)}
+        onPointerDown={e => {
+          const h = !readOnly || probeMode ? holeUnder(part, e) : null
+          if (h) onPinDown(e, { part: part.id, pin: h.id })
+          else onPartDown(e, part)
+        }}
+        onPointerUp={e => { const h = holeUnder(part, e); if (h) onPinUp(e, { part: part.id, pin: h.id }) }}
+        onPointerMove={e => {
+          const h = holeUnder(part, e)
+          setBbHover(prev => h ? (prev && prev.part === part.id && prev.id === h.id ? prev : { part: part.id, ...h }) : prev ? null : prev)
+        }}
+        onPointerLeave={() => { setBbHover(null); setHoverPin(null) }}>
+        <g transform={`translate(${part.x},${part.y})`}><BreadboardArt /></g>
+        {hover && <circle cx={hover.x} cy={hover.y} r={3.6} fill="#f5a524" fillOpacity={0.35} stroke="#f5a524" strokeWidth={0.9} style={{ pointerEvents: 'none' }} />}
+        {pend && <circle cx={pend.x} cy={pend.y} r={3.8} fill="none" stroke="#f5a524" strokeWidth={1.4} style={{ pointerEvents: 'none' }} />}
+        {hover && <text x={hover.x + 6} y={hover.y - 6} fontSize={6} fill="#24262b" fontFamily="monospace" style={{ pointerEvents: 'none' }}>{hover.id}</text>}
+      </g>
+    )
+  }
   function renderPart(part: CircuitPart) {
+    if (part.type === 'breadboard') return renderBreadboard(part)
     const art = renderPartArt(part)
     const def = partDef(part), sc = def.s ?? 1
-    const shaded = <g key={part.id} style={{ filter: 'drop-shadow(0px 3.5px 3px rgba(10,14,22,.30))' }}>{art}</g>
+    const shaded = <g key={part.id} className="pt" style={{ filter: 'drop-shadow(0px 3.5px 3px rgba(10,14,22,.30))' }}>{art}</g>
     if (sc === 1) return shaded
     return (
-      <g key={part.id}>
+      <g key={part.id} className="pt">
         <g transform={`translate(${part.x},${part.y}) scale(${sc}) translate(${-part.x},${-part.y})`}>{shaded}</g>
         {headerStrip(part)}
         {pinsLayer(part)}
@@ -2972,10 +3310,11 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     const temp = Number(part.props.temp ?? 25)
     return (
       <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
+        {thLegs(part, [17, 25, 33], 33)}
         {/* thân TO-92: mặt phẳng đen bán nguyệt */}
         <path d={`M${part.x + 8} ${part.y + 34} a17 26 0 0 1 34 0 Z`} fill="#16181d" stroke="#4a4f57" strokeWidth={1.2} />
         <text x={part.x + 25} y={part.y + 24} textAnchor="middle" fontSize={7.5} fill="#8a8f98">18B20</text>
-        <text x={part.x + 25} y={part.y + 31} textAnchor="middle" fontSize={7} fill="#5a616a">{temp}°C</text>
+        <text data-ro="1" x={part.x + 25} y={part.y + 31} textAnchor="middle" fontSize={7} fill="#5a616a">{temp}°C</text>
         {propSlider(part, part.x + 4, part.y + 38, 42, -55, 125, temp, 'temp', v => {
           const g = boardGpioFor(nets, { part: part.id, pin: 'DAT' })
           if (g != null) onPinCommand?.(`ds18 ${g} ${Math.round(v * 1000)}`)
@@ -2990,21 +3329,25 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     const colonOn = running && ((dg[1] ?? 0) & 0x80) !== 0
     return (
       <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
-        <rect x={part.x} y={part.y} width={120} height={52} rx={4} fill="#101215" stroke="#3a4048" strokeWidth={1.2} />
+        <rect x={part.x} y={part.y} width={120} height={70} rx={3} fill="url(#pcbBlue)" stroke="#16406e" strokeWidth={1.2} />
+        <rect x={part.x} y={part.y} width={120} height={70} rx={3} fill="url(#hatch)" style={{ pointerEvents: 'none' }} />
+        <rect x={part.x + 3} y={part.y + 3} width={114} height={50} rx={1.5} fill="#1b1d22" stroke="#0b0c0f" strokeWidth={0.8} />
+        <rect x={part.x + 3} y={part.y + 3} width={114} height={10} rx={1.5} fill="#ffffff" opacity={0.05} />
         {[0, 1, 2, 3].map(di => {
           const segs = dg[di] ?? 0
           return (
-            <g key={di} transform={`translate(${part.x + 9 + di * 28},${part.y + 7})`}>
+            <g key={di} transform={`translate(${part.x + 8 + [0, 26, 55, 81][di]},${part.y + 9}) scale(0.78)`}>
               {SEGD.map(([dx, dy, w, h], si) => (
                 <rect key={si} x={dx} y={dy} width={w} height={h} rx={2}
-                  fill={running && (segs & (1 << si)) ? '#f43f5e' : '#2c2023'} />
+                  fill={running && (segs & (1 << si)) ? '#ff2a3d' : '#3a3036'}
+                  style={running && (segs & (1 << si)) ? { filter: 'drop-shadow(0 0 2px rgba(255,42,61,.8))' } : undefined} />
               ))}
               <circle cx={36} cy={38} r={2.6} fill={running && (segs & 0x80) ? '#f43f5e' : '#2c2023'} />
             </g>
           )
         })}
-        <circle cx={part.x + 9 + 2 * 28 - 3} cy={part.y + 18} r={2} fill={colonOn ? '#f43f5e' : '#2c2023'} />
-        <circle cx={part.x + 9 + 2 * 28 - 3} cy={part.y + 33} r={2} fill={colonOn ? '#f43f5e' : '#2c2023'} />
+        <circle cx={part.x + 61} cy={part.y + 19} r={1.8} fill={colonOn ? '#f43f5e' : '#2c2023'} />
+        <circle cx={part.x + 61} cy={part.y + 34} r={1.8} fill={colonOn ? '#f43f5e' : '#2c2023'} />
         {renderPins(part)}
       </g>
     )
@@ -3033,8 +3376,12 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     const url = running && hex ? pcdUrl(hex) : ''
     return (
       <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
-        <rect x={part.x + 4} y={part.y + 4} width={122} height={78} rx={4} fill="#20436e" stroke="#12283f" strokeWidth={1.2} />
-        <rect x={part.x + 13} y={part.y + 10} width={104} height={60} rx={2} fill="#9ec4d8" />
+        <rect x={part.x + 4} y={part.y + 2} width={122} height={92} rx={3} fill="#a3222a" stroke="#6e151b" strokeWidth={1.2} />
+        <rect x={part.x + 4} y={part.y + 2} width={122} height={92} rx={3} fill="url(#hatch)" style={{ pointerEvents: 'none' }} />
+        {[[9, 7], [121, 7], [9, 77], [121, 77]].map(([hx, hy], i) => <circle key={i} cx={part.x + hx} cy={part.y + hy} r={2.6} fill="#0a0c0f" stroke="url(#gold)" strokeWidth={1} />)}
+        <rect x={part.x + 10} y={part.y + 7} width={110} height={68} rx={2} fill="url(#metal)" stroke="#6a7078" strokeWidth={0.7} />
+        <rect x={part.x + 13} y={part.y + 10} width={104} height={60} rx={1} fill="#a9c7b6" />
+        <rect x={part.x + 13} y={part.y + 10} width={104} height={14} rx={1} fill="#ffffff" opacity={0.12} />
         {url && <image href={url} x={part.x + 14} y={part.y + 11} width={102} height={58} style={{ imageRendering: 'pixelated' }} />}
         {renderPins(part)}
       </g>
@@ -3045,10 +3392,13 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     const url = running && hex ? tftUrl(hex) : ''
     return (
       <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
-        <rect x={part.x + 4} y={part.y + 4} width={132} height={76} rx={4} fill="#101215" stroke="#3a4048" strokeWidth={1.2} />
-        <rect x={part.x + 13} y={part.y + 8} width={114} height={64} rx={2} fill="#000" />
+        <rect x={part.x + 4} y={part.y + 2} width={132} height={86} rx={3} fill="#a3222a" stroke="#6e151b" strokeWidth={1.2} />
+        <rect x={part.x + 4} y={part.y + 2} width={132} height={86} rx={3} fill="url(#hatch)" style={{ pointerEvents: 'none' }} />
+        <rect x={part.x + 10} y={part.y + 5} width={120} height={70} rx={2} fill="#15171b" stroke="#000" strokeWidth={0.8} />
+        <rect x={part.x + 13} y={part.y + 8} width={114} height={64} rx={1} fill="#000" />
+        <path d={`M ${part.x + 13} ${part.y + 8} l 60 0 l -30 64 l -30 0 Z`} fill="#ffffff" opacity={0.04} />
         {url && <image href={url} x={part.x + 13} y={part.y + 8} width={114} height={64} preserveAspectRatio="none" style={{ imageRendering: 'pixelated' }} />}
-        <text x={part.x + 70} y={part.y + 76} textAnchor="middle" fontSize={6.5} fill="#5a616a">ST7735</text>
+        <text x={part.x + 70} y={part.y + 81} textAnchor="middle" fontSize={5} fill="#f1d9da" fontFamily="monospace">1.8" TFT SPI 128x160</text>
         {renderPins(part)}
       </g>
     )
@@ -3073,8 +3423,8 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     const ss = String(Math.round(Number(part.props.sec ?? d.getSeconds()))).padStart(2, '0')
     return (
       <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
-        <rect x={part.x + 4} y={part.y + 4} width={88} height={44} rx={3} fill="url(#pcbBlue)" stroke="#12283f" strokeWidth={1.2} />
-        <rect x={part.x + 4} y={part.y + 4} width={88} height={44} rx={3} fill="url(#hatch)" style={{ pointerEvents: 'none' }} />
+        <rect x={part.x + 4} y={part.y + 4} width={88} height={64} rx={3} fill="url(#pcbBlue)" stroke="#12283f" strokeWidth={1.2} />
+        <rect x={part.x + 4} y={part.y + 4} width={88} height={64} rx={3} fill="url(#hatch)" style={{ pointerEvents: 'none' }} />
         {/* tinh thể thạch anh 32.768kHz: vỏ kim loại trụ nằm + 2 chân */}
         <rect x={part.x + 10} y={part.y + 9} width={16} height={6.5} rx={3.2} fill="url(#metal)" stroke="#7a808a" strokeWidth={0.6} />
         <rect x={part.x + 10} y={part.y + 9} width={16} height={2} rx={3} fill="#fff" opacity={0.35} />
@@ -3087,8 +3437,14 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
           </g>
         ))}
         <circle cx={part.x + 37.5} cy={part.y + 9.5} r={1.2} fill="#4a4f57" />
+        {/* hộc pin CR2032 (giữ giờ khi mất nguồn) + 2 điện trở kéo lên */}
+        <circle cx={part.x + 24} cy={part.y + 40} r={15} fill="#14161a" stroke="#000" strokeWidth={0.6} />
+        <circle cx={part.x + 24} cy={part.y + 40} r={12.5} fill="url(#metal)" stroke="#6a7078" strokeWidth={0.6} />
+        <circle cx={part.x + 24} cy={part.y + 40} r={9} fill="none" stroke="#ffffff" strokeOpacity={0.35} strokeWidth={0.6} />
+        <text x={part.x + 24} y={part.y + 42} textAnchor="middle" fontSize={4.2} fill="#5a616b" fontFamily="monospace">CR2032</text>
+        {[0, 5].map(dy => <g key={dy}><rect x={part.x + 66} y={part.y + 12 + dy} width={7} height={3} rx={0.4} fill="#1c1d21" /><rect x={part.x + 66} y={part.y + 12 + dy} width={1.6} height={3} fill="#c9ced6" /><rect x={part.x + 71.4} y={part.y + 12 + dy} width={1.6} height={3} fill="#c9ced6" /></g>)}
         <text x={part.x + 46} y={part.y + 16.5} textAnchor="middle" fontSize={4.5} fill="#8a919c" fontFamily="monospace">DS1302</text>
-        <text x={part.x + 48} y={part.y + 38} textAnchor="middle" fontSize={9} fill="#7dd3fc" fontFamily="monospace">{hh}:{mm}:{ss}</text>
+        <text data-ro="1" x={part.x + 48} y={part.y + 38} textAnchor="middle" fontSize={9} fill="#7dd3fc" fontFamily="monospace">{hh}:{mm}:{ss}</text>
         {renderPins(part)}
       </g>
     )
@@ -3096,8 +3452,8 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
   function renderGps(part: CircuitPart) {
     return (
       <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
-        <rect x={part.x + 4} y={part.y + 4} width={92} height={56} rx={3} fill="url(#pcbBlue)" stroke="#12305a" strokeWidth={1.2} />
-        <rect x={part.x + 4} y={part.y + 4} width={92} height={56} rx={3} fill="url(#hatch)" style={{ pointerEvents: 'none' }} />
+        <rect x={part.x + 4} y={part.y + 4} width={92} height={72} rx={3} fill="url(#pcbBlue)" stroke="#12305a" strokeWidth={1.2} />
+        <rect x={part.x + 4} y={part.y + 4} width={92} height={72} rx={3} fill="url(#hatch)" style={{ pointerEvents: 'none' }} />
         {/* shield kim loại che RF section */}
         <rect x={part.x + 42} y={part.y + 10} width={44} height={30} rx={2} fill="url(#metal)" stroke="#787f8a" strokeWidth={0.7} />
         <rect x={part.x + 42} y={part.y + 10} width={44} height={8} rx={2} fill="#fff" opacity={0.18} />
@@ -3118,8 +3474,8 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
   function renderHc05(part: CircuitPart) {
     return (
       <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
-        <rect x={part.x + 4} y={part.y + 4} width={88} height={44} rx={3} fill="url(#pcbBlue)" stroke="#12307a" strokeWidth={1.2} />
-        <rect x={part.x + 4} y={part.y + 4} width={88} height={44} rx={3} fill="url(#hatch)" style={{ pointerEvents: 'none' }} />
+        <rect x={part.x + 4} y={part.y + 4} width={88} height={63} rx={3} fill="url(#pcbBlue)" stroke="#12307a" strokeWidth={1.2} />
+        <rect x={part.x + 4} y={part.y + 4} width={88} height={63} rx={3} fill="url(#hatch)" style={{ pointerEvents: 'none' }} />
         {/* ăng-ten PCB zigzag mạ vàng ở mép trên */}
         <path d={`M ${part.x + 10} ${part.y + 9} l 4 -3 l 4 3 l 4 -3 l 4 3 l 4 -3 l 4 3 l 4 -3 l 4 3 l 4 -3 l 4 3 l 4 -3 l 4 3 l 4 -3 l 4 3`}
           fill="none" stroke="url(#gold)" strokeWidth={1.6} />
@@ -3161,8 +3517,8 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     const url = running && hex ? epdUrl(hex) : ''
     return (
       <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
-        <rect x={part.x + 4} y={part.y + 4} width={112} height={116} rx={3} fill="#e8e8e2" stroke="#9a9e96" strokeWidth={1.2} />
-        <rect x={part.x + 4} y={part.y + 4} width={112} height={116} rx={3} fill="url(#sheen)" style={{ pointerEvents: 'none' }} />
+        <rect x={part.x + 4} y={part.y + 4} width={112} height={122} rx={3} fill="#e8e8e2" stroke="#9a9e96" strokeWidth={1.2} />
+        <rect x={part.x + 4} y={part.y + 4} width={112} height={122} rx={3} fill="url(#sheen)" style={{ pointerEvents: 'none' }} />
         {/* màn hình có viền bezel nhựa xám nhạt */}
         <rect x={part.x + 10} y={part.y + 8} width={100} height={100} rx={2} fill="#c9cdc4" />
         <rect x={part.x + 12} y={part.y + 10} width={96} height={96} rx={1} fill="#f4f4ec" stroke="#b8bcb0" />
@@ -3180,6 +3536,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     return {
       part, running, elec,
       lvl: pinId => netLevel({ part: part.id, pin: pinId }),
+      wired: pinId => !!netOf(nets, { part: part.id, pin: pinId })?.pins.some(q => q.part !== part.id),
       pwm: pinId => pwmOf({ part: part.id, pin: pinId }) ?? null,
       gpio: pinId => boardGpioFor(nets, { part: part.id, pin: pinId }),
       pinState: g => pinStates[g] ?? null,
@@ -3219,8 +3576,11 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     )
     switch (part.type) {
       case 'button': case 'button-6': {
-        const g = boardGpioFor(nets, { part: part.id, pin: '1' })
-        const press = (v: boolean) => { setPressed(part.id, v); if (g != null && running) onInjectPin(g, v ? 0 : null) }
+        // Nút bấm là công tắc 2 đầu: đầu nối vào GPIO được kéo về mức của đầu kia (GND → 0, 3V3/VIN → 1); đầu kia thả nổi → không tác dụng
+        const drive = (['1', '2'] as const).map(pin => ({ g: boardGpioFor(nets, { part: part.id, pin }), other: netLevel({ part: part.id, pin: pin === '1' ? '2' : '1' }) }))
+          .find(d => d.g != null && d.other != null)
+        const g = drive?.g ?? null, lvl = drive?.other ?? 0
+        const press = (v: boolean) => { setPressed(part.id, v); if (g != null && running) onInjectPin(g, v ? lvl : null) }
         return hit('b', 0, 0, wd.w, wd.h, { down: () => press(true), up: () => press(false), leave: () => press(false) })
       }
       case 'keypad': case 'keypad-3x4': {
@@ -3536,7 +3896,9 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
   const pendPos = pending ? pinPos(doc, pending) : null
 
   return (
-    <div ref={rootRef} data-iot-canvas className="relative h-full w-full">
+    <div ref={node => { rootRef.current = node; wrapRef.current = node }} data-iot-canvas tabIndex={0}
+      className="relative h-full w-full outline-none" onKeyDown={onKey}
+      onPointerDownCapture={() => wrapRef.current?.focus({ preventScroll: true })}>
     <svg ref={svgRef} viewBox="0 0 1200 720" className="h-full w-full select-none"
       onPointerDown={onBgDown} onPointerMove={onMove} onPointerUp={onUp} onClick={() => setMenu(null)}
       style={{ background: 'var(--color-paper-50, #f6f5f1)', cursor: panning ? 'grabbing' : undefined, touchAction: 'none' }}>
@@ -3591,6 +3953,20 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
         <radialGradient id="glassDome" cx=".35" cy=".28" r=".95">
           <stop offset="0" stopColor="#ffffff" stopOpacity=".9" /><stop offset=".55" stopColor="#ffffff" stopOpacity=".25" /><stop offset="1" stopColor="#ffffff" stopOpacity="0" />
         </radialGradient>
+        <linearGradient id="solarCell" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#2f56a8"/><stop offset="1" stopColor="#16295a"/></linearGradient>
+        <linearGradient id="capBody" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stopColor="#0e2142" /><stop offset="0.3" stopColor="#2b5da3" /><stop offset="0.55" stopColor="#1a3d75" /><stop offset="1" stopColor="#081529" /></linearGradient>
+        <linearGradient id="cylBlack" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stopColor="#3b4049" /><stop offset=".35" stopColor="#1d2026" /><stop offset=".8" stopColor="#121418" /><stop offset="1" stopColor="#2a2e35" />
+        </linearGradient>
+        <linearGradient id="cylBlackH" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#3b4049" /><stop offset=".4" stopColor="#1d2026" /><stop offset="1" stopColor="#0f1114" />
+        </linearGradient>
+        <linearGradient id="cylCopper" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stopColor="#e2a25a" /><stop offset=".4" stopColor="#c27a2c" /><stop offset=".85" stopColor="#8f531a" /><stop offset="1" stopColor="#b8732c" />
+        </linearGradient>
+        <linearGradient id="songle" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#3d8ae6" /><stop offset="1" stopColor="#1f62bf" />
+        </linearGradient>
         <radialGradient id="meshCap" cx=".4" cy=".35" r=".9">
           <stop offset="0" stopColor="#e6eaf0" /><stop offset=".7" stopColor="#aab1bd" /><stop offset="1" stopColor="#787f8c"/>
         </radialGradient>
@@ -3599,6 +3975,8 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
       <g transform={`translate(${view.x},${view.y}) scale(${view.k})`}>
       <rect data-bg x={-12000} y={-12000} width={24000} height={24000} fill="url(#dots)" style={{ cursor: panning ? 'grabbing' : 'grab' }} />
       <g ref={contentRef} data-iot-content>
+      {doc.parts.filter(p => p.type === 'breadboard').map(renderPart)}
+      {doc.parts.filter(p => p.type !== 'breadboard').map(renderPart)}
       {doc.wires.map(w => {
         const a = pinPos(doc, w.a), b = pinPos(doc, w.b)
         if (!a || !b) return null
@@ -3619,9 +3997,10 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
                 if (i >= 0) onWirePointDbl(w, i)
               }}
               onContextMenu={e => onCtx(e, 'wire', w.id)} />
-            <path d={d} fill="none" stroke="rgba(0,0,0,.38)" strokeWidth={4.2} strokeLinecap="round" strokeLinejoin="round"
+            {selWire === w.id && <path d={d} fill="none" stroke="#f5a524" strokeWidth={7} strokeOpacity={0.55} strokeLinecap="round" strokeLinejoin="round" style={{ pointerEvents: 'none' }} />}
+            <path d={d} fill="none" stroke="rgba(0,0,0,.38)" strokeWidth={3.6} strokeLinecap="round" strokeLinejoin="round"
               style={{ pointerEvents: 'none' }} />
-            <path d={d} fill="none" stroke={col} strokeWidth={3} strokeLinecap="round" strokeLinejoin="round"
+            <path d={d} fill="none" stroke={col} strokeWidth={2.6} strokeLinecap="round" strokeLinejoin="round"
               style={{ pointerEvents: 'none' }} />
             <path d={d} fill="none" stroke="#fff" strokeOpacity={0.22} strokeWidth={0.9} strokeLinecap="round" strokeLinejoin="round"
               transform="translate(-0.6,-0.7)" style={{ pointerEvents: 'none' }} />
@@ -3634,18 +4013,25 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
             {pts.map((q, i) => (
               <rect key={i} x={q.x - 3} y={q.y - 3} width={6} height={6} rx={1.5} fill={col} stroke="#fff" strokeWidth={1} style={{ pointerEvents: 'none' }} />
             ))}
-            <circle cx={a.x} cy={a.y} r={3.4} fill="url(#gold)" stroke="#6b5510" strokeWidth={0.5} />
-            <circle cx={a.x} cy={a.y} r={1.4} fill="#14171c" />
-            <circle cx={b.x} cy={b.y} r={3.4} fill="url(#gold)" stroke="#6b5510" strokeWidth={0.5} />
-            <circle cx={b.x} cy={b.y} r={1.4} fill="#14171c" />
+            {/* đầu jumper: vỏ nhựa cùng màu dây + chân kim loại cắm vào lỗ */}
+            {[a, b].map((q, i) => (
+              <g key={i} style={{ pointerEvents: 'none' }}>
+                <circle cx={q.x} cy={q.y} r={3.3} fill={col} stroke="rgba(0,0,0,.45)" strokeWidth={0.6} />
+                <circle cx={q.x} cy={q.y} r={1.1} fill="url(#gold)" stroke="#6b5510" strokeWidth={0.3} />
+              </g>
+            ))}
           </g>
         )
+      })}
+      {doc.parts.filter(p => sel.includes(p.id)).map(p => {
+        const d = partDef(p), pad = isBoardPart(p.type) ? 12 : 3
+        return <rect key={'sel' + p.id} x={p.x - pad} y={p.y - 3} width={d.w + pad * 2} height={d.h + 6} rx={4} fill="rgba(93,156,236,.07)"
+          stroke="#5d9cec" strokeWidth={1.2} strokeDasharray="5 3" style={{ pointerEvents: 'none' }} />
       })}
       {pending && pendPos && cursor && (
         <path d={`M ${pendPos.x} ${pendPos.y} C ${(pendPos.x + cursor.x) / 2} ${pendPos.y}, ${(pendPos.x + cursor.x) / 2} ${cursor.y}, ${cursor.x} ${cursor.y}`}
           fill="none" stroke="#f5a524" strokeWidth={2} strokeDasharray="6 4" />
       )}
-      {doc.parts.map(renderPart)}
       {!doc.parts.length && (
         <text x={600} y={360} textAnchor="middle" fontSize={14} fill="#8a8f98">
           Chọn linh kiện ở thanh bên để bắt đầu ráp mạch
@@ -3662,7 +4048,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
         </g>
       )}
       <text x={1196} y={712} textAnchor="end" fontSize={8.5} fill="#a8adb8" style={{ pointerEvents: 'none' }}>
-        kéo chân này sang chân khác = nối dây · kéo giữa dây = thêm điểm gấp · đúp chuột/phải điểm = xóa điểm · cuộn = zoom · kéo nền = pan
+        kéo chân sang chân = nối dây · Del xóa · Ctrl+C/V/D sao chép · ↑↓←→ dịch (Shift = 1px) · Ctrl+A chọn hết · Esc bỏ chọn · +/−/0/F zoom
       </text>
       {menu && (
         <foreignObject x={Math.min(menu.x * view.k + view.x, 1050)} y={menu.y * view.k + view.y} width={150} height={40}>

@@ -2,13 +2,15 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Activity, BookOpen, Bug, Cable, ClipboardCheck, Download, FilePlus, Gauge, Globe, LayoutDashboard, Link2, Loader2, Maximize2, Minimize2, MoreVertical, Play, Plus, Radio, Redo2, Rss, Save, Share2, Square, TerminalSquare, Trash2, Undo2, Usb, Waves, X, ChevronDown, ChevronUp, Code2, Keyboard, PanelLeftClose, PanelRightClose } from 'lucide-react'
+import { Activity, BookOpen, Bug, Cable, ClipboardCheck, Cloud, Download, FilePlus, Gauge, Globe, LayoutDashboard, Link2, Loader2, Maximize2, Minimize2, MoreVertical, Play, Plus, Radio, Redo2, Rss, Save, Share2, Square, TerminalSquare, Trash2, Undo2, Usb, Waves, X, ChevronDown, ChevronUp, Code2, Keyboard, PanelLeftClose, PanelRightClose } from 'lucide-react'
 import { tw } from '../../api'
 import { Dropdown, Modal, ModalFooter, PresenceStack, Spinner, toast, cx } from '../../components/ui'
 import { useAuth } from '../../stores/auth'
+import { useAbility } from '../../lib/ability'
 import { subscribeRealtime, useBoardPresence } from '../../lib/realtime'
 import { useProject } from '../ProjectPage'
 import { IotSimClient, type SimEventKind } from '../../lib/iotSim'
+import { BlynkPanel } from './BlynkPanel'
 import { CircuitCanvas } from './CircuitCanvas'
 import { SketchEditor } from './SketchEditor'
 import { LogicAnalyzer, type PinTrace } from './LogicAnalyzer'
@@ -17,7 +19,7 @@ import { downloadFirmware, flashEsp32 } from './espFlash'
 import { ApiError, fetchFileBytes } from '../../lib/api'
 import { UnoRunner } from './unoRunner'
 import { buildAvrDevs, buildQemuDevs, type QemuDevs } from './avrDevs'
-import { boardGpioFor, buildNets, freeSpot, netOf, newId, parseCircuit, adcChannelOf, PART_DEFS, ANALOG_FEEDS, I2C_SENSOR_ADDR, I2C_FEEDS, type CircuitDoc, type CircuitPart, type CircuitPin, type DashWidget } from './iotModel'
+import { boardGpioFor, buildNets, externalPulls, freeSpot, isBoardPart, snapToBreadboard, netOf, newId, parseCircuit, adcChannelOf, analogInits, analogMv, solvedAdc, PART_DEFS, ANALOG_FEEDS, I2C_SENSOR_ADDR, I2C_FEEDS, type CircuitDoc, type CircuitPart, type CircuitPin, type DashWidget } from './iotModel'
 import { solveCircuit } from './circuitSim'
 import { buildSimSpec, type SimSpecOut } from './simSpec'
 import { IOT_LABS } from './iotLabs'
@@ -47,6 +49,7 @@ const PALETTE: { type: string; name: string; badge?: string; sep?: string }[] = 
   { type: '', name: '', sep: 'Board & cơ bản' },
   { type: 'esp32-devkit', name: 'ESP32 DevKit' },
   { type: 'arduino-uno', name: 'Arduino Uno' },
+  { type: 'breadboard', name: 'Breadboard' },
   { type: 'led', name: 'LED' },
   { type: 'rgb-led', name: 'LED RGB' },
   { type: 'seg7', name: 'LED 7 đoạn' },
@@ -418,6 +421,8 @@ function Splitter({ dir, onStart, onDrag, onNudge, onReset, label }: {
 export function IotLabPage() {
   const { slug = '', pid = '' } = useParams()
   const { data: project, isLoading: projLoading } = useProject(slug, pid)
+  const ability = useAbility(project?.myRole)
+  const canSync = ability.can('manage', 'Project') || project?.myRole === 'Member'
   const [sketch, setSketch] = useState('')
   const [files, setFiles] = useState<Record<string, string>>({ 'sketch.ino': '' })
   const [activeFile, setActiveFile] = useState('sketch.ino')
@@ -473,7 +478,8 @@ export function IotLabPage() {
   const [canUndo, setCanUndo] = useState(false)
   const [canRedo, setCanRedo] = useState(false)
   const [pinStates, setPinStates] = useState<Record<number, number>>({})
-  const [panel, setPanel] = useState<'serial' | 'build' | 'pins' | 'mqtt' | 'dash' | 'meter' | 'scope' | 'grade' | 'docs' | 'perf'>('serial')
+  const [panel, setPanel] = useState<'serial' | 'build' | 'pins' | 'mqtt' | 'blynk' | 'dash' | 'meter' | 'scope' | 'grade' | 'docs' | 'perf'>('serial')
+  const [blynkLinked, setBlynkLinked] = useState(false)
   const [traces, setTraces] = useState<PinTrace[]>([])
   const [probeMode, setProbeMode] = useState(false)
   const [probeA, setProbeA] = useState<CircuitPin | null>(null)
@@ -524,6 +530,10 @@ export function IotLabPage() {
   activeFileRef.current = activeFile
 
   const nets = useMemo(() => buildNets(circuit), [circuit])
+  // Điện trở kéo ngoài (pull-up/pull-down) trên chân vào: nút nhả ra thì chân về mức kéo thay vì trôi
+  const pulls = useMemo(() => externalPulls(circuit, nets), [circuit, nets])
+  const pullsRef = useRef(pulls)
+  pullsRef.current = pulls
   const netsRef = useRef(nets)
   netsRef.current = nets
   const [bench, setBenchRaw] = useState<BenchView>(() => { const v = localStorage.getItem('tw.iot.bench'); return v === 'model' || v === 'both' ? v : 'circuit' })
@@ -717,6 +727,8 @@ export function IotLabPage() {
     if (kind === 'status') {
       const s = String(p?.s ?? '') as SimStatus
       if (s in STATUS_LABEL) setStatus(s)
+      if (s === 'running' && circuitRef.current.blynk?.length)
+        setPanel(prev => prev === 'build' ? 'blynk' : prev)
       if (p?.msg) setBuildLog(l => l + `[status] ${p.msg}\n`)
       if (typeof p?.http === 'number' && p.http > 0) setHttpPort(p.http)
     } else if (kind === 'build') {
@@ -854,6 +866,30 @@ export function IotLabPage() {
 
   useEffect(() => { serialEnd.current?.scrollIntoView({ behavior: 'auto' }) }, [serial])
 
+  // Bộ giải mạch → ADC: biến trở/NTC/LDR/cầu phân áp nối vào chân analog nhận đúng áp của mạch thật.
+  const elecRef = useRef(elec)
+  elecRef.current = elec
+  const adcSent = useRef(new Map<number, number>())
+  const pushSolvedAdc = useCallback(() => {
+    const e = elecRef.current
+    if (!e) return
+    for (const [g, v] of solvedAdc(circuitRef.current, netsRef.current, e.netV)) {
+      const mv = Math.round(v * 1000)
+      if (adcSent.current.get(g) === mv) continue
+      if (engine === 'avr') {
+        if (g < 14 || g > 19 || !unoRef.current) continue
+        unoRef.current.setAdcVolts(g - 14, v)
+      } else {
+        const ch = adcChannelOf(g), sid = sidRef.current
+        if (!ch || !sid) continue
+        void sim.current.pinCommand(sid, `adc ${ch.unit} ${ch.ch} ${Math.max(0, Math.min(3300, mv))}`)
+      }
+      adcSent.current.set(g, mv)
+    }
+  }, [engine])
+  useEffect(() => { adcSent.current.clear() }, [status])
+  useEffect(() => { if (status === 'running') pushSolvedAdc() }, [elec, status, pushSolvedAdc])
+
   // HC-SR04: khi sim chạy, cấu hình QEMU bắt TRIG rơi → phát ECHO đúng µs ảo
   // (lệnh "usonic <trig> <echo> <pulse_us>" — pulse_us = khoảng cách cm × 58).
   // QEMU chỉ theo 1 cặp TRIG/ECHO → cảm biến đầu tiên trong mạch được dùng.
@@ -919,9 +955,10 @@ export function IotLabPage() {
     // GPS NEO-6M: phát NMEA trên chân TX; HC-05: cầu UART (rx=RXD module, tx=TXD module).
     for (const g of spec?.gpsParts ?? []) cmd(`gps ${g.tx}`)
     for (const b of spec?.btParts ?? []) cmd(`hc05 ${b.rxd} ${b.txd}`)
-    const adc = (ref: CircuitPin, mv: number) => {
+    const adc = (ref: CircuitPin, mv3v3: number) => {
       const g = boardGpioFor(nets, ref)
       const ch = g != null ? adcChannelOf(g) : null
+      const mv = analogMv(circuit, nets, ref.part, mv3v3)
       if (ch) cmd(`adc ${ch.unit} ${ch.ch} ${Math.round(Math.max(0, Math.min(3300, mv)))}`)
     }
     //  net ：vcc→1，gnd→0， gpio→ pinStates， null
@@ -1020,6 +1057,20 @@ export function IotLabPage() {
           const rf = t?.kind === 'i2c' ? devs.regfile.get(t.idx) : null
           if (feed && rf) for (const [reg, val] of feed(p.props)) rf.set(reg, val)
         }
+        // Giá trị khởi đầu: analog (A0-A5) + cảm biến digital đang bật + áp từ bộ giải mạch
+        const nt = netsRef.current, doc = circuitRef.current
+        for (const [ref, mv] of analogInits(doc, nt)) {
+          const g = boardGpioFor(nt, ref)
+          if (g != null && g >= 14 && g <= 19) u.setAdcVolts(g - 14, mv / 1000)
+        }
+        for (const p of doc.parts) {
+          if (!['touch', 'tilt', 'hall', 'ir-obstacle', 'track'].includes(p.type) || !p.props.on) continue
+          const g = boardGpioFor(nt, { part: p.id, pin: p.type === 'tilt' ? 'DO' : 'OUT' })
+          if (g != null) u.setPin(g, 1)
+        }
+        adcSent.current.clear()
+        pushSolvedAdc()
+        for (const [g, l] of pullsRef.current) u.setPin(g, l)
         const iv = setInterval(() => { devs.flush(); const m = meter.read(u.cycles); setPwm(o => samePwm(o, m) ? o : m) }, 200)
         devs.flushTimer = iv
         setSerial(s => s + '[avr8js] Uno đang chạy trong trình duyệt.\n')
@@ -1124,9 +1175,12 @@ export function IotLabPage() {
     if (sidRef.current) void sim.current.pinCommand(sidRef.current, cmd)
   }
   function injectPin(gpio: number, level: number | null) {
-    if (engine === 'avr') { unoRef.current?.setPin(gpio, level); return }
-    if (sidRef.current) void sim.current.setPin(sidRef.current, gpio, level)
+    const eff = level ?? pullsRef.current.get(gpio) ?? null      // thả nút → về mức của điện trở kéo ngoài
+    if (engine === 'avr') { unoRef.current?.setPin(gpio, eff); return }
+    if (sidRef.current) void sim.current.setPin(sidRef.current, gpio, eff)
   }
+  const applyPulls = () => { for (const [g, l] of pullsRef.current) injectPin(g, l) }
+  useEffect(() => { if (status === 'running') applyPulls() }, [pulls, status]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- undo/redo mạch ----------
   function commitCircuit(d: CircuitDoc) {
@@ -1244,6 +1298,7 @@ export function IotLabPage() {
     if (!rx) { toast.err('Chưa có đầu thu IR trên mạch — thêm "Đầu thu IR".'); return }
     const gpio = boardGpioFor(nets, { part: rx.id, pin: 'OUT' })
     if (gpio == null) { toast.err('Chưa nối chân OUT của đầu thu IR vào GPIO.'); return }
+    if (engine === 'avr') { avrDevsRef.current?.irSend(gpio, code); return }
     // Đầu thu thật (VS1838B) có pull-up nội → idle HIGH; QEMU input trôi LOW
     // nên bias chân lên HIGH trước, rồi mới phát khung NEC.
     void sim.current.pinCommand(sidRef.current, `set ${gpio} 1`)
@@ -1256,6 +1311,7 @@ export function IotLabPage() {
     const hasReal = circuit.parts.some(p => p.type === 'rfid-reader')
     const hex = uid.replace(/[^0-9a-f]/gi, '').padStart(8, '0').slice(-8)
     if (hasReal && engine === 'qemu') void sim.current.pinCommand(sidRef.current, `rfid uid ${hex}`)
+    else if (engine === 'avr') unoRef.current?.writeSerial(`RFID:${uid}\n`)
     else void sim.current.writeSerial(sidRef.current, `RFID:${uid}\n`)
     toast.ok(`Đã quẹt thẻ ${uid}`)
   }
@@ -1307,6 +1363,7 @@ export function IotLabPage() {
     commitCircuit(next.model || !old ? next : { ...next, model: old })
     world.reset(); world.setEnv(newLive().env); setOperateRaw(false); setModelSel([])
     if (next.model && bench === 'circuit') setBench('both')
+    if (id === 'blynk' && canSync) { setPanel('blynk'); setLayout(l => ({ ...l, botC: false })) }
     setLabId(id); setGrade(null)
     setDirty(true)
     toast.ok(`Đã nạp ${lab.name}.`)
@@ -1336,7 +1393,11 @@ export function IotLabPage() {
     const doc = circuitRef.current
     const board = doc.parts.find(q => q.type === 'esp32-devkit' || q.type === 'arduino-uno' || q.type === 'arduino-nano')
     // đặt ngay bên phải board (hoặc góc trái nếu chưa có board), tự né linh kiện khác
-    const at = freeSpot(doc, type, board ? board.x + PART_DEFS[board.type].w + 120 : 80, board ? board.y + 40 : 80)
+    const bb = type !== 'breadboard' ? doc.parts.find(q => q.type === 'breadboard') : undefined
+    let at = bb && !isBoardPart(type)
+      ? freeSpot(doc, type, bb.x + 56, bb.y + 40)
+      : freeSpot(doc, type, board ? board.x + PART_DEFS[board.type].w + 120 : 80, board ? board.y + 40 : 80)
+    if (bb) at = snapToBreadboard(doc, { id: '_new', type, x: at.x, y: at.y, props: {} }, at.x, at.y, 40) ?? at
     const part = { id: newId(type.slice(0, 3)), type, x: at.x, y: at.y, props: type === 'led' ? { color: 'red' } : {} }
     // đang ở khung mô hình thì linh kiện mới đặt luôn lên bàn 3D
     const on = bench !== 'circuit' ? mountPart(doc.model, part) : null
@@ -1505,8 +1566,8 @@ export function IotLabPage() {
   return (
     <div ref={wrapRef} className={cx('flex flex-col overflow-hidden bg-surface', full ? 'fixed inset-0 z-[55]' : 'h-full')}>
       {/* ---- thanh công cụ ---- */}
-      <div className="flex items-start gap-3 border-b border-app px-4 py-2.5">
-        <nav aria-label="Vị trí" className="flex min-w-0 shrink-0 items-center gap-1.5 py-1 text-[13px]">
+      <div className="flex items-start gap-3 border-b border-app px-4 py-2.5 max-lg:flex-wrap max-lg:gap-y-0">
+        <nav aria-label="Vị trí" className="flex min-w-0 shrink-0 items-center gap-1.5 py-1 text-[13px] max-sm:max-w-[45%]">
           <Link to={`/${slug}/projects`} className="text-3 hover:text-1">Projects</Link>
           <span className="text-3">/</span>
           <span className="max-w-[180px] truncate font-semibold text-1" title={project.name}>{project.name}</span>
@@ -1521,7 +1582,7 @@ export function IotLabPage() {
           </a>
         )}
         </div>
-        <div className={cx('ml-auto flex flex-wrap items-center justify-end gap-2', view !== 'lab' && '[&>:not(:first-child):not([data-keep])]:hidden')}>
+        <div className={cx('ml-auto flex flex-wrap items-center justify-end gap-2 max-lg:basis-full max-lg:justify-start', view !== 'lab' && '[&>:not(:first-child):not([data-keep])]:hidden')}>
           {me && <PresenceStack users={[{ userId: me.id, displayName: me.displayName, avatarUrl: me.avatarUrl, color: board.myColor }, ...board.users]} me={me.id} />}
           <button data-keep className={cx('btn btn-sm', full ? 'btn-primary' : 'btn-outline')} onClick={() => setFull(!full)}
             title={full ? 'Thoát chế độ toàn trang (Esc)' : 'Thực hành toàn trang — ẩn sidebar để có nhiều chỗ hơn'} aria-pressed={full}>
@@ -1800,11 +1861,12 @@ export function IotLabPage() {
           onDrag={d => setBot(dragStart.current.bot - d)} onNudge={d => setBot(botPx - d)} onReset={() => setLayout(l => ({ ...l, bot: 0 }))} />
       </div>
       <div style={layout.botC ? undefined : { height: layout.bot || 'clamp(150px,26vh,216px)' }} className={cx('flex shrink-0 flex-col', layout.botC && 'border-t border-app [&>:not(:first-child)]:hidden', view !== 'lab' && 'hidden')}>
-        <div className="flex items-center gap-1 border-b border-app px-3 py-1.5">
+        <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-app px-3 py-1.5">
           {([
             ['serial', 'Serial monitor', <TerminalSquare key="i" size={14} />],
             ['build', 'Build log', <Bug key="i" size={14} />],
             ['pins', 'Chân GPIO', <Cable key="i" size={14} />],
+            ['blynk', 'Blynk', <Cloud key="i" size={14} className={cx(blynkLinked && 'text-emerald-500')} />],
             ['mqtt', 'MQTT', <Rss key="i" size={14} />],
             ['dash', 'Dashboard', <LayoutDashboard key="i" size={14} />],
             ['meter', 'Đồng hồ', <Gauge key="i" size={14} />],
@@ -1812,11 +1874,11 @@ export function IotLabPage() {
             ['grade', 'Chấm bài', <ClipboardCheck key="i" size={14} />],
             ['docs', 'Linh kiện', <BookOpen key="i" size={14} />],
             ['perf', 'Hiệu năng', <Activity key="i" size={14} />],
-          ] as const).map(([k, label, icon]) => (
-            <button key={k} onClick={() => { setPanel(k); if (layout.botC) togglePane('botC') }}
+          ] as const).map(([k, label, icon]) => k === 'blynk' && !canSync ? null : (
+            <button key={k} aria-label={label} aria-pressed={panel === k} onClick={() => { setPanel(k); if (layout.botC) togglePane('botC') }}
               title={label} className={cx('flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 text-[12px] font-medium',
                 panel === k ? 'bg-ink-100 text-1 dark:bg-ink-800' : 'text-3 hover:text-1')}>
-              {icon} <span className={cx(panel !== k && 'max-xl:hidden')}>{label}</span>
+              {icon} <span className={cx(panel !== k && k !== 'blynk' && 'max-xl:hidden')}>{label}</span>
             </button>
           ))}
           {panel === 'meter' && (
@@ -1851,6 +1913,13 @@ export function IotLabPage() {
           <div className="min-h-0 flex-1 overflow-y-auto bg-[#14161b] px-3 py-2 font-mono text-[12px] leading-relaxed text-[#c9d1d9]">
             {buildLog ? <pre className="whitespace-pre-wrap">{buildLog}</pre> : <span className="text-[#4a4f57]">Log biên dịch arduino-cli sẽ hiện ở đây khi bấm “Biên dịch &amp; chạy”…</span>}
           </div>
+        )}
+
+        {canSync && (
+          <BlynkPanel key={pid} visible={panel === 'blynk'} slug={slug} projectId={pid}
+            sessionId={status === 'running' && boardMode === 'sim' && !realOn && view === 'lab' && (engine !== 'avr' || unoRef.current) ? sessionId : null}
+            sim={sim.current} avr={engine === 'avr' ? unoRef.current : null}
+            circuit={circuit} pins={pinStates} onChange={commitCircuit} onLinked={setBlynkLinked} />
         )}
 
         {panel === 'mqtt' && (
