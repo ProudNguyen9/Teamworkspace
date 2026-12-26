@@ -68,7 +68,7 @@ const VIEWS: [CamView, string][] = [['iso', 'Phối cảnh'], ['top', 'Từ trê
 export function ModelStudio(p: StudioProps) {
   const { circuit, world, operate, readOnly, sel, onSel } = p, model = circuit.model ?? emptyModel()
   const dark = useDark(), box = useRef<HTMLDivElement>(null), file = useRef<HTMLInputElement>(null)
-  const [narrow, setNarrow] = useState(false), [side, setSide] = useState(true), [wires, setWires] = useState(true), [lift, setLift] = useState(false)
+  const [narrow, setNarrow] = useState(false), [side, setSide] = useState(!readOnly), [wires, setWires] = useState(true), [lift, setLift] = useState(false)
   const [view, setView] = useState<{ v: CamView; n: number }>({ v: 'iso', n: 0 })
   useEffect(() => {
     if (!box.current) return
@@ -251,7 +251,7 @@ export function ModelStudio(p: StudioProps) {
           {/* nằm dưới khung vẽ: chỉ thấy cho tới khi cảnh hiện ra */}
           <p className="absolute inset-0 flex items-center justify-center gap-2 text-[13px] text-3" aria-hidden><Spinner size={16} /> Đang dựng mô hình…</p>
           <Guard>
-            <Canvas shadows={{ type: THREE.PCFShadowMap }} frameloop="demand" dpr={walk ? [1, 1.1] : [1, 1.75]} camera={{ fov: 38, near: 0.5, far: 900, position: [40, 45, 65] }} gl={{ antialias: true, preserveDrawingBuffer: true }}
+            <Canvas shadows={{ type: THREE.PCFShadowMap }} frameloop="demand" dpr={walk || readOnly ? [1, 1.25] : [1, 1.75]} camera={{ fov: 38, near: 0.5, far: 900, position: [40, 45, 65] }} gl={{ antialias: true, preserveDrawingBuffer: true }}
               onPointerMissed={() => { if (!operate) onSel([]) }}>
               <Scene cut={cut} onEnter={cut ? enter : undefined} walk={walk ? { ctl: walk, onLink, say: t => toast.err(t), onExit: leave, nameOf: it => nameOf(it, circuit) } : null} lift={lift} model={model} circuit={circuit} env={p.env} world={world} operate={operate} readOnly={readOnly} dark={dark} sel={sel} onSel={onSel} onItems={items} showWires={wires} view={view}
                 dev={dev} onPress={(q, d, k) => p.onPress?.(q, d, k)} />

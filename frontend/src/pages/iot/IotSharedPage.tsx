@@ -42,6 +42,19 @@ export function IotSharedPage() {
   const [err, setErr] = useState<string | null>(null)
 
   useEffect(() => {
+    const onMessage = (e: MessageEvent) => {
+      const data = e.data as { type?: string; tab?: string } | null
+      if (!data || data.type !== 'tw:iot-tab') return
+      if (data.tab === 'model' || data.tab === 'circuit' || data.tab === 'code') {
+        setEmbedTab(data.tab)
+        if (data.tab === 'model' || data.tab === 'circuit') setTab(data.tab)
+      }
+    }
+    window.addEventListener('message', onMessage)
+    return () => window.removeEventListener('message', onMessage)
+  }, [])
+
+  useEffect(() => {
     tw.getApiV1IotSharedToken(token)
       .then(d => {
         setDoc(d)
