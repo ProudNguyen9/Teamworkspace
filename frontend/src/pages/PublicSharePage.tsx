@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useParams, Link } from 'react-router-dom'
+import { useParams, Link, useSearchParams } from 'react-router-dom'
 import { OwlMark } from './auth/AuthLayout'
 import { Spinner } from '../components/ui'
 import { timeAgo } from '../lib/utils'
@@ -8,8 +8,11 @@ import { ApiError } from '../lib/api'
 import type { PublicPageResponse } from '../api/generated'
 
 // Trang Wiki public chỉ-đọc — mở không cần tài khoản bằng liên kết chia sẻ.
+// Hỗ trợ chế độ nhúng iframe: ?embed=1
 export function PublicSharePage() {
   const { shareId = '' } = useParams()
+  const [searchParams] = useSearchParams()
+  const isEmbed = searchParams.get('embed') === '1'
   const [page, setPage] = useState<PublicPageResponse | null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
@@ -34,9 +37,21 @@ export function PublicSharePage() {
       <OwlMark size={54} />
       <h1 className="font-display mt-4 text-xl font-bold text-1">Không mở được trang chia sẻ</h1>
       <p className="mt-2 max-w-sm text-sm text-2">{error}</p>
-      <Link to="/" className="btn btn-outline btn-sm mt-5">Về DNTU TeamWorkspace</Link>
+      {!isEmbed && <Link to="/" className="btn btn-outline btn-sm mt-5">Về DNTU TeamWorkspace</Link>}
     </div>
   )
+
+  if (isEmbed) {
+    return (
+      <div className="min-h-screen bg-surface p-5 sm:p-6">
+        <div className="mx-auto max-w-3xl">
+          <h1 className="font-display text-2xl font-bold text-1">{page?.title}</h1>
+          <div className="mb-5 mt-1 text-xs text-3">Cập nhật {page ? timeAgo(page.updatedAt) : ''}</div>
+          <article className="rich-text text-1" dangerouslySetInnerHTML={{ __html: page?.contentHtml || '<p>Trang chưa có nội dung.</p>' }} />
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className="min-h-screen bg-app">
