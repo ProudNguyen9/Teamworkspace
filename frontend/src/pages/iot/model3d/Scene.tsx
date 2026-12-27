@@ -42,7 +42,7 @@ export interface SceneProps {
   /** mặt cắt đang bật */
   cut?: Cut | null
   /** đang đi bộ góc nhìn thứ nhất */
-  walk?: { ctl: WalkCtl; onLink: (a: string, b: string) => void; say: (t: string) => void; onExit: () => void; nameOf: (it: ModelItem) => string } | null
+  walk?: { ctl: WalkCtl; onLink: (a: string, b: string) => void; onBoard: () => void; say: (t: string) => void; onExit: () => void; nameOf: (it: ModelItem) => string } | null
   /** bấm đúp vào mô hình: đứng vào chỗ đó */
   onEnter?: (at: V3) => void
 }
@@ -294,7 +294,7 @@ export function Scene(p: SceneProps) {
     <Lights span={span} L={L} />
     <Photo focus={() => walk ? ahead.set(0, 0, -10).applyQuaternion(camera.quaternion).add(camera.position) : ctl.current?.target ?? ORIGIN} />
     {walk ? <Walker ctl={walk.ctl} model={model} circuit={circuit} env={env} world={world} readOnly={readOnly} groups={groups} toggle={toggle} verb={it => verbOf(it, world.live)} stands={partStands}
-      show={list => { draft.current ??= new Map(); show(list) }} onHeld={ids => setHeld(ids.length ? new Set(ids) : NONE)} onLink={walk.onLink} say={walk.say} onExit={walk.onExit} nameOf={walk.nameOf}
+      show={list => { draft.current ??= new Map(); show(list) }} onHeld={ids => setHeld(ids.length ? new Set(ids) : NONE)} onLink={walk.onLink} onBoard={walk.onBoard} say={walk.say} onExit={walk.onExit} nameOf={walk.nameOf}
       drop={list => {
         const old = draft.current
         draft.current = null

@@ -27,6 +27,8 @@ export interface WalkerProps {
   verb: (it: ModelItem) => string
   stands: (type: string) => boolean
   onLink: (a: string, b: string) => void
+  /** mở bảng mạch của hộp hoặc board đang ngắm */
+  onBoard: () => void
   say: (t: string) => void
   onExit: () => void
   nameOf: (it: ModelItem) => string
@@ -157,33 +159,48 @@ export function Walker(p: WalkerProps) {
     held.current = null; ref.current.drop(ok ? h.now : null); ref.current.onHeld([])
     ctl.set({ hold: '', fits: false }); invalidate()
   }
+  /** Hộp mạch, thứ nằm trong hộp, hoặc board gắn rời: mở ra để đổi dây. */
+  function openable(it: ModelItem) {
+    const { model, circuit } = ref.current
+    if (it.type === HUB) return insideOf(model.items, it).length > 0
+    if (it.type !== 'part') return false
+    const q = circuit.parts.find(c => c.id === it.part)
+    return !!q && (isBoardPart(q.type) || (!!it.group && model.items.some(i => i.type === HUB && !i.hidden && i.group === it.group)))
+  }
+  /** Mở bảng mạch; nắp hộp còn đậy thì mở nắp luôn. */
+  function openBoard(it: ModelItem) {
+    const { model, world: w } = ref.current, hub = it.type === HUB ? it : model.items.find(i => i.type === HUB && !!i.group && i.group === it.group)
+    if (hub && fracOf(hub, w.live) < 0.5) ref.current.toggle(hub)
+    p.onBoard()
+  }
   function press(it: ModelItem) { if (!ref.current.toggle(it)) { const n = ref.current.verb(it); if (n) ref.current.say(n) } }
   ctl.act = (k: WalkAct) => {
     const t = aim.current && aim.current.d < reach ? aim.current.it : undefined
     if (k === 'cancel') { if (held.current) put(false); else if (link.current) { link.current = null; ctl.set({ link: '' }); invalidate() } else p.onExit() }
     else if (held.current) { if (k === 'spin') { held.current.spin = (held.current.spin + 90) % 360; invalidate() } else if (k === 'take' || k === 'use') put(true) }
     else if (k === 'wire') { if (p.readOnly) p.say('Bản chia sẻ chỉ xem, không nối dây được.'); else wire(t) }
-    else if (t && (k === 'take' || k === 'use')) { if (k === 'take' && (t.type === 'part' || t.type === HUB)) take(t); else press(t) }
+    else if (t && k === 'take' && openable(t)) openBoard(t)
+    else if (t && (k === 'take' || k === 'lift' || k === 'use')) { if (k !== 'use' && (t.type === 'part' || t.type === HUB)) take(t); else press(t) }
   }
   ctl.click = (id, d) => {
     if (held.current) { put(true); return }
     const it = p.model.items.find(i => i.id === id)
     if (!it) return
     if (d > reach) { p.say('Lại gần hơn để thao tác.'); return }
-    if (link.current && (it.type === 'part' || it.type === HUB)) wire(it); else if (p.verb(it)) press(it)
+    if (link.current && (it.type === 'part' || it.type === HUB)) wire(it); else if (openable(it)) openBoard(it); else if (p.verb(it)) press(it)
   }
 
   function look() {
     const { model, circuit, env } = ref.current, h = hits(new Set(), true)[0], id = h && idOf(h.object), it = id ? model.items.find(i => i.id === id) : undefined
     aim.current = it && h ? { it, d: h.distance } : null
-    if (!it || h.distance > reach) { ctl.set({ name: '', note: '', take: false, use: '', wire: false }); return }
+    if (!it || h.distance > reach) { ctl.set({ name: '', note: '', take: false, open: false, use: '', wire: false }); return }
     const part = it.type === 'part' ? circuit.parts.find(q => q.id === it.part) : undefined, L = world.live
     let note = ''
     if (part && SENSES.has(part.type)) note = it.params?.auto === false ? 'chỉnh tay' : senseText(senseProps(it, part, model, L, performance.now()) ?? {})
     else if (part) { const a = actuatorOf(env, part, L.steps[part.id]?.deg); note = a ? a.angle != null ? `${Math.round(a.angle)}°` : a.on ? 'đang chạy' : 'đang tắt' : isBoardPart(part.type) ? env.running ? 'đang chạy code' : 'chưa nạp code' : '' }
     else if (it.type === HUB) { const n = insideOf(model.items, it).length; note = n ? `${n} linh kiện bên trong` : 'hộp trống' }
     const dev = it.type === 'part' || it.type === HUB
-    ctl.set({ name: part && !it.name ? partDef(part).name : ref.current.nameOf(it), note, take: dev && !ref.current.readOnly, use: ref.current.verb(it), wire: dev && !ref.current.readOnly })
+    ctl.set({ name: part && !it.name ? partDef(part).name : ref.current.nameOf(it), note, take: dev && !ref.current.readOnly, open: openable(it), use: ref.current.verb(it), wire: dev && !ref.current.readOnly })
   }
 
   useFrame((_, raw) => {

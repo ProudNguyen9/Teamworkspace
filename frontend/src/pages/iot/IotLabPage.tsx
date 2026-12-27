@@ -1,10 +1,10 @@
 // Không gian thực hành IoT: editor sketch + mạch ảo + serial/pins qua QEMU thật.
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { Activity, BookOpen, Bug, Cable, ClipboardCheck, Cloud, Download, FilePlus, Gauge, Globe, LayoutDashboard, Link2, Loader2, Maximize2, Minimize2, MoreVertical, Play, Plus, Radio, Redo2, Rss, Save, Share2, Square, TerminalSquare, Trash2, Undo2, Usb, Waves, X, ChevronDown, ChevronUp, Code2, Keyboard, PanelLeftClose, PanelRightClose } from 'lucide-react'
 import { tw } from '../../api'
-import { Dropdown, Modal, ModalFooter, PresenceStack, Spinner, toast, cx } from '../../components/ui'
+import { Confirm, Dropdown, Modal, ModalFooter, PresenceStack, Spinner, toast, cx } from '../../components/ui'
 import { useAuth } from '../../stores/auth'
 import { useAbility } from '../../lib/ability'
 import { subscribeRealtime, useBoardPresence } from '../../lib/realtime'
@@ -37,8 +37,17 @@ import { registerIotAgentSurface, setIotPaletteNames, useIotAgentState, type Iot
 
 // Three.js nặng → chỉ tải khi mở khung mô hình
 const ModelStudio = lazy(() => import('./model3d/ModelStudio'))
-const TemplateGallery = lazy(() => import('./model3d/TemplateGallery'))
+const loadGallery = () => import('./model3d/TemplateGallery')
+const TemplateGallery = lazy(loadGallery)
 const ModelPalette = lazy(() => import('./model3d/ModelPalette'))
+/** Đang ẩn (chỉ xem mô hình 3D) thì khỏi vẽ lại; hiện ra là vẽ theo trạng thái mới nhất. */
+const CircuitPane = memo(function CircuitPane({ active: _, ...p }: ComponentProps<typeof CircuitCanvas> & { active: boolean }) {
+  return <CircuitCanvas {...p} />
+}, (_, next) => !next.active)
+/** Linh kiện do CircuitCanvas giả lập theo từng cạnh xung: khung mạch đang ẩn vẫn phải chạy. */
+const EDGE_PARTS = new Set(['a4988', 'stepper', 'hc165', 'clock-gen'])
+/** Tín hiệu mô phỏng dồn lại và vẽ tối đa một lần mỗi chừng này ms. */
+const FLUSH_MS = 40
 const LABS = [...IOT_LABS, ...MODEL_LABS]
 type BenchView = 'circuit' | 'model' | 'both'
 
@@ -446,6 +455,7 @@ export function IotLabPage() {
   const [layout, setLayout] = useState<Layout>(() => {
     try { return { ...LAYOUT_DEFAULT, ...JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? '{}') } } catch { return LAYOUT_DEFAULT }
   })
+  const [zen, setZen] = useState(false), [zenLog, setZenLog] = useState(true)   // phóng to khu test: chỉ còn mô hình/mạch + serial nổi
   const dragStart = useRef<Layout>(layout)
   useEffect(() => { localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout)) }, [layout])
   const rowW = () => rowRef.current?.clientWidth ?? 1000
@@ -498,7 +508,6 @@ export function IotLabPage() {
   const [mqttForm, setMqttForm] = useState({ topic: 'dntu/iot/led', payload: '1' })
   const [widgetForm, setWidgetForm] = useState<{ type: DashWidget['type']; topic: string; label: string }>({ type: 'gauge', topic: '', label: '' })
   const [serialIn, setSerialIn] = useState('')
-  const [sr595, setSr595] = useState<Map<string, number>>(new Map())
   const [lat595, setLat595] = useState<Map<string, number>>(new Map())
   const [busy, setBusy] = useState(false)
   const [newFileName, setNewFileName] = useState<string | null>(null)
@@ -543,8 +552,7 @@ export function IotLabPage() {
   const [palTab, setPalTab] = useState<'part' | 'model'>('part')
   const [operate, setOperateRaw] = useState(false)
   const [modelSel, setModelSel] = useState<string[]>([])
-  const sr595Ref = useRef(sr595)
-  sr595Ref.current = sr595
+  const sr595Ref = useRef<Map<string, number>>(new Map())
 
   // ---- Mô phỏng điện (GĐ4): giải áp/dòng nets; nguồn phụ từ 595 Q + L293D OUT ----
   const elec = useMemo(() => {
@@ -626,13 +634,19 @@ export function IotLabPage() {
     if (!v) world.reset()
   }
   // chạy mạch thì chuyển sang vận hành để thấy mô hình hoạt động ngay
-  useEffect(() => { if (status === 'running') setOperateRaw(true) }, [status])
+  // và mở Serial — nơi firmware báo trạng thái (đang xem bảng khác ngoài Build log thì giữ nguyên)
+  useEffect(() => { if (status === 'running') { setOperateRaw(true); setPanel(k => k === 'build' ? 'serial' : k) } }, [status])
   useEffect(() => { if (bench === 'model') setPalTab('model') }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const devOf = (part: CircuitPart, kind: string) => {
     const t = (engine === 'avr' ? avrDevsRef.current?.devMap : specRef.current?.devMap)?.get(part.id)
     return t?.kind === kind ? dev[`${kind}:${t.idx}`] : undefined
   }
   function onModel(m: ModelDoc) { commitCircuit({ ...circuitRef.current, model: m }) }
+  // hàm cố định cho cột thư viện: trang vẽ lại theo tín hiệu mạch thì cột này không phải vẽ theo
+  const palRef = useRef({ onModel, onSel: (_: string[]) => {} })
+  palRef.current = { onModel, onSel: ids => { setModelSel(ids); if (operate && status !== 'running') setOperate(false) } }
+  const palModel = useCallback((m: ModelDoc) => palRef.current.onModel(m), [])
+  const palSel = useCallback((ids: string[]) => palRef.current.onSel(ids), [])
   /** Bấm linh kiện ngay trên mô hình — cùng đường với bấm trên sơ đồ mạch. */
   function onPartPress(part: CircuitPart, down: boolean, key?: string) {
     if (part.type === 'rfid-card') { if (down) onRfidTap(part.id, String(part.props.uid ?? 'DEADBEEF')); return }
@@ -687,6 +701,7 @@ export function IotLabPage() {
         const pane = ({ Digit1: 'palC', Digit2: 'edC', Digit3: 'circC', Digit4: 'botC' } as const)[e.code as 'Digit1']
         if (pane) { e.preventDefault(); togglePane(pane); return }
       }
+      if (e.altKey && !mod && !e.shiftKey && e.code === 'KeyZ') { e.preventDefault(); setZen(z => !z); return }
       if (e.altKey && !mod && !e.shiftKey && e.code === 'KeyM') { e.preventDefault(); benchRef.current(); return }
       if (mod && !e.shiftKey && !e.altKey && k === 'j') { e.preventDefault(); togglePane('botC'); return }
       if (mod && !e.altKey && e.key === '`') { e.preventDefault(); focusTerminal(); return }
@@ -698,14 +713,14 @@ export function IotLabPage() {
 
   // chế độ toàn trang: Esc để thoát (bỏ qua khi đang ở trong Monaco để không phá Esc của editor)
   useEffect(() => {
-    if (!full) return
+    if (!full && !zen) return
     const h = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || (e.target as HTMLElement | null)?.closest?.('.monaco-editor, [role=dialog], [data-floating]')) return
-      setFull(false)
+      if (zen) setZen(false); else setFull(false)
     }
     window.addEventListener('keydown', h)
     return () => window.removeEventListener('keydown', h)
-  }, [full]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [full, zen]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // đồng bộ làm việc nhóm: thành viên khác vừa lưu → tự tải bản mới nếu mình chưa sửa, ngược lại hỏi người dùng
   useEffect(() => {
@@ -724,6 +739,42 @@ export function IotLabPage() {
     try { applyDoc(await tw.getApiV1WorkspacesSlugProjectsPidIot(slug, pid)); toast.ok('Đã tải bản mới nhất.') }
     catch (e) { toast.err(e instanceof Error ? e.message : 'Không tải được bản mới.') }
   }
+
+  // ---------- gom tín hiệu mô phỏng ----------
+  // Firmware đổi chân hàng trăm lần mỗi giây. Ref cập nhật ngay cho phần logic, còn React vẽ theo nhịp.
+  const edgeParts = useMemo(() => circuit.parts.some(p => EDGE_PARTS.has(p.type)), [circuit.parts])
+  const pend = useRef({ pins: false, traces: [] as PinTrace[], serial: '', jobs: [] as (() => void)[], timer: 0, last: 0 })
+  const flushSim = useCallback(() => {
+    const q = pend.current
+    window.clearTimeout(q.timer); q.timer = 0; q.last = performance.now()
+    const { traces: tr, serial: sr, jobs } = q
+    if (q.pins) { q.pins = false; setPinStates(pinsRef.current) }
+    if (tr.length) { q.traces = []; setTraces(t => [...t, ...tr].slice(-3000)) }
+    if (sr) { q.serial = ''; setSerial(l => (l + sr).slice(-80_000)) }
+    if (jobs.length) { q.jobs = []; for (const f of jobs) f() }
+  }, [])
+  const soon = useCallback(() => {
+    const q = pend.current
+    if (!q.timer) q.timer = window.setTimeout(flushSim, Math.max(0, FLUSH_MS - (performance.now() - q.last)))
+  }, [flushSim])
+  const later = useCallback((job: () => void) => { pend.current.jobs.push(job); soon() }, [soon])
+  const pushSerial = useCallback((d: string) => { const q = pend.current; q.serial = (q.serial + d).slice(-80_000); soon() }, [soon])
+  /** CircuitCanvas nghe từng cạnh xung tại đây (đếm bước, dịch bit) — không phụ thuộc nhịp vẽ. */
+  const edgeSubs = useRef(new Set<(g: number, v: number) => void>())
+  const onEdges = useCallback((f: (g: number, v: number) => void) => { edgeSubs.current.add(f); return () => { edgeSubs.current.delete(f) } }, [])
+  /** Ghi mức chân; trả về mức trước đó. */
+  const pushPin = useCallback((g: number, v: number, trace = true) => {
+    const q = pend.current, prev = pinsRef.current[g]
+    if (prev === v) return prev
+    pinsRef.current = { ...pinsRef.current, [g]: v }
+    q.pins = true
+    if (trace) { q.traces.push({ t: performance.now(), gpio: g, v }); if (q.traces.length > 3000) q.traces.shift() }
+    for (const f of edgeSubs.current) f(g, v)
+    soon()
+    return prev
+  }, [soon])
+  const dropPending = () => { const q = pend.current; window.clearTimeout(q.timer); Object.assign(q, { pins: false, traces: [], serial: '', jobs: [], timer: 0 }) }
+  useEffect(() => () => { const q = pend.current; window.clearTimeout(q.timer); q.timer = 0 }, [])
 
   // ---------- sự kiện sim ----------
   const onSimEvent = useCallback((kind: SimEventKind, p: any) => {
@@ -746,58 +797,54 @@ export function IotLabPage() {
         if (ch >= 0) routeRef.current.set(g, ch)
       } else if (f[0] === 'pwm' && f.length >= 4) {
         const ch = +f[1], freq = +f[2], duty = +f[3] / 1000
-        setPwm(m => {
+        later(() => setPwm(m => {
           const nx = { ...m }
           for (const [g, c] of routeRef.current) if (c === ch) nx[g] = { freq, duty }
           return nx
-        })
+        }))
       } else if (f[0] === 'disp' && f.length >= 3) {
-        setDev(d => ({ ...d, [`disp:${f[1]}`]: f[2] }))
+        later(() => setDev(d => ({ ...d, [`disp:${f[1]}`]: f[2] })))
       } else if (f[0] === 'lcd' && f.length >= 4) {
-        setDev(d => ({ ...d, [`lcd:${f[1]}`]: { l0: f[2], l1: f[3] } }))
+        later(() => setDev(d => ({ ...d, [`lcd:${f[1]}`]: { l0: f[2], l1: f[3] } })))
       } else if (f[0] === 'mtx' && f.length >= 4) {
         const row = +f[2], byte = parseInt(f[3], 16)
-        setDev(d => {
+        later(() => setDev(d => {
           const key = `mtx:${f[1]}`
           const arr = [...((d[key] as number[] | undefined) ?? new Array(8).fill(0))]
           if (row >= 0 && row < 8) arr[row] = byte
           return { ...d, [key]: arr }
-        })
+        }))
       } else if (f[0] === 'ipin' && f.length >= 3) {
         const g = +f[1], v = +f[2]
-        const prev = pinsRef.current[g]
-        setPinStates(m => { const nx = { ...m, [g]: v }; pinsRef.current = nx; return nx })
-        if (prev !== v) setTraces(t => [...t.slice(-2999), { t: performance.now(), gpio: g, v }])
+        pushPin(g, v)
         qemuDevsRef.current?.onEdge(g, v, qemuTsRef.current / 62.5)
       } else if (f[0] === 'in' && f.length >= 3) {
         const g = +f[1], v = +f[2]
-        setPinStates(m => { const nx = { ...m, [g]: v }; pinsRef.current = nx; return nx })
+        pushPin(g, v, false)
         qemuDevsRef.current?.onEdge(g, v, qemuTsRef.current / 62.5)
       } else if (f[0] === 'rfid' && f[1] === 'uid' && f[2]) {
-        setDev(d => ({ ...d, 'rfid:0': f[2] }))
+        later(() => setDev(d => ({ ...d, 'rfid:0': f[2] })))
       } else if (f[0] === 'pcd' && f.length >= 3) {
-        setDev(d => ({ ...d, [`pcd:${f[1]}`]: f[2] }))
+        later(() => setDev(d => ({ ...d, [`pcd:${f[1]}`]: f[2] })))
       } else if (f[0] === 'tft' && f.length >= 3) {
-        setDev(d => ({ ...d, [`tft:${f[1]}`]: f[2] }))
+        later(() => setDev(d => ({ ...d, [`tft:${f[1]}`]: f[2] })))
       } else if (f[0] === 'epd' && f.length >= 3) {
-        setDev(d => ({ ...d, [`epd:${f[1]}`]: f[2] }))
+        later(() => setDev(d => ({ ...d, [`epd:${f[1]}`]: f[2] })))
       } else if (f[0] === 'ds18' && f.length >= 3) {
-        setDev(d => ({ ...d, [`ds18:${f[1]}`]: +f[2] / 1000 }))
+        later(() => setDev(d => ({ ...d, [`ds18:${f[1]}`]: +f[2] / 1000 })))
       } else if (f[0] === 'hx711' && f.length >= 4) {
-        setDev(d => ({ ...d, 'hx:ack': f[3] }))
+        later(() => setDev(d => ({ ...d, 'hx:ack': f[3] })))
       } else if (f[0] === 'i2cset' && f.length >= 4) {
         // i2cset <addr> <reg> <val> — nhớ giá trị slave (rtc/eeprom/mpu…) theo key
-        setDev(d => ({ ...d, [`i2c:${f[1]}:${f[2]}`]: f[3] }))
+        later(() => setDev(d => ({ ...d, [`i2c:${f[1]}:${f[2]}`]: f[3] })))
       }
     } else if (kind === 'serial') {
-      setSerial(l => (l + (p?.d ?? '')).slice(-80_000))
+      pushSerial(String(p?.d ?? ''))
     } else if (kind === 'pin') {
       const n = Number(p?.p), v = Number(p?.v)
       const ts = Number(p?.ts ?? qemuTsRef.current)
       qemuTsRef.current = ts
-      const prev = pinsRef.current[n]
-      setPinStates(m => { const nx = { ...m, [n]: v }; pinsRef.current = nx; return nx })
-      if (prev !== v) setTraces(t => [...t.slice(-2999), { t: performance.now(), gpio: n, v }])
+      const prev = pushPin(n, v)
       // Decoders giao thức timing (WS2812/TM1637/HX711) — QEMU slave trả lời trong emulator.
       qemuDevsRef.current?.onEdge(n, v, ts / 62.5)
       // keypad: khi firmware đảo chân cột → phản chiếu vào chân hàng của phím đang giữ
@@ -810,13 +857,12 @@ export function IotLabPage() {
           const gp = (pinId: string) => boardGpioFor(netsRef.current, { part: ic.id, pin: pinId })
           const sh = gp('SH'), st = gp('ST'), ds = gp('DS')
           if (n === sh && ds != null) {
-            setSr595(m => {
-              const reg = ((m.get(ic.id) ?? 0) << 1 | (pinsRef.current[ds] ? 1 : 0)) & 0xff
-              const nx = new Map(m); nx.set(ic.id, reg); sr595Ref.current = nx; return nx
-            })
+            const reg = ((sr595Ref.current.get(ic.id) ?? 0) << 1 | (pinsRef.current[ds] ? 1 : 0)) & 0xff
+            sr595Ref.current = new Map(sr595Ref.current).set(ic.id, reg)
           } else if (n === st) {
             // latch: dùng reg hiện tại — lưu riêng để renderer đọc
-            setLat595(m => { const nx = new Map(m); nx.set(ic.id, sr595Ref.current.get(ic.id) ?? 0); return nx })
+            const q = sr595Ref.current.get(ic.id) ?? 0
+            later(() => setLat595(m => new Map(m).set(ic.id, q)))
           }
         }
       }
@@ -833,10 +879,10 @@ export function IotLabPage() {
         const out = BigInt('0x' + m[1])
         const init: Record<number, number> = {}
         for (let g = 0; g < 40; g++) init[g] = Number((out >> BigInt(g)) & 1n)
-        setPinStates(init); pinsRef.current = init
+        pinsRef.current = init; pend.current.pins = true; soon()
       }
     }
-  }, [])
+  }, [pushPin, pushSerial, later, soon])
 
   const attach = useCallback(async (sid: string) => {
     sidRef.current = sid
@@ -1039,12 +1085,10 @@ export function IotLabPage() {
         const u = new UnoRunner()
         unoRef.current = u
         u.onPin = (g, v) => {
-          const prev = pinsRef.current[g]
           onPin(g, v)
-          setPinStates(m => { const nx = { ...m, [g]: v }; pinsRef.current = nx; return nx })
-          if (prev !== v) setTraces(t => [...t.slice(-2999), { t: performance.now(), gpio: g, v }])
+          pushPin(g, v)
         }
-        u.onSerial = d => setSerial(s => (s + d).slice(-80_000))
+        u.onSerial = pushSerial
         await u.start(hex)
         // Ngoại vi JS: I2C/SPI slave + decoder timing (WS2812/DS18B20/TM1637/HX711)
         const emit = (key: string, value: unknown) => setDev(d => ({ ...d, [key]: value }))
@@ -1124,8 +1168,9 @@ export function IotLabPage() {
 
   async function run() {
     setBusy(true)
+    dropPending()
     setSerial(''); setBuildLog(''); setPinStates({}); pinsRef.current = {}; heldKeys.current = []; setTraces([])
-    setSr595(new Map()); setLat595(new Map()); setDev({}); setPwm({}); routeRef.current.clear(); setHttpPort(0)
+    sr595Ref.current = new Map(); setLat595(new Map()); setDev({}); setPwm({}); routeRef.current.clear(); setHttpPort(0)
     try {
       const preview = useAssistantRun.getState().executing
       const curCircuit = circuitRef.current
@@ -1396,7 +1441,11 @@ export function IotLabPage() {
   }
 
   const [gallery, setGallery] = useState(false)
-  const [labId, setLabId] = useState<string | null>(null)
+  const [labId, setLabId] = useState<string | null>(null), [askLab, setAskLab] = useState<string | null>(null)
+  // khung 3D đã mở thì tải sẵn mã của thư viện (nhẹ, chưa tải ảnh) để bấm là hiện ngay
+  useEffect(() => { if (bench !== 'circuit') void loadGallery().catch(() => {}) }, [bench])
+  /** Code vẫn y nguyên bài lab vừa nạp thì đổi sang bài khác không mất gì. */
+  const ownWork = dirty && !(labId && Object.keys(files).length === 1 && sketch === LABS.find(l => l.id === labId)?.sketch)
   const [grade, setGrade] = useState<{ desc: string; pass: boolean }[] | null>(null)
 
   function loadLab(id: string) {
@@ -1492,15 +1541,12 @@ export function IotLabPage() {
     for (const line of lines) {
       const m = /^PIN:(\d+):([01])\s*$/.exec(line)
       if (m) {
-        const g = Number(m[1]), v = Number(m[2])
-        const prev = pinsRef.current[g]
-        setPinStates(s => { const nx = { ...s, [g]: v }; pinsRef.current = nx; return nx })
-        if (prev !== v) setTraces(t => [...t.slice(-2999), { t: performance.now(), gpio: g, v }])
+        pushPin(Number(m[1]), Number(m[2]))
       } else {
-        setSerial(s => (s + line + '\n').slice(-80_000))
+        pushSerial(line + '\n')
       }
     }
-  }, [])
+  }, [pushPin, pushSerial])
 
   async function connectReal() {
     if (!realBoardSupported()) { toast.err('Trình duyệt không hỗ trợ Web Serial — dùng Chrome/Edge.'); return }
@@ -1530,7 +1576,7 @@ export function IotLabPage() {
     } finally { setFlashPct(null) }
   }
 
-  function clearSerial() { setSerial('') }
+  function clearSerial() { pend.current.serial = ''; setSerial('') }
 
   // ---------- Cú Trí Tuệ: cầu nối công cụ iot_* (lắp mạch, viết code, chạy mô phỏng) ----------
   undoKeyRef.current = () => { undo() }
@@ -1618,12 +1664,13 @@ export function IotLabPage() {
     ? { ...STATUS_LABEL.running, text: 'AVR đang chạy' }
     : STATUS_LABEL[status]
   const running = status === 'running' || status === 'building'
+  const zenOn = zen && view === 'lab'
 
   return (
-    <div ref={wrapRef} className={cx('flex flex-col overflow-hidden bg-surface', full ? 'fixed inset-0 z-[55]' : 'h-full')}>
+    <div ref={wrapRef} className={cx('flex flex-col overflow-hidden bg-surface', full || zenOn ? 'fixed inset-0 z-[55]' : 'h-full')}>
       <IotPartThumbDefs />
       {/* ---- thanh công cụ ---- */}
-      <div className="flex items-start gap-3 border-b border-app px-4 py-2.5 max-lg:flex-wrap max-lg:gap-y-0">
+      <div className={cx('flex items-start gap-3 border-b border-app px-4 py-2.5 max-lg:flex-wrap max-lg:gap-y-0', zenOn && 'hidden')}>
         <nav aria-label="Vị trí" className="flex min-w-0 shrink-0 items-center gap-1.5 py-1 text-[13px] max-sm:max-w-[45%]">
           <Link to={`/${slug}/projects`} className="text-3 hover:text-1">Projects</Link>
           <span className="text-3">/</span>
@@ -1672,7 +1719,7 @@ export function IotLabPage() {
             value={libs} onChange={e => setLibs(e.target.value)}
             title="Thư viện Arduino cài kèm khi biên dịch (tên@ver, cách nhau bởi dấu phẩy)" />
           <select className="input input-sm w-auto max-w-[130px] text-[12px]" defaultValue=""
-            onChange={e => { if (e.target.value) loadLab(e.target.value); e.target.value = '' }}
+            onChange={e => { const id = e.target.value; e.target.value = ''; if (id && ownWork) setAskLab(id); else if (id) loadLab(id) }}
             title="Nạp bài lab mẫu (sketch + mạch)">
             <option value="" disabled>Bài lab mẫu…</option>
             {LABS.map(l => <option key={l.id} value={l.id} title={l.desc}>{l.name}</option>)}
@@ -1749,8 +1796,8 @@ export function IotLabPage() {
 
       {/* ---- 3 cột: palette | editor | mạch ---- */}
       <div ref={rowRef} className={cx('flex min-h-0 flex-1', view !== 'lab' && 'hidden')}>
-        {layout.palC && <Rail label="Linh kiện" shortcut="Alt+1" icon={<PanelLeftClose size={15} className="rotate-180" />} onExpand={() => togglePane('palC')} />}
-        <div style={{ width: layout.pal }} className={cx('shrink-0 space-y-1 overflow-y-auto p-2.5', layout.palC && 'hidden')}>
+        {layout.palC && !zenOn && <Rail label="Linh kiện" shortcut="Alt+1" icon={<PanelLeftClose size={15} className="rotate-180" />} onExpand={() => togglePane('palC')} />}
+        <div style={{ width: layout.pal }} className={cx('shrink-0 space-y-1 overflow-y-auto p-2.5', (layout.palC || zenOn) && 'hidden')}>
           <div className="mb-2 flex items-center gap-1">
             {([['part', 'Linh kiện'], ['model', 'Mô hình']] as const).map(([k, n]) => (
               <button key={k} type="button" aria-pressed={palTab === k} onClick={() => { setPalTab(k); if (k === 'model' && bench === 'circuit') setBench('model') }}
@@ -1758,7 +1805,7 @@ export function IotLabPage() {
             <button type="button" className="ml-auto rounded p-0.5 text-3 hover:text-1" title="Thu gọn (Alt+1)" onClick={() => togglePane('palC')}><PanelLeftClose size={14} /></button>
           </div>
           {palTab === 'model' ? <Suspense fallback={<div className="flex justify-center py-8"><Spinner size={18} /></div>}>
-            <ModelPalette circuit={circuit} onModel={onModel} onSel={ids => { setModelSel(ids); if (operate && status !== 'running') setOperate(false) }} />
+            <ModelPalette circuit={circuit} onModel={palModel} onSel={palSel} />
           </Suspense> : <>
           {PALETTE.map((p, i) => p.sep ? (
             <div key={`sep${i}`} className="px-1 pb-0.5 pt-2 text-[10px] font-semibold uppercase tracking-wide text-4 first:pt-0">{p.sep}</div>
@@ -1777,11 +1824,11 @@ export function IotLabPage() {
             Nhấp chân linh kiện → nhấp chân kia để nối dây. Chuột phải để xóa. Kéo để di chuyển.
           </div></>}
         </div>
-        {!layout.palC && <Splitter dir="col" label="Cạnh thư viện linh kiện" onStart={() => { dragStart.current = layout }} onDrag={d => setPal(dragStart.current.pal + d)}
+        {!layout.palC && !zenOn && <Splitter dir="col" label="Cạnh thư viện linh kiện" onStart={() => { dragStart.current = layout }} onDrag={d => setPal(dragStart.current.pal + d)}
           onNudge={d => setPal(layout.pal + d)} onReset={() => setLayout(l => ({ ...l, pal: LAYOUT_DEFAULT.pal }))} />}
 
-        {layout.edC && <Rail label="Code" shortcut="Alt+2" icon={<Code2 size={15} />} onExpand={() => togglePane('edC')} />}
-        <div className={cx('flex min-w-0 flex-1 flex-col', layout.edC && 'hidden')}>
+        {layout.edC && !zenOn && <Rail label="Code" shortcut="Alt+2" icon={<Code2 size={15} />} onExpand={() => togglePane('edC')} />}
+        <div className={cx('flex min-w-0 flex-1 flex-col', (layout.edC || zenOn) && 'hidden')}>
           {/* tab multi-file sketch */}
           <div className="flex shrink-0 items-center gap-0.5 overflow-x-auto border-b border-app bg-app px-1.5 py-1">
             {Object.keys(files).map(name => (
@@ -1820,18 +1867,18 @@ export function IotLabPage() {
           <div className="flex-1 min-h-0"><SketchEditor key={activeFile} value={sketch} onChange={onSketch} fileName={activeFile} /></div>
         </div>
 
-        {!layout.edC && !layout.circC && <Splitter dir="col" label="Giữa editor và mạch" onStart={() => { dragStart.current = layout }}
+        {!layout.edC && !layout.circC && !zenOn && <Splitter dir="col" label="Giữa editor và mạch" onStart={() => { dragStart.current = layout }}
           onDrag={d => setCirc(dragStart.current.circ * rowW() - d)} onNudge={d => setCirc(layout.circ * rowW() - d)}
           onReset={() => setLayout(l => ({ ...l, circ: LAYOUT_DEFAULT.circ }))} />}
-        {layout.circC && <Rail label="Mạch" shortcut="Alt+3" icon={<PanelRightClose size={15} className="rotate-180" />} onExpand={() => togglePane('circC')} />}
-        <div ref={circPaneRef} style={layout.edC ? undefined : { width: `${layout.circ * 100}%` }} className={cx('flex min-w-0 flex-col bg-app', layout.edC ? 'flex-1' : 'shrink-0', layout.circC && 'hidden')}>
+        {layout.circC && !zenOn && <Rail label="Mạch" shortcut="Alt+3" icon={<PanelRightClose size={15} className="rotate-180" />} onExpand={() => togglePane('circC')} />}
+        <div ref={circPaneRef} style={layout.edC || zenOn ? undefined : { width: `${layout.circ * 100}%` }} className={cx('relative flex min-w-0 flex-col bg-app', layout.edC || zenOn ? 'flex-1' : 'shrink-0', layout.circC && !zenOn && 'hidden')}>
           {!!elec?.warnings.length && (
             <div className="shrink-0 border-b border-amber-300 bg-amber-50 px-3 py-1.5 text-[11.5px] text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
               {elec.warnings.map((w, i) => <div key={i}>⚠ {w}</div>)}
             </div>
           )}
           <div className="flex shrink-0 items-center gap-1.5 border-b border-app px-2 py-1">
-            <button type="button" className="rounded p-1 text-3 hover:text-1" title="Thu gọn mạch (Alt+3)" onClick={() => togglePane('circC')}><PanelRightClose size={14} /></button>
+            <button type="button" className={cx('rounded p-1 text-3 hover:text-1', zenOn && 'hidden')} title="Thu gọn mạch (Alt+3)" onClick={() => togglePane('circC')}><PanelRightClose size={14} /></button>
             <div role="tablist" aria-label="Khung làm việc" className="flex rounded-md border border-app p-px">
               {([['circuit', 'Mạch'], ['model', 'Mô hình 3D'], ['both', 'Cả hai']] as const).map(([k, n]) => (
                 <button key={k} type="button" role="tab" aria-selected={bench === k} onClick={() => setBench(k)} title={`${n} (Alt+M để chuyển)`}
@@ -1898,17 +1945,34 @@ export function IotLabPage() {
                 </>
               )}
             </span>
+            {zenOn && <span className={cx('ml-1 whitespace-nowrap rounded-md px-2 py-0.5 text-[11.5px] font-medium', st.cls)}>{st.text}</span>}
+            <button type="button" className={cx('btn btn-sm ml-auto whitespace-nowrap', zenOn ? 'btn-primary' : 'btn-outline')} aria-pressed={zenOn} onClick={() => setZen(z => !z)}
+              title={zenOn ? 'Trở về màn hình đầy đủ (Esc hoặc Alt+Z)' : 'Khu test chiếm cả màn hình, Serial nổi ở góc (Alt+Z)'}>
+              {zenOn ? <Minimize2 size={13} /> : <Maximize2 size={13} />}{zenOn ? 'Thu nhỏ' : 'Phóng to khu test'}
+            </button>
           </div>
+          {zenOn && <div className="absolute bottom-11 left-2 z-20 w-[min(400px,calc(100%-16px))] overflow-hidden rounded-lg border border-app bg-surface shadow-lg">
+            <button type="button" aria-expanded={zenLog} onClick={() => setZenLog(v => !v)} className="flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left text-[12px] font-medium text-1">
+              <TerminalSquare size={13} /> {status === 'building' || status === 'failed' ? 'Build log' : 'Serial monitor'}<span className="ml-auto text-3">{zenLog ? <ChevronDown size={14} /> : <ChevronUp size={14} />}</span>
+            </button>
+            {/* cột đảo chiều: luôn đứng ở dòng mới nhất */}
+            {zenLog && <div className="flex h-32 flex-col-reverse overflow-y-auto overflow-x-hidden bg-[#14161b] px-3 py-2 font-mono text-[12px] leading-relaxed text-[#c9d1d9]">
+              <pre className="whitespace-pre-wrap break-words">{(status === 'building' || status === 'failed' ? buildLog : serial).slice(-3000) || (running ? 'Đang chờ firmware…' : 'Mạch chưa chạy. Bấm nút xanh phía trên để chạy.')}</pre>
+            </div>}
+          </div>}
           {bench !== 'circuit' && <div className={cx('min-h-0', bench === 'both' ? 'h-[56%] shrink-0 border-b border-app' : 'flex-1')}>
             <Suspense fallback={<div className="flex h-full items-center justify-center"><Spinner size={22} /></div>}>
               <ModelStudio circuit={circuit} env={partEnv} world={world} operate={operate} onOperate={setOperate} sel={modelSel} onSel={setModelSel} onModel={onModel} onCircuit={onCircuit} dev={devOf} onPress={onPartPress}
                 onGallery={() => setGallery(true)} />
-              {gallery && <TemplateGallery open onClose={() => setGallery(false)} labs={MODEL_LABS} onLab={loadLab}
+            </Suspense>
+            {/* Suspense riêng: lần đầu mở thư viện không làm khung 3D biến mất */}
+            <Suspense fallback={null}>
+              {gallery && <TemplateGallery open onClose={() => setGallery(false)} labs={MODEL_LABS} dirty={ownWork} onLab={loadLab}
                 onModel={(m, name) => { const old = circuitRef.current.model; onModel({ ...m, ...(old?.kits ? { kits: old.kits } : {}) }); setModelSel([]); toast.ok(`Đã mở mẫu ${name}. Ctrl+Z để quay lại mô hình cũ.`) }} />}
             </Suspense>
           </div>}
           <div className={cx('min-h-0 flex-1 overflow-auto', bench === 'model' && 'hidden')}>
-            <CircuitCanvas omitDefs doc={circuit} pinStates={pinStates} running={status === 'running'}
+            <CircuitPane omitDefs active={bench !== 'model' || edgeParts} onEdges={onEdges} doc={circuit} pinStates={pinStates} running={status === 'running'}
               onChange={onCircuit} onInjectPin={injectPin} onKeypad={onKeypad}
               onIrRemote={onIrRemote} onRfidTap={onRfidTap} elec={elec} ic595={lat595}
               onPinCommand={pinCommand}
@@ -1918,12 +1982,16 @@ export function IotLabPage() {
         </div>
       </div>
 
+      <Confirm open={!!askLab} onClose={() => setAskLab(null)} title="Mở bài lab mẫu?" confirmLabel="Mở bài lab" danger={false}
+        message={`Bạn có thay đổi chưa lưu. ${LABS.find(l => l.id === askLab)?.name ?? 'Bài lab'} sẽ thay cả code và mạch đang làm.`}
+        onConfirm={() => { if (askLab) loadLab(askLab); setAskLab(null) }} />
+
       {/* ---- panel dưới: serial / build / pins ---- */}
-      <div className={cx((view !== 'lab' || layout.botC) && 'hidden')}>
+      <div className={cx((view !== 'lab' || layout.botC || zenOn) && 'hidden')}>
         <Splitter dir="row" label="Giữa vùng làm việc và bảng serial" onStart={() => { dragStart.current = { ...layout, bot: botPx } }}
           onDrag={d => setBot(dragStart.current.bot - d)} onNudge={d => setBot(botPx - d)} onReset={() => setLayout(l => ({ ...l, bot: 0 }))} />
       </div>
-      <div style={layout.botC ? undefined : { height: layout.bot || 'clamp(150px,26vh,216px)' }} className={cx('flex shrink-0 flex-col', layout.botC && 'border-t border-app [&>:not(:first-child)]:hidden', view !== 'lab' && 'hidden')}>
+      <div style={layout.botC ? undefined : { height: layout.bot || 'clamp(150px,26vh,216px)' }} className={cx('flex shrink-0 flex-col', layout.botC && 'border-t border-app [&>:not(:first-child)]:hidden', (view !== 'lab' || zenOn) && 'hidden')}>
         <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-app px-3 py-1.5">
           {([
             ['serial', 'Serial monitor', <TerminalSquare key="i" size={14} />],

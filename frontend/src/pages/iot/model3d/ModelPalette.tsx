@@ -1,5 +1,5 @@
 // Thư viện mô hình ở cột trái: vật dụng, linh kiện của mạch chưa gắn, bộ tự lưu.
-import { useMemo, useState } from 'react'
+import { memo, useMemo, useState } from 'react'
 import { Plus, Search, Trash2 } from 'lucide-react'
 import { toast } from '../../../components/ui'
 import { partDef, type CircuitDoc } from '../iotModel'
@@ -9,7 +9,10 @@ import { mountPart, newItem, placeKit, placeNew } from './modelOps'
 import { Thumb, ThumbMaker } from './thumbs'
 
 const ALL = Object.values(MODEL_DEFS).map(d => ({ d, key: fold(`${d.name} ${d.kw ?? ''} ${d.cat}`) }))
-export function ModelPalette({ circuit, onModel, onSel }: { circuit: CircuitDoc; onModel: (m: ModelDoc) => void; onSel: (ids: string[]) => void }) {
+interface PaletteProps { circuit: CircuitDoc; onModel: (m: ModelDoc) => void; onSel: (ids: string[]) => void }
+/** Số đo cảm biến thay `circuit` vài lần mỗi giây; danh sách này chỉ phụ thuộc mô hình và tên linh kiện. */
+const sameParts = (a: CircuitDoc, b: CircuitDoc) => a.model === b.model && (a.parts === b.parts || (a.parts.length === b.parts.length && a.parts.every((p, i) => p.id === b.parts[i].id && p.type === b.parts[i].type)))
+export const ModelPalette = memo(function ModelPalette({ circuit, onModel, onSel }: PaletteProps) {
   const [q, setQ] = useState(''), [cat, setCat] = useState('')
   const model = circuit.model
   const hit = useMemo(() => { const w = fold(q.trim()).split(/\s+/).filter(Boolean); return ALL.filter(x => (!cat || x.d.cat === cat) && w.every(k => x.key.includes(k))).map(x => x.d) }, [q, cat])
@@ -35,5 +38,5 @@ export function ModelPalette({ circuit, onModel, onSel }: { circuit: CircuitDoc;
       {!hit.length && <p className="px-1 py-6 text-center text-[12px] text-3">Không có vật nào khớp “{q}”. Dùng nhóm “Vật liệu tự cắt” để tự dựng.</p>}
     </div>
   )
-}
+}, (a, b) => a.onModel === b.onModel && a.onSel === b.onSel && sameParts(a.circuit, b.circuit))
 export default ModelPalette
