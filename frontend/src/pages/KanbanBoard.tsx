@@ -170,7 +170,7 @@ export function KanbanBoard({ slug, pid, columns, dragId, setDragId, onDrop, onO
             : <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: col.color }} />
 
           if (collapsed.has(col.id)) return (
-            <button key={col.id} type="button" title={`Mở cột ${col.name}`} onClick={() => toggle(col.id)} {...dropProps(col)} style={vars}
+            <button key={col.id} type="button" title={`Mở cột ${col.name}`} data-ai-drop={`Cột ${col.name} (${col.items.length} thẻ, đang thu gọn)`} onClick={() => toggle(col.id)} {...dropProps(col)} style={vars}
               className={cx('kb-col sticky top-0 flex w-10 shrink-0 flex-col items-center gap-2.5 rounded-[4px] py-3 outline-offset-2 transition-shadow max-sm:w-full max-sm:flex-row max-sm:px-3',
                 over && 'ring-2 ring-dntu-600')}>
               {icon}
@@ -180,7 +180,7 @@ export function KanbanBoard({ slug, pid, columns, dragId, setDragId, onDrop, onO
           )
 
           return (
-            <section key={col.id} {...dropProps(col)} style={vars}
+            <section key={col.id} aria-label={`Cột ${col.name}`} data-ai-drop={`Cột ${col.name} (${col.items.length} thẻ)`} {...dropProps(col)} style={vars}
               className={cx('kb-col group/col flex min-w-0 flex-1 flex-col rounded-[4px] p-2 transition-shadow', over && 'ring-1 ring-dntu-600/50')}>
               <header className="mb-1 flex h-8 shrink-0 items-center gap-1.5 px-0.5">
                 {icon}
@@ -265,7 +265,7 @@ function KanbanCard({ item, onOpen, dragging, setDragId, remote }: { item: ItemS
   const extra = item.assignees.length > 2 ? item.assignees.length - 2 : 0
 
   return (
-    <article draggable tabIndex={0} onClick={onOpen} onKeyDown={e => { if (e.key === 'Enter') onOpen() }}
+    <article draggable tabIndex={0} aria-label={`Thẻ ${item.title}`} onClick={onOpen} onKeyDown={e => { if (e.key === 'Enter') onOpen() }}
       onDragStart={e => { e.dataTransfer.effectAllowed = 'move'; setDragId(item.id) }} onDragEnd={() => setDragId(null)}
       style={remote ? { outline: `2px solid ${remote.color}`, outlineOffset: 1 } : undefined}
       className={cx('kb-card relative cursor-pointer px-3 pb-2.5 pt-3 active:cursor-grabbing', dragging && 'rotate-1 opacity-50', remote && 'opacity-70')}>

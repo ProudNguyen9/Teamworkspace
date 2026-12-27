@@ -17,9 +17,12 @@ public sealed class DesignTimeDbFactory : IDesignTimeDbContextFactory<TwDbContex
             new Modules.Collab.CollabModule(),
             new Modules.Platform.PlatformModule(),
             new Modules.IotLab.IotLabModule(),
+            new Modules.SkillBridgeLink.SkillBridgeLinkModule(),
         };
         var options = new DbContextOptionsBuilder<TwDbContext>()
-            .UseSqlServer("Server=(localdb)\\MSSQLLocalDB;Database=DNTUTeamWorkspace;Trusted_Connection=True;Encrypt=False;TrustServerCertificate=True", b => b.MigrationsAssembly("TeamWorkspace.Api"))
+            .UseSqlServer(
+                "Server=(localdb)\\MSSQLLocalDB;Database=DNTUTeamWorkspace;Trusted_Connection=True;Encrypt=False;TrustServerCertificate=True",
+                b => b.MigrationsAssembly("TeamWorkspace.Api").MigrationsHistoryTable(TwDbContext.MigrationsHistoryTable, TwDbContext.Schema))
             .Options;
         return new TwDbContext(options, modules);
     }

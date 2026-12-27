@@ -121,7 +121,7 @@ export function Field({ label, optional, hint, children }: { label: string; opti
   return (
     <label className="block">
       <span className="mb-1.5 flex items-baseline gap-1.5 text-[13px] font-medium text-1">
-        {label}{optional && <span className="text-[12px] font-normal text-3">không bắt buộc</span>}
+        {label}{optional && <> <span className="text-[12px] font-normal text-3">không bắt buộc</span></>}
       </span>
       {children}
       {hint && <span className="mt-1.5 block text-[12px] leading-relaxed text-3">{hint}</span>}

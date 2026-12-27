@@ -1,6 +1,6 @@
 import Axios, { AxiosError, type AxiosRequestConfig, type AxiosResponse } from 'axios'
 import { ApiError, loadTokens, saveTokens } from '../lib/api'
-import type { AuthTokens } from '../lib/types'
+import { applyGateHeaders, evaluateAgentHttpGate, sharedTryRefresh, trackInFlight } from './sb-mode'
 
 export const axios = Axios.create({ baseURL: '/', timeout: 30_000 })
 
@@ -9,27 +9,6 @@ axios.interceptors.request.use(config => {
   if (token) config.headers.Authorization = `Bearer ${token}`
   return config
 })
-
-let refreshing: Promise<boolean> | null = null
-async function tryRefresh(): Promise<boolean> {
-  const tokens = loadTokens()
-  if (!tokens?.refreshToken) return false
-  refreshing ??= (async () => {
-    try {
-      const res = await Axios.post('/api/v1/auth/refresh', { refreshToken: tokens.refreshToken }, { baseURL: '/' })
-      const body = res.data
-      const next = (body?.data ?? body) as AuthTokens
-      saveTokens(next)
-      return true
-    } catch {
-      saveTokens(null)
-      return false
-    } finally {
-      window.setTimeout(() => { refreshing = null }, 300)
-    }
-  })()
-  return refreshing
-}
 
 function normalizeError(err: AxiosError): ApiError {
   if (err.code === 'ECONNABORTED') return new ApiError(0, 'timeout', 'Máy chủ phản hồi quá chậm — kiểm tra backend đã chạy chưa rồi thử lại.')
@@ -40,14 +19,20 @@ function normalizeError(err: AxiosError): ApiError {
 }
 
 async function request<T>(config: AxiosRequestConfig, retried = false): Promise<T> {
+  const gate = await evaluateAgentHttpGate(config)
+  if (!gate.allow) {
+    throw new ApiError(403, 'agent_blocked', gate.reason ?? 'Hành động bị chặn bởi cổng an toàn AI.')
+  }
+  const finalConfig = applyGateHeaders(config, gate.runId)
+
   try {
-    const res: AxiosResponse<T> = await axios.request(config)
+    const res: AxiosResponse<T> = await trackInFlight(() => axios.request<T>(finalConfig))
     return res.data
   } catch (e) {
     const err = e as AxiosError
     const url = config.url ?? ''
-    if (err.response?.status === 401 && !retried && !url.includes('/auth/')) {
-      if (await tryRefresh()) return request<T>(config, true)
+    if (err.response?.status === 401 && !retried && (!url.includes('/auth/') || url.endsWith('/auth/me'))) {
+      if (await sharedTryRefresh()) return request<T>(config, true)
       saveTokens(null)
       window.dispatchEvent(new Event('tw:logout'))
     }

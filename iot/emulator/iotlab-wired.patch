@@ -591,10 +591,10 @@ index b2ecac6..4a2c1d9 100644
 +    if (!s->dc) {                            /* command byte */
 +        s->cmd = b;
 +        s->in_ramwr = (b == 0x2c);
++        s->pxn = 0;
 +        if (s->in_ramwr) {
 +            s->cx = s->xs;
 +            s->cy = s->ys;
-+            s->pxn = 0;
 +        }
 +        return 0;
 +    }
@@ -621,13 +621,13 @@ index b2ecac6..4a2c1d9 100644
 +    }
 +    switch (s->cmd) {                        /* command parameter bytes */
 +    case 0x2a:                               /* CASET: xs xe (16-bit each) */
-+        if (s->pxn < 2) s->xs = (s->xs << 8) | b;
-+        else s->xe = (s->xe << 8) | b;
++        if (s->pxn < 2) s->xs = (s->pxn == 0 ? 0 : (s->xs << 8)) | b;
++        else s->xe = (s->pxn == 2 ? 0 : (s->xe << 8)) | b;
 +        if (++s->pxn == 4) { s->pxn = 0; s->cx = s->xs; }
 +        break;
 +    case 0x2b:                               /* RASET: ys ye */
-+        if (s->pxn < 2) s->ys = (s->ys << 8) | b;
-+        else s->ye = (s->ye << 8) | b;
++        if (s->pxn < 2) s->ys = (s->pxn == 0 ? 0 : (s->ys << 8)) | b;
++        else s->ye = (s->pxn == 2 ? 0 : (s->ye << 8)) | b;
 +        if (++s->pxn == 4) { s->pxn = 0; s->cy = s->ys; }
 +        break;
 +    default:

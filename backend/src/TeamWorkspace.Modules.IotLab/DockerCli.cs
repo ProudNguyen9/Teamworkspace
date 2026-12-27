@@ -43,8 +43,8 @@ public sealed class DockerCli(ILogger<DockerCli> log)
         return r;
     }
 
-    public Task<bool> ImageExistsAsync(string image, CancellationToken ct) =>
-        RunAsync($"image inspect {image}", ct, 15_000).ContinueWith(t => t.Result.Ok, ct);
+    public async Task<bool> ImageExistsAsync(string image, CancellationToken ct) =>
+        (await RunAsync($"image inspect --format {{{{.Id}}}} {image}", ct, 45_000)).Ok;
 
     /// <summary>Tạo container (chưa start): dùng cho luồng create → cp file vào → start.
     /// options đặt trước image (-P, --env...), command đặt sau image.</summary>
@@ -98,12 +98,12 @@ public sealed class DockerCli(ILogger<DockerCli> log)
     }
 
     public Task RemoveAsync(string name, CancellationToken ct) =>
-        RunAsync($"rm -f {name}", ct, 30_000);
+        RunAsync($"rm -f {name}", ct, 60_000);
 
     /// <summary>Kiểm tra docker daemon sống.</summary>
     public async Task<bool> AvailableAsync(CancellationToken ct)
     {
-        try { return (await RunAsync("version --format {{.Server.Version}}", ct, 15_000)).Ok; }
+        try { return (await RunAsync("version --format {{.Server.Version}}", ct, 30_000)).Ok; }
         catch { return false; }
     }
 }

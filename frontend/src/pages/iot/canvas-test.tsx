@@ -2,7 +2,7 @@
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { CircuitCanvas } from './CircuitCanvas'
-import type { CircuitDoc, CircuitPart } from './iotModel'
+import { snapToBreadboard, type CircuitDoc, type CircuitPart } from './iotModel'
 
 const p = (id: string, type: string, x: number, y: number, props: Record<string, unknown> = {}): CircuitPart =>
   ({ id, type, x, y, props })
@@ -83,12 +83,29 @@ const doc2: CircuitDoc = {
   wires: [],
 }
 
+function bbDoc(): CircuitDoc {
+  const d: CircuitDoc = { version: 2, parts: [p('bb', 'breadboard', 40, 20)], wires: [] }
+  const place = (part: CircuitPart, x: number, y: number) => {
+    const s = snapToBreadboard(d, part, x, y, 40) ?? { x, y }
+    d.parts.push({ ...part, ...s })
+  }
+  place(p('esp', 'esp32-devkit', 0, 0), 70, 40)
+  place(p('led', 'led', 0, 0), 120, 330)
+  place(p('res', 'resistor', 0, 0), 120, 400)
+  d.wires.push({ id: 'w1', a: { part: 'bb', pin: 'A3' }, b: { part: 'esp', pin: 'GND3' }, color: '#24262b' })
+  return d
+}
+
 function App() {
   const [d1, setD1] = useState(doc1)
   const [d2, setD2] = useState(doc2)
+  const [d3, setD3] = useState(bbDoc)
   const nop = () => {}
   return (
     <div>
+      <div style={{ width: 1280, height: 770 }}>
+        <CircuitCanvas doc={d3} onChange={setD3} running={false} pinStates={{}} onInjectPin={nop} onKeypad={nop} />
+      </div>
       <div style={{ width: 1280, height: 770 }}>
         <CircuitCanvas doc={d1} onChange={setD1} running pinStates={{ 2: 1, 4: 1, 14: 1, 12: 1, 27: 1, 32: 1, 33: 0, 25: 1 }}
           onInjectPin={nop} onKeypad={nop} />

@@ -97,7 +97,12 @@ public sealed partial class WorkModule : IModule
 
     public void ConfigureModel(ModelBuilder model)
     {
-        model.Entity<Project>(e => { e.HasIndex(p => new { p.WorkspaceId, p.Key }).IsUnique().HasFilter("[DeletedAt] IS NULL"); e.HasIndex(p => p.WorkspaceId); });
+        model.Entity<Project>(e =>
+        {
+            e.HasIndex(p => new { p.WorkspaceId, p.Key }).IsUnique().HasFilter("[DeletedAt] IS NULL");
+            e.HasIndex(p => p.WorkspaceId);
+            e.HasIndex(p => p.SbProjectId).IsUnique().HasFilter("[SbProjectId] IS NOT NULL");
+        });
         model.Entity<WorkflowState>(e => e.HasIndex(s => new { s.ProjectId, s.Position }));
         model.Entity<Label>(e => e.HasIndex(l => new { l.ProjectId, l.Name }).IsUnique().HasFilter("[DeletedAt] IS NULL"));
         model.Entity<Sprint>(e => e.HasIndex(s => s.ProjectId));

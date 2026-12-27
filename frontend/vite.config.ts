@@ -26,13 +26,17 @@ const iotPreviews = (): Plugin => ({
 export default defineConfig({
   plugins: [react(), tailwindcss(), iotPreviews()],
   server: {
-    port: Number(process.env.VITE_PORT ?? 5173),
+    port: Number(process.env.VITE_PORT ?? 5174),
     proxy: (() => {
       const api = process.env.API_PROXY_TARGET ?? 'http://localhost:5215'
+      const sb = process.env.SB_PROXY_TARGET ?? 'http://localhost:5017'
       return {
         '/api': { target: api, changeOrigin: true },
         '/openapi': { target: api, changeOrigin: true },
         '/hubs': { target: api, changeOrigin: true, ws: true },
+        '/sb/api': { target: sb, changeOrigin: true, rewrite: (p: string) => p.replace(/^\/sb/, '') },
+        '/sb/hubs': { target: sb, changeOrigin: true, ws: true, rewrite: (p: string) => p.replace(/^\/sb/, '') },
+        '/sb/uploads': { target: sb, changeOrigin: true, rewrite: (p: string) => p.replace(/^\/sb/, '') },
       }
     })(),
   },

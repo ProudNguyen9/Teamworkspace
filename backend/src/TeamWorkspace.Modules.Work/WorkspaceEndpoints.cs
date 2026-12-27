@@ -13,7 +13,7 @@ namespace TeamWorkspace.Modules.Work;
 public sealed record WsItemDto(Guid Id, int Sequence, string Key, string Title, Guid ProjectId, string ProjectName, string ProjectColor,
     string StateName, string StateColor, string StateGroup, string? KindName, string Priority,
     DateOnly? StartDate, DateOnly? DueDate, bool IsDraft, List<ItemUser> Assignees, DateTimeOffset UpdatedAt,
-    DateTimeOffset CreatedAt = default, DateTimeOffset? CompletedAt = null);
+    DateTimeOffset CreatedAt, DateTimeOffset? CompletedAt = null);
 public sealed record WorkspaceViewRequest(string? Name = null, string? FiltersJson = null, string? DisplayJson = null, bool? IsShared = null);
 
 public sealed partial class WorkModule

@@ -3,12 +3,12 @@ import { useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { ArrowUpRight } from 'lucide-react'
 import { tw } from '../api'
-import { Modal, ModalFooter, toast, cx } from '../components/ui'
+import { Modal, ModalFooter, toast } from '../components/ui'
 import { useWorkspace } from '../stores/workspace'
-import { PROJECT_ICON_CHOICES, ProjectIcon } from '../lib/projectIcons'
+import { PROJECT_COLORS } from '../lib/projectIcons'
+import { ProjectIdentityPicker } from '../components/ProjectIdentityPicker'
 import type { Project } from '../lib/types'
 
-const COLORS = ['#ab1f24', '#e8833a', '#f5a524', '#00a57d', '#5d9cec', '#8b5cf6', '#d6336c', '#46505c']
 const FEATURES: { key: 'cyclesEnabled' | 'modulesEnabled' | 'pagesEnabled' | 'intakeEnabled' | 'viewsEnabled'; label: string }[] = [
   { key: 'cyclesEnabled', label: 'Sprints' },
   { key: 'modulesEnabled', label: 'Modules' },
@@ -24,7 +24,7 @@ export function ProjectEditModal({ slug, project, onClose }: { slug: string; pro
   const { reloadProjects } = useWorkspace()
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
-  const [color, setColor] = useState(COLORS[0])
+  const [color, setColor] = useState(PROJECT_COLORS[0].value)
   const [icon, setIcon] = useState('folder')
   const [isPrivate, setIsPrivate] = useState(false)
   const [flags, setFlags] = useState<Record<string, boolean>>({})
@@ -58,44 +58,15 @@ export function ProjectEditModal({ slug, project, onClose }: { slug: string; pro
         {/* 1 — thông tin: ô xem trước biểu tượng + tên, rồi mô tả */}
         <div className="space-y-3">
           <div className="flex items-end gap-3">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[5px] text-white shadow-[inset_0_0_0_1px_rgb(255_255_255/0.22)]" style={{ background: color }} title="Xem trước">
-              <ProjectIcon name={icon} size={21} stroke={1.25} />
-            </span>
+            <ProjectIdentityPicker color={color} icon={icon} onColor={setColor} onIcon={setIcon} />
             <div className="min-w-0 flex-1">
               <span className="mb-1.5 block text-[13px] font-medium text-2">Tên project</span>
-              <input className="input" value={name} onChange={e => setName(e.target.value)} required minLength={2} autoFocus />
+              <input className="input h-10" value={name} onChange={e => setName(e.target.value)} required minLength={2} autoFocus />
             </div>
           </div>
           <div>
             <span className="mb-1.5 block text-[13px] font-medium text-2">Mô tả</span>
             <textarea className="input" rows={2} value={description} onChange={e => setDescription(e.target.value)} placeholder="Mục tiêu, phạm vi của project…" />
-          </div>
-        </div>
-
-        {/* 2 — nhận diện: màu rồi biểu tượng */}
-        <div className="space-y-3 border-t border-app pt-4">
-          <div className="flex items-center gap-4">
-            <span className="w-[108px] shrink-0 text-[13px] font-medium text-2">Màu nhận diện</span>
-            <div className="flex flex-wrap gap-2">
-              {COLORS.map(c => (
-                <button type="button" key={c} onClick={() => setColor(c)} aria-label={c}
-                  className={cx('h-6 w-6 rounded-md transition-transform', color === c && 'scale-110 ring-2 ring-offset-2 ring-ink-400 dark:ring-offset-ink-900')}
-                  style={{ background: c }} />
-              ))}
-            </div>
-          </div>
-          <div>
-            <span className="mb-1.5 block text-[13px] font-medium text-2">Biểu tượng</span>
-            <div className="grid grid-cols-12 gap-1.5">
-              {PROJECT_ICON_CHOICES.map(i => (
-                <button type="button" key={i.key} title={i.label} onClick={() => setIcon(i.key)}
-                  className={cx('flex h-9 w-full items-center justify-center rounded-md border text-1 transition-colors',
-                    icon === i.key ? 'bg-app' : 'border-app hover:bg-app')}
-                  style={icon === i.key ? { borderColor: color, boxShadow: `inset 0 0 0 1px ${color}` } : undefined}>
-                  <ProjectIcon name={i.key} size={20} color={icon === i.key ? color : undefined} />
-                </button>
-              ))}
-            </div>
           </div>
         </div>
 

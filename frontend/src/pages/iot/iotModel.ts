@@ -2,13 +2,17 @@
 // JSON circuit: { version, parts: [{id,type,x,y,props}], wires: [{id,a:{part,pin},b:{part,pin},color}] }
 import { applyWokwiDef } from './wokwiMap'
 import { normalizeModel, type ModelDoc } from './model3d/modelDoc'
+import { bmp180CalRegs, bmp280Regs } from './sensorMath'
+import { BREADBOARD_DEF, bbGroup, bbHoleAt } from './breadboard'
 
 export interface CircuitPin { part: string; pin: string }
 export interface CircuitPart { id: string; type: string; x: number; y: number; props: Record<string, unknown> }
 export interface CircuitWire { id: string; a: CircuitPin; b: CircuitPin; color?: string; points?: { x: number; y: number }[] }
 /** Widget dashboard IoT: gauge (số), switch (publish on/off), chart (đồ thị), text (payload thô). */
 export interface DashWidget { id: string; type: 'gauge' | 'switch' | 'chart' | 'text'; topic: string; label: string; min?: number; max?: number }
-export interface CircuitDoc { version: number; parts: CircuitPart[]; wires: CircuitWire[]; dashboard?: DashWidget[]; /** mô hình 3D gắn với mạch */ model?: ModelDoc }
+/** Mạch chỉ lưu ánh xạ Virtual Pin; thông tin xác thực thiết bị nằm ở backend. */
+export interface BlynkLink { pin: number; signal: string }
+export interface CircuitDoc { version: number; parts: CircuitPart[]; wires: CircuitWire[]; dashboard?: DashWidget[]; blynk?: BlynkLink[]; /** mô hình 3D gắn với mạch */ model?: ModelDoc }
 
 export function parseCircuit(json: string): CircuitDoc {
   try {
@@ -33,7 +37,7 @@ function boxOf(p: CircuitPart): Box {
 const boxesHit = (a: Box, b: Box) =>
   a.x < b.x + b.w + OVERLAP_GAP && b.x < a.x + a.w + OVERLAP_GAP && a.y < b.y + b.h + OVERLAP_GAP && b.y < a.y + a.h + OVERLAP_GAP
 function nearestFree(p: CircuitPart, placed: CircuitPart[]): { x: number; y: number } | null {
-  const free = (x: number, y: number) => placed.every(q => !boxesHit(boxOf({ ...p, x, y }), boxOf(q)))
+  const free = (x: number, y: number) => p.type === 'breadboard' || placed.every(q => q.type === 'breadboard' || !boxesHit(boxOf({ ...p, x, y }), boxOf(q)))
   if (free(p.x, p.y)) return null
   for (let r = 1; r <= 80; r++) {
     let best: { x: number; y: number } | null = null, bd = Infinity
@@ -245,7 +249,7 @@ export const PART_DEFS: Record<string, PartDef> = {
   joystick: mod('joystick', 'Joystick 2 trục', 100, 112, 2.25, 'real', (w, h) => rowPins([['GND', 'G', 'gnd'], ['VCC', 'V', 'pwr'], ['VRX', 'X'], ['VRY', 'Y'], ['SW', 'S']], w, h - 4, 'b'), { hdr: true }),
   tmp36: mod('tmp36', 'TMP36 nhiệt', 44, 66, 0.9, 'real', (w, h) => rowPins([['VCC', 'V', 'pwr'], ['OUT', 'O'], ['GND', 'G', 'gnd']], w, h - 2, 'b')),
   mq2: mod('mq2', 'MQ-2 khí gas', 88, 84, 3.1, 'real', (w, h) => rowPins([['VCC', 'V', 'pwr'], ['GND', 'G', 'gnd'], ['A0', 'A'], ['D0', 'D']], w, h - 6, 'b'), { hdr: true }),
-  soil: mod('soil', 'Độ ẩm đất', 76, 80, 3.6, 'real', (w, h) => rowPins([['VCC', 'V', 'pwr'], ['GND', 'G', 'gnd'], ['A0', 'A'], ['D0', 'D']], w, h - 6, 'b'), { hdr: true }),
+  soil: mod('soil', 'Độ ẩm đất', 76, 80, 3.6, 'real', (w) => rowPins([['VCC', 'V', 'pwr'], ['GND', 'G', 'gnd'], ['A0', 'A'], ['D0', 'D']], w, 10, 't'), { hdr: true }),
   'slide-switch': mod('slide-switch', 'Công tắc trượt', 60, 40, 1.3, 'real', (w, h) => rowPins([['L', '1'], ['C', 'C'], ['R', '2']], w, h - 2, 'b')),
   // DIP switch 4 vị trí: DIP-8
   dip4: mod('dip4', 'DIP switch ×4', 96, 52, 1, 'real', () => [
@@ -316,7 +320,7 @@ export const PART_DEFS: Record<string, PartDef> = {
   turbidity: mod('turbidity', 'Độ đục nước', 76, 60, 3, 'real', (w, h) => rowPins([['VCC', 'V', 'pwr'], ['GND', 'G', 'gnd'], ['A0', 'A'], ['D0', 'D']], w, h - 4, 'b'), { hdr: true }),
   ph: mod('ph', 'Độ pH', 76, 60, 3, 'real', (w, h) => rowPins([['VCC', 'V', 'pwr'], ['GND', 'G', 'gnd'], ['A0', 'A'], ['D0', 'D']], w, h - 4, 'b'), { hdr: true }),
   uv: mod('uv', 'UV GUVA-S12SD', 76, 60, 2.2, 'real', (w, h) => rowPins([['VCC', 'V', 'pwr'], ['OUT', 'O'], ['GND', 'G', 'gnd']], w, h - 4, 'b'), { hdr: true }),
-  'soil-cap': mod('soil-cap', 'Độ ẩm đất điện dung', 76, 80, 3.5, 'real', (w, h) => rowPins([['VCC', 'V', 'pwr'], ['GND', 'G', 'gnd'], ['A0', 'A']], w, h - 4, 'b'), { hdr: true }),
+  'soil-cap': mod('soil-cap', 'Độ ẩm đất điện dung', 76, 80, 3.5, 'real', (w) => rowPins([['VCC', 'V', 'pwr'], ['GND', 'G', 'gnd'], ['A0', 'A']], w, 10, 't'), { hdr: true }),
 
   // ---- Truyền động / driver ----
   fan: mod('fan', 'Quạt DC 5V', 80, 80, 4.3, 'real', (w, h) => rowPins([['+', '+', 'pwr'], ['−', '−', 'gnd']], w, h - 6, 'b')),
@@ -370,9 +374,9 @@ export const PART_DEFS: Record<string, PartDef> = {
     { id: 'VP', label: '+', dx: w / 2 - 22, dy: 0, side: 't', role: 'pwr' },
     { id: 'VM', label: '−', dx: w / 2 + 22, dy: 0, side: 't', role: 'gnd' },
   ]),
-  'holder-aa': mod('holder-aa', 'Khay 4×AA', 100, 60, 4.9, 'real', w => [
-    { id: 'VP', label: '+', dx: 0, dy: 30, side: 'l', role: 'pwr' },
-    { id: 'VM', label: '−', dx: w, dy: 30, side: 'r', role: 'gnd' },
+  'holder-aa': mod('holder-aa', 'Khay 4×AA', 100, 60, 4.9, 'real', (w, h) => [
+    { id: 'VP', label: '+', dx: 0, dy: h / 2, side: 'l', role: 'pwr' },
+    { id: 'VM', label: '−', dx: w, dy: h / 2, side: 'r', role: 'gnd' },
   ]),
   solar: mod('solar', 'Pin mặt trời', 100, 80, 4, 'real', (w, h) => rowPins([['VP', '+', 'pwr'], ['VM', '−', 'gnd']], w, h - 4, 'b')),
   buck2596: mod('buck2596', 'Hạ áp LM2596', 92, 60, 4, 'real', (w, h) => [
@@ -426,15 +430,15 @@ export const PART_DEFS: Record<string, PartDef> = {
     rowPins([['VCC', '5V', 'pwr'], ['DIN', 'DI'], ['GND', 'G', 'gnd']], w, h - 4, 'b')),
   ds18b20: mod('ds18b20', 'DS18B20 1-wire', 50, 60, 1, 'real', (w, h) =>
     rowPins([['VDD', 'V', 'pwr'], ['DAT', 'DQ'], ['GND', 'G', 'gnd']], w, h - 2, 'b')),
-  tm1637: mod('tm1637', 'Đồng hồ TM1637', 120, 70, 1, 'real', (w, h) =>
+  tm1637: mod('tm1637', 'Đồng hồ TM1637', 120, 70, 3, 'real', (w, h) =>
     rowPins([['CLK', 'CLK'], ['DIO', 'DIO'], ['VCC', 'V', 'pwr'], ['GND', 'G', 'gnd']], w, h - 4, 'b'), { hdr: true }),
   hx711: mod('hx711', 'Cân HX711', 96, 60, 1, 'real', (w, h) => [
     ...colPins([['EP', 'E+'], ['EM', 'E−'], ['AM', 'A−'], ['AP', 'A+']], h, 0, 'l'),
     ...rowPins([['DT', 'DT'], ['SCK', 'SCK'], ['VCC', 'V', 'pwr'], ['GND', 'G', 'gnd']], w, h - 5, 'b'),
   ], { hdr: true }),
-  nokia5110: mod('nokia5110', 'LCD Nokia 5110', 130, 100, 1, 'real', (w, h) =>
+  nokia5110: mod('nokia5110', 'LCD Nokia 5110', 130, 100, 2.9, 'real', (w, h) =>
     rowPins([['RST', 'RST'], ['CE', 'CE'], ['DC', 'DC'], ['DIN', 'DIN'], ['CLK', 'CLK'], ['VCC', 'V', 'pwr'], ['BL', 'BL'], ['GND', 'G', 'gnd']], w, h - 4, 'b'), { hdr: true }),
-  st7735: mod('st7735', 'TFT ST7735 1.8"', 140, 90, 1, 'real', (w, h) =>
+  st7735: mod('st7735', 'TFT ST7735 1.8"', 140, 90, 3.5, 'real', (w, h) =>
     rowPins([['CS', 'CS'], ['DC', 'DC'], ['RES', 'RST'], ['MOSI', 'SDA'], ['SCK', 'SCK'], ['VCC', 'V', 'pwr'], ['BL', 'BL'], ['GND', 'G', 'gnd']], w, h - 4, 'b'), { hdr: true }),
   ili9341: mod('ili9341', 'TFT ILI9341 2.4"', 140, 100, 1, 'real', (w, h) =>
     rowPins([['CS', 'CS'], ['DC', 'DC'], ['RES', 'RST'], ['MOSI', 'SDI'], ['SCK', 'SCK'], ['VCC', 'V', 'pwr'], ['LED', 'LED'], ['MISO', 'SDO'], ['GND', 'G', 'gnd']], w, h - 4, 'b'), { hdr: true }),
@@ -469,7 +473,26 @@ export const PART_DEFS: Record<string, PartDef> = {
 }
 
 // ---- Ánh xạ @wokwi/elements: kích thước + toạ độ chân giống y đúc render wokwi.com ----
+PART_DEFS.breadboard = BREADBOARD_DEF
 for (const def of Object.values(PART_DEFS)) applyWokwiDef(def)
+
+/** Kéo linh kiện lại gần breadboard → hút chân vào lỗ gần nhất (như cắm thật). Trả về vị trí mới hoặc null. */
+export function snapToBreadboard(doc: CircuitDoc, part: CircuitPart, x: number, y: number, reach = 12): { x: number; y: number } | null {
+  if (part.type === 'breadboard') return null
+  const pins = partDef(part).pins
+  if (!pins.length) return null
+  let best: { dx: number; dy: number; d: number } | null = null
+  for (const bb of doc.parts) {
+    if (bb.type !== 'breadboard') continue
+    for (const pin of pins) {
+      const h = bbHoleAt(x + pin.dx - bb.x, y + pin.dy - bb.y, reach)
+      if (!h) continue
+      const ddx = bb.x + h.x - (x + pin.dx), ddy = bb.y + h.y - (y + pin.dy), d = Math.hypot(ddx, ddy)
+      if (!best || d < best.d) best = { dx: ddx, dy: ddy, d }
+    }
+  }
+  return best ? { x: Math.round((x + best.dx) * 10) / 10, y: Math.round((y + best.dy) * 10) / 10 } : null
+}
 
 // ---- Bảng inject giá trị cảm biến vào sim ----
 
@@ -485,7 +508,7 @@ export const ANALOG_FEEDS: Record<string, { pin: string; mv: (p: Record<string, 
   mq5: { pin: 'A0', mv: p => 300 + (Number(p.ppm ?? 200) / 3000) * 2800 },
   mq7: { pin: 'A0', mv: p => 300 + (Number(p.ppm ?? 100) / 1000) * 2800 },
   mq9: { pin: 'A0', mv: p => 300 + (Number(p.ppm ?? 100) / 2000) * 2800 },
-  mq135: { pin: 'A0', mv: p => 300 + (Number(p.ppm ?? 100) / 400) * 2800 },
+  mq135: { pin: 'A0', mv: p => Math.min(3300, 300 + (Number(p.ppm ?? 100) / 400) * 2800) },
   soil: { pin: 'A0', mv: p => 3300 - (Number(p.moist ?? 40) / 100) * 2100 },
   'soil-cap': { pin: 'A0', mv: p => 3300 - (Number(p.moist ?? 40) / 100) * 2000 },
   water: { pin: 'S', mv: p => 200 + (Number(p.level ?? 40) / 100) * 2500 },
@@ -498,11 +521,79 @@ export const ANALOG_FEEDS: Record<string, { pin: string; mv: (p: Record<string, 
   flame: { pin: 'A0', mv: p => 200 + (Number(p.flame ?? 0) / 100) * 2600 },
   rain: { pin: 'A0', mv: p => 3300 - (Number(p.rain ?? 0) / 100) * 2500 },
   turbidity: { pin: 'A0', mv: p => 3300 - (Number(p.ntu ?? 50) / 300) * 2200 },
-  ph: { pin: 'A0', mv: p => 1650 + (Number(p.ph ?? 7) - 7) * 300 },
+  ph: { pin: 'A0', mv: p => Math.max(0, Math.min(3300, 1650 + (Number(p.ph ?? 7) - 7) * 300)) },
   uv: { pin: 'OUT', mv: p => Math.min(1200, (Number(p.uvi ?? 0) / 15) * 1100) },
   acs712: { pin: 'OUT', mv: p => 1650 + (Number(p.amps ?? 0) / 30) * 1000 },
   'volt-div': { pin: 'S', mv: p => (Number(p.vin ?? 12) / 25) * 3300 },
   track: { pin: 'A0', mv: p => 3300 - (Number(p.gray ?? 50) / 100) * 2800 },
+}
+
+/** Cảm biến ra áp tuyệt đối (không phụ thuộc nguồn nuôi) — các cảm biến analog khác là tỉ lệ (ratiometric). */
+const ABSOLUTE_ANALOG = new Set(['tmp36', 'lm35', 'uv', 'ph', 'volt-div'])
+/** Linh kiện thuần điện trở có trong bộ giải mạch: áp ở chân analog lấy theo mạch thật (nối 5V hay 3V3, trở kéo…). */
+export const SOLVED_ANALOG = new Set(['pot', 'slide-pot', 'ntc', 'resistor'])
+
+/** Áp thật (mV) ở chân analog: công thức feed tính cho nguồn 3.3V; cảm biến tỉ lệ được nuôi 5V thì co giãn ×5/3.3. */
+export function analogMv(doc: CircuitDoc, nets: Map<string, Net>, partId: string, mv3v3: number): number {
+  const part = doc.parts.find(p => p.id === partId)
+  if (!part || ABSOLUTE_ANALOG.has(part.type)) return mv3v3
+  const pwr = partDef(part).pins.find(q => q.role === 'pwr')
+  const net = pwr ? netOf(nets, { part: part.id, pin: pwr.id }) : undefined
+  const five = net?.pins.some(q => {
+    const t = doc.parts.find(x => x.id === q.part)?.type
+    return t != null && isBoardPart(t) && (q.pin === '5V' || q.pin === 'VIN')
+  })
+  return five ? mv3v3 * 5000 / 3300 : mv3v3
+}
+
+/** Giá trị analog khởi đầu của mọi cảm biến trong mạch — [chân, mV đã co giãn theo nguồn]. */
+export function analogInits(doc: CircuitDoc, nets: Map<string, Net>): [CircuitPin, number][] {
+  const out: [CircuitPin, number][] = []
+  for (const p of doc.parts) {
+    const af = ANALOG_FEEDS[p.type]
+    if (af) out.push([{ part: p.id, pin: af.pin }, analogMv(doc, nets, p.id, af.mv(p.props))])
+    if (p.type === 'joystick') {
+      out.push([{ part: p.id, pin: 'VRX' }, analogMv(doc, nets, p.id, (Number(p.props.jx ?? 50) / 100) * 3300)])
+      out.push([{ part: p.id, pin: 'VRY' }, analogMv(doc, nets, p.id, (Number(p.props.jy ?? 50) / 100) * 3300)])
+    }
+  }
+  return out
+}
+
+/** Áp từ bộ giải mạch trên các net có chân ADC của board mà nối linh kiện điện trở (biến trở, NTC, cầu phân áp…):
+ *  trả [gpio, volt] — engine tự đổi sang kênh ADC của mình. */
+export function solvedAdc(doc: CircuitDoc, nets: Map<string, Net>, netV: Map<string, number>): [number, number][] {
+  const out: [number, number][] = []
+  for (const n of nets.values()) {
+    const v = netV.get(n.key)
+    if (v == null || !n.gpios.length) continue
+    if (!n.pins.some(q => SOLVED_ANALOG.has(doc.parts.find(p => p.id === q.part)?.type ?? ''))) continue
+    for (const g of n.gpios) out.push([g, v])
+  }
+  return out
+}
+
+/** Điện trở kéo NGOÀI (pull-up/pull-down 1 đầu nối thẳng rail) trên các chân GPIO chỉ nối với linh kiện thụ động
+ *  (điện trở, nút, công tắc…): trả [gpio → mức khi không bị nút kéo]. Chân có thiết bị chủ động (cảm biến, driver…) bỏ qua. */
+const PASSIVE_NET = new Set(['resistor', 'capacitor', 'button', 'button-6', 'slide-switch', 'dip4', 'dip8', 'reed', 'tilt'])
+export function externalPulls(doc: CircuitDoc, nets: Map<string, Net>): Map<number, 0 | 1> {
+  const out = new Map<number, 0 | 1>()
+  const byId = new Map(doc.parts.map(p => [p.id, p]))
+  for (const n of nets.values()) {
+    if (!n.gpios.length || n.gnd || n.vcc) continue
+    const parts = n.pins.map(q => byId.get(q.part)).filter((p): p is CircuitPart => !!p)
+    if (parts.some(p => !isBoardPart(p.type) && !PASSIVE_NET.has(p.type))) continue
+    let up = false, down = false
+    for (const q of n.pins) {
+      const p = byId.get(q.part)
+      if (p?.type !== 'resistor' || Number(p.props?.ohms ?? 330) > 2_000_000) continue
+      const o = netOf(nets, { part: p.id, pin: q.pin === '1' ? '2' : '1' })
+      if (o?.vcc && !o.gnd) up = true
+      else if (o?.gnd && !o.vcc) down = true
+    }
+    if (up !== down) for (const g of n.gpios) out.set(g, up ? 1 : 0)
+  }
+  return out
 }
 
 /** I2C regfile: địa chỉ slave theo loại part (dntu.regfile:<addr>). */
@@ -523,18 +614,21 @@ const bcd = (v: number) => Math.floor(v / 10) * 16 + (v % 10)
 /** I2C regfile: props → các cặp [reg, byte] đẩy bằng `i2cset` (giá trị cảm biến hiện tại). */
 export const I2C_FEEDS: Record<string, (p: Record<string, unknown>) => Regs> = {
   bh1750: p => { const lx = Math.round(num(p.lux, 500) / 1.2); return [...u16be(0x10, lx), ...u16be(0x00, lx)] },
-  tsl2561: p => { const lx = Math.round(num(p.lux, 500) * 1.4); return [...u16le(0x8c, lx), ...u16le(0x8e, Math.round(lx * 0.4)), [0x8a, 3]] },
+  // đếm gốc ở 402ms/1× (≈ lux/0.382 với CH1 = 0.2·CH0, theo công thức datasheet gói T/FN/CL) — slave co giãn theo TIMING
+  tsl2561: p => { const c0 = Math.min(65535, Math.round(num(p.lux, 500) / 0.382)), c1 = Math.round(c0 * 0.2); return [[0x0c, c0 >> 8], [0x0d, c0 & 0xff], [0x0e, c1 >> 8], [0x0f, c1 & 0xff]] },
   sht31: p => {
     const tr = Math.round((num(p.temp, 25) + 45) * 65535 / 175), hr = Math.round(num(p.hum, 60) * 65535 / 100)
     return [[0x2c, tr >> 8], [0x2d, tr & 0xff], [0x2e, 0], [0x2f, hr >> 8], [0x30, hr & 0xff], [0x31, 0], [0x00, tr >> 8], [0x01, tr & 0xff], [0x02, hr >> 8], [0x03, hr & 0xff]]
   },
   hdc1080: p => [...u16be(0x00, Math.round((num(p.temp, 25) + 40) / 165 * 65536)), ...u16be(0x02, Math.round(num(p.hum, 60) * 655.36))],
-  aht20: p => { const hr = Math.round(num(p.hum, 60) * 10485.76), tr = Math.round((num(p.temp, 25) + 50) * 10485.76); return [[0x71, 0x18], ...u24be(0x00, hr), ...u24be(0x03, tr)] },
-  bmp280: p => [[0xd0, 0x58], ...u24be(0xf7, Math.round(num(p.press, 1013) * 128 * 5)), ...u24be(0xfa, Math.round((num(p.temp, 25) + 40) * 512 * 4))],
-  bmp180: p => [[0xf4, 0x34], ...u16be(0xf6, Math.round((num(p.temp, 25) + 40) * 1600)), [0xd0, 0x55]],
+  aht20: p => { const hr = Math.round(num(p.hum, 60) * 10485.76), tr = Math.round((num(p.temp, 25) + 50) * 5242.88); return [[0x71, 0x18], ...u24be(0x00, hr), ...u24be(0x03, tr)] },
+  bmp280: p => bmp280Regs(num(p.temp, 25), num(p.press, 1013)),
+  // BMP180: hiệu chuẩn 0xAA..0xBF + giá trị thật ở thanh ghi ảo 0x00..0x04 (nhiệt ×10+1000, áp suất Pa) — slave tính UT/UP khi nhận lệnh đo
+  bmp180: p => [...bmp180CalRegs(), ...u16be(0x00, Math.round(num(p.temp, 25) * 10) + 1000), ...u24be(0x02, Math.round(num(p.press, 1013) * 100))],
   ds3231: p => { const d = new Date(); return [[0x00, bcd(d.getSeconds())], [0x01, bcd(d.getMinutes())], [0x02, bcd(d.getHours())], [0x03, bcd(d.getDay() + 1)], [0x04, bcd(d.getDate())], [0x05, bcd(d.getMonth() + 1)], [0x06, bcd(d.getFullYear() % 100)], ...u16be(0x11, Math.round(num(p.temp, 25) * 4) << 6)] },
   pcf8563: () => { const d = new Date(); return [[0x02, bcd(d.getSeconds())], [0x03, bcd(d.getMinutes())], [0x04, bcd(d.getHours())], [0x05, bcd(d.getDate())], [0x06, d.getDay()], [0x07, bcd(d.getMonth() + 1)], [0x08, bcd(d.getFullYear() % 100)]] },
-  ads1115: p => u16be(0x00, Math.round((num(p.a0, 1650) / 3300) * 32767) & 0x7fff),
+  // mV đầu vào A0..A3 ở thanh ghi ảo 0x10..0x17; slave tự đổi sang mã ADC theo gain/kênh trong thanh ghi cấu hình
+  ads1115: p => [...u16be(0x10, Math.round(num(p.a0, 1650))), ...u16be(0x12, Math.round(num(p.a1, 0))), ...u16be(0x14, Math.round(num(p.a2, 0))), ...u16be(0x16, Math.round(num(p.a3, 0)))],
   adxl345: p => { const g = (k: string, d: number) => Math.round(num(p[k], d) * 2.56) & 0xffff; return [...u16le(0x32, g('ax', 0)), ...u16le(0x34, g('ay', 0)), ...u16le(0x36, g('az', 100))] },
   lsm6ds3: p => { const a = (k: string, d: number) => Math.round(num(p[k], d) * 163.84) & 0xffff; return [...u16le(0x28, a('ax', 0)), ...u16le(0x2a, a('ay', 0)), ...u16le(0x2c, a('az', 100)), ...u16le(0x22, a('gx', 0)), ...u16le(0x24, a('gy', 0)), ...u16le(0x26, a('gz', 0))] },
   hmc5883: p => { const f = (k: string) => Math.round(num(p[k], 0) * 109) & 0xffff; return [...u16be(0x03, f('mx')), ...u16be(0x05, f('mz')), ...u16be(0x07, f('my')), [0x09, 1]] },
@@ -572,6 +666,15 @@ export interface Net {
   gpios: number[]           // chân GPIO của board trong net
   gnd: boolean
   vcc: boolean
+  /** nhóm lỗ breadboard thuộc net này (`<bbId>#S12L`, `<bbId>#RA`) */
+  groups?: string[]
+}
+
+/** Chân thuộc nguồn điện thật (không phải tải): pin/khay pin/pin mặt trời; mạch hạ áp chỉ tính ngõ ra. */
+const SOURCE_PINS: Record<string, readonly string[] | 'all'> = { bat9v: 'all', 'holder-aa': 'all', solar: 'all', buck2596: ['OUTP', 'OUTM'] }
+export function isSourcePin(type: string, pinId: string): boolean {
+  const s = SOURCE_PINS[type]
+  return s === 'all' || (!!s && s.includes(pinId))
 }
 
 export function buildNets(doc: CircuitDoc): Map<string, Net> {
@@ -586,33 +689,69 @@ export function buildNets(doc: CircuitDoc): Map<string, Net> {
   const union = (a: string, b: string) => parent.set(find(a), find(b))
   const key = (p: CircuitPin) => `${p.part}:${p.pin}`
 
-  for (const part of doc.parts)
-    for (const pin of partDef(part).pins) {
-      const k = key({ part: part.id, pin: pin.id })
-      if (!parent.has(k)) parent.set(k, k)
-    }
+  const reg = (k: string) => { if (!parent.has(k)) parent.set(k, k) }
+  const bbIds = new Set(doc.parts.filter(p => p.type === 'breadboard').map(p => p.id))
+  const groups = new Set<string>()
+  const holeRefs = new Map<string, CircuitPin>()
+  /** Lỗ breadboard → nút nhóm (nửa hàng / đường nguồn) để mọi lỗ cùng nhóm thông nhau. */
+  const joinHole = (ref: CircuitPin) => {
+    const g = bbGroup(ref.pin)
+    if (!g) return
+    const gk = `${ref.part}#${g}`
+    reg(gk); groups.add(gk)
+    union(key(ref), gk)
+  }
+
+  for (const part of doc.parts) {
+    if (part.type === 'breadboard') continue
+    for (const pin of partDef(part).pins) reg(key({ part: part.id, pin: pin.id }))
+  }
   for (const w of doc.wires) {
     const ka = key(w.a), kb = key(w.b)
-    if (!parent.has(ka)) parent.set(ka, ka)
-    if (!parent.has(kb)) parent.set(kb, kb)
+    reg(ka); reg(kb)
     union(ka, kb)
+    for (const r of [w.a, w.b]) if (bbIds.has(r.part)) { holeRefs.set(key(r), r); joinHole(r) }
+  }
+  // chân linh kiện cắm vào lỗ breadboard (khoảng cách ≤ 4.8) → nối vào nhóm của lỗ
+  if (bbIds.size) {
+    for (const part of doc.parts) {
+      if (part.type === 'breadboard') continue
+      for (const pin of partDef(part).pins) {
+        for (const bb of doc.parts) {
+          if (bb.type !== 'breadboard') continue
+          const h = bbHoleAt(part.x + pin.dx - bb.x, part.y + pin.dy - bb.y, 4.8)
+          if (!h) continue
+          const gk = `${bb.id}#${bbGroup(h.id)}`
+          reg(gk); groups.add(gk)
+          union(key({ part: part.id, pin: pin.id }), gk)
+          break
+        }
+      }
+    }
   }
 
   const nets = new Map<string, Net>()
   const ensure = (k: string) => {
     const root = find(k)
-    if (!nets.has(root)) nets.set(root, { key: root, pins: [], gpios: [], gnd: false, vcc: false })
+    if (!nets.has(root)) nets.set(root, { key: root, pins: [], gpios: [], gnd: false, vcc: false, groups: [] })
     return nets.get(root)!
   }
+  for (const gk of groups) ensure(gk).groups!.push(gk)
+  for (const ref of holeRefs.values()) ensure(key(ref)).pins.push(ref)
   for (const part of doc.parts) {
+    if (part.type === 'breadboard') continue
     const board = isBoardPart(part.type)
     for (const pin of partDef(part).pins) {
       const ref = { part: part.id, pin: pin.id }
       const net = ensure(key(ref))
       net.pins.push(ref)
       if (pin.gpio != null) net.gpios.push(pin.gpio)
-      if (pin.role === 'gnd') net.gnd = true
-      if (pin.role === 'pwr') net.vcc = true
+      // vai trò gnd/pwr của chân TẢI (cảm biến, bơm, quạt…) chỉ là nhãn — chỉ chân của nguồn thật
+      // (board, pin, khay pin, pin mặt trời, ngõ ra mạch hạ áp) mới cố định net về GND/VCC
+      if (board || isSourcePin(part.type, pin.id)) {
+        if (pin.role === 'gnd') net.gnd = true
+        if (pin.role === 'pwr') net.vcc = true
+      }
       if (!board && part.type !== 'esp32-devkit') continue
     }
   }
@@ -637,6 +776,11 @@ export function adcChannelOf(gpio: number): { unit: number; ch: number } | null 
 export function netOf(nets: Map<string, Net>, ref: CircuitPin): Net | undefined {
   const k = `${ref.part}:${ref.pin}`
   for (const n of nets.values()) if (n.pins.some(p => `${p.part}:${p.pin}` === k)) return n
+  const g = bbGroup(ref.pin)
+  if (g) {
+    const gk = `${ref.part}#${g}`
+    for (const n of nets.values()) if (n.groups?.includes(gk)) return n
+  }
   return undefined
 }
 

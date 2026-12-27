@@ -17,3 +17,4 @@ iot/out/
 iot/test/*out/
 iot/bridge/wwwroot/nul
 iot/qemu-src/tree/repo/
+frontend/.tmp/

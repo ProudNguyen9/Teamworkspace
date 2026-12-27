@@ -60,7 +60,7 @@ const SPI_PARTS: Record<string, { dev: string; mosi: string; cs: string; irq?: s
 
 const DEV_KIND: Record<string, DevTarget['kind']> = {
   'dntu.ssd1306': 'disp', 'dntu.pcflcd': 'lcd', 'dntu.max7219': 'mtx', 'dntu.rc522': 'rfid',
-  'dntu.pcd8544': 'pcd', 'dntu.st7735': 'tft', 'dntu.epd29': 'epd',
+  'dntu.pcd8544': 'pcd', 'dntu.st7735': 'tft', 'dntu.ili9341': 'tft', 'dntu.epd29': 'epd',
 }
 
 /** Bus I2C theo chân SDA: SDA→GPIO21 + SCL→GPIO22 = bus0 (Wire mặc định);
@@ -87,6 +87,7 @@ export function buildSimSpec(doc: CircuitDoc, nets: Map<string, Net>): SimSpecOu
   const gpsParts: SimSpecOut['gpsParts'] = []
   const btParts: SimSpecOut['btParts'] = []
   const warnings: string[] = []
+  const i2cSeen = new Set<string>()
   let devinIdx = 0
   let wsIdx = 0, tmIdx = 0, hxIdx = 0
 
@@ -100,6 +101,9 @@ export function buildSimSpec(doc: CircuitDoc, nets: Map<string, Net>): SimSpecOu
         continue
       }
       const bus = i2cBusOf(nets, p.id, 'SDA')
+      const addrKey = `${bus}:${i2cDef.addr(p.props)}`
+      if (i2cSeen.has(addrKey)) warnings.push(`${partDef(p).name} (${p.id}) trùng địa chỉ I2C 0x${i2cDef.addr(p.props).toString(16)} với thiết bị khác trên cùng bus — ngoài đời sẽ xung đột.`)
+      i2cSeen.add(addrKey)
       const idx = i2c[bus].length
       i2c[bus].push(`${i2cDef.dev}:${i2cDef.addr(p.props)}`)
       const kind = DEV_KIND[i2cDef.dev]

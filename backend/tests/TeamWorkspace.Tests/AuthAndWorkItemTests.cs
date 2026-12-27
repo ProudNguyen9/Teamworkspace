@@ -9,6 +9,13 @@ namespace TeamWorkspace.Tests;
 public sealed class AuthTests(ApiFactory factory) : ApiTestBase(factory)
 {
     [Fact]
+    public async Task OpenApi_document_can_be_generated_for_the_frontend()
+    {
+        var document = await Client.GetFromJsonAsync<JsonElement>("/openapi/v1.json");
+        Assert.True(document.GetProperty("paths").TryGetProperty("/api/v1/workspaces/{slug}/items", out _));
+    }
+
+    [Fact]
     public async Task Health_returns_ok()
     {
         var res = await Client.GetAsync("/health");
@@ -109,6 +116,31 @@ public sealed class WorkItemFlowTests(ApiFactory factory) : ApiTestBase(factory)
         Assert.True(res.StatusCode is HttpStatusCode.BadRequest or (HttpStatusCode)422, "status: " + res.StatusCode);
         var json = await res.Content.ReadFromJsonAsync<JsonElement>();
         Assert.True(json.TryGetProperty("error", out _) || json.TryGetProperty("errors", out _) || json.TryGetProperty("message", out _));
+    }
+
+    [Fact]
+    public async Task Validation_messages_are_readable_vietnamese()
+    {
+        var c = Authed(await LoginAsync());
+        var (slug, pid) = await CreateWorkspaceProject(c, "msg");
+        var res = await c.PostAsJsonAsync($"/api/v1/workspaces/{slug}/projects/{pid}/items", new { title = "" });
+        var json = await res.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("Tiêu đề là bắt buộc.", json.GetProperty("errors").GetProperty("title")[0].GetString());
+    }
+
+    [Fact]
+    public async Task Workspace_name_can_be_reused_after_deletion()
+    {
+        var c = Authed(await LoginAsync());
+        var name = "Không gian của " + Guid.NewGuid().ToString("N")[..6];
+        var first = await (await c.PostAsJsonAsync("/api/v1/workspaces", new { name })).Content.ReadFromJsonAsync<JsonElement>();
+        var firstSlug = first.GetProperty("slug").GetString();
+        Assert.Equal(HttpStatusCode.NoContent, (await c.DeleteAsync($"/api/v1/workspaces/{firstSlug}")).StatusCode);
+
+        var again = await c.PostAsJsonAsync("/api/v1/workspaces", new { name });
+        Assert.Equal(HttpStatusCode.Created, again.StatusCode);
+        var second = await again.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(firstSlug + "-2", second.GetProperty("slug").GetString());
     }
 
     [Fact]

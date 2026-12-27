@@ -15,14 +15,14 @@ public sealed class ApiException(int status, string code, string message, IDicti
 
     public static ApiException BadRequest(string message, string? field = null) =>
         new(400, "bad_request", message, field is null ? null : new Dictionary<string, string[]> { [field] = [message] });
-    public static ApiException Unauthorized(string message = "Báº¡n cáº§n ÄÄng nháº­p.") => new(401, "unauthorized", message);
-    public static ApiException Forbidden(string message = "Báº¡n khÃ´ng cÃ³ quyá»n thá»±c hiá»n thao tÃ¡c nÃ y.") => new(403, "forbidden", message);
-    public static ApiException NotFound(string message = "KhÃ´ng tÃ¬m tháº¥y dá»¯ liá»u.") => new(404, "not_found", message);
+    public static ApiException Unauthorized(string message = "Bạn cần đăng nhập.") => new(401, "unauthorized", message);
+    public static ApiException Forbidden(string message = "Bạn không có quyền thực hiện thao tác này.") => new(403, "forbidden", message);
+    public static ApiException NotFound(string message = "Không tìm thấy dữ liệu.") => new(404, "not_found", message);
     public static ApiException Conflict(string message, string? field = null) =>
         new(409, "conflict", message, field is null ? null : new Dictionary<string, string[]> { [field] = [message] });
 }
 
-/// <summary>Gom lá»i theo tá»«ng trÆ°á»ng rá»i nÃ©m má»t láº§n (HTTP 422).</summary>
+/// <summary>Gom lỗi theo từng trường rồi ném một lần (HTTP 422).</summary>
 public sealed class Validation
 {
     private readonly Dictionary<string, List<string>> _errors = [];
@@ -37,20 +37,20 @@ public sealed class Validation
     public Validation Required(string? value, string field, string label, int max = 0, int min = 0)
     {
         var v = value?.Trim();
-        if (string.IsNullOrEmpty(v)) return Add(field, $"{label} lÃ  báº¯t buá»c.");
-        if (min > 0 && v.Length < min) Add(field, $"{label} tá»i thiá»u {min} kÃ½ tá»±.");
-        if (max > 0 && v.Length > max) Add(field, $"{label} tá»i Äa {max} kÃ½ tá»±.");
+        if (string.IsNullOrEmpty(v)) return Add(field, $"{label} là bắt buộc.");
+        if (min > 0 && v.Length < min) Add(field, $"{label} tối thiểu {min} ký tự.");
+        if (max > 0 && v.Length > max) Add(field, $"{label} tối đa {max} ký tự.");
         return this;
     }
 
     public Validation MaxLength(string? value, string field, string label, int max) =>
-        value is not null && value.Length > max ? Add(field, $"{label} tá»i Äa {max} kÃ½ tá»±.") : this;
+        value is not null && value.Length > max ? Add(field, $"{label} tối đa {max} ký tự.") : this;
 
     public Validation Email(string? value, string field = "email")
     {
-        if (string.IsNullOrWhiteSpace(value)) return Add(field, "Email lÃ  báº¯t buá»c.");
-        try { var a = new MailAddress(value.Trim()); if (a.Address != value.Trim() || !value.Contains('.')) Add(field, "Email khÃ´ng há»£p lá»."); }
-        catch { Add(field, "Email khÃ´ng há»£p lá»."); }
+        if (string.IsNullOrWhiteSpace(value)) return Add(field, "Email là bắt buộc.");
+        try { var a = new MailAddress(value.Trim()); if (a.Address != value.Trim() || !value.Contains('.')) Add(field, "Email không hợp lệ."); }
+        catch { Add(field, "Email không hợp lệ."); }
         return this;
     }
 
@@ -84,18 +84,18 @@ public static class ErrorHandling
         catch (DbUpdateConcurrencyException) when (!ctx.Response.HasStarted)
         {
             ctx.Response.StatusCode = 409;
-            await ctx.Response.WriteAsJsonAsync(new { code = "conflict", message = "Dá»¯ liá»u vá»«a ÄÆ°á»£c ngÆ°á»i khÃ¡c cáº­p nháº­t. Vui lÃ²ng táº£i láº¡i." });
+            await ctx.Response.WriteAsJsonAsync(new { code = "conflict", message = "Dữ liệu vừa được người khác cập nhật. Vui lòng tải lại." });
         }
         catch (BadHttpRequestException ex) when (!ctx.Response.HasStarted)
         {
             ctx.Response.StatusCode = 400;
-            await ctx.Response.WriteAsJsonAsync(new { code = "bad_request", message = "Dá»¯ liá»u gá»­i lÃªn khÃ´ng há»£p lá».", detail = ex.Message });
+            await ctx.Response.WriteAsJsonAsync(new { code = "bad_request", message = "Dữ liệu gửi lên không hợp lệ.", detail = ex.Message });
         }
         catch (Exception ex) when (!ctx.Response.HasStarted)
         {
             ctx.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Api").LogError(ex, "Unhandled error {Path}", ctx.Request.Path);
             ctx.Response.StatusCode = 500;
-            await ctx.Response.WriteAsJsonAsync(new { code = "server_error", message = "ÄÃ£ cÃ³ lá»i há» thá»ng. Vui lÃ²ng thá»­ láº¡i sau." });
+            await ctx.Response.WriteAsJsonAsync(new { code = "server_error", message = "Đã có lỗi hệ thống. Vui lòng thử lại sau." });
         }
     });
 }

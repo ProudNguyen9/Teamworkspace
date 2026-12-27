@@ -8,6 +8,8 @@ export interface WokwiCtx {
   running: boolean
   /** mức logic của net mà chân này nối vào (0|1|null) */
   lvl: (pinId: string) => number | null
+  /** chân đã được nối dây tới linh kiện khác chưa */
+  wired?: (pinId: string) => boolean
   /** PWM đo được trên net của chân */
   pwm: (pinId: string) => { freq: number; duty: number } | null
   /** gpio của board mà chân này nối vào */
@@ -46,13 +48,29 @@ const pwmLvl = (c: WokwiCtx, pinId: string) => {
 /** Điểm sáng LED theo dòng thật (elec) — giống renderLed cũ. */
 function ledLit(c: WokwiCtx) {
   const st = c.elec?.ledState?.get(`${c.part.id}:A`)
-  if (st) return { value: st !== 'off', brightness: st === 'dim' ? 0.35 : 1, burn: st === 'burn' }
+  if (st) {
+    // độ sáng liên tục theo dòng thật: ~10 mA = sáng đầy, 1 mA ≈ 12% (mắt thấy rõ ở ~1 mA)
+    const i = c.elec?.elemI?.get(`${c.part.id}:A`) ?? 0
+    return { value: st !== 'off', brightness: Math.min(1, Math.max(0.12, i / 10)), burn: st === 'burn' }
+  }
   return { value: on(c, 'A') && c.lvl('K') === 0, brightness: 1, burn: false }
 }
-/** Giá trị quạt chữ số 7 đoạn: bit 0..6 = A..G, bit 7 = DP. */
-function segValues(c: WokwiCtx, ids: string[]): number[] {
-  const v = ids.map(id => (on(c, id) ? 1 : 0))
-  return v
+/** Chân chung phải được nối và nằm ở mức đúng (cathode chung: thấp, anode chung: cao) thì đoạn mới có dòng. */
+function commonOk(c: WokwiCtx, pinId: string, anode: boolean): boolean {
+  if (c.wired && !c.wired(pinId)) return false
+  const l = c.lvl(pinId)
+  return anode ? l !== 0 : l !== 1
+}
+/** Đoạn sáng: cathode chung → đoạn CAO & chân chung THẤP; anode chung → đoạn THẤP & chân chung CAO. */
+function segLit(c: WokwiCtx, seg: string, com: string): boolean {
+  const anode = c.part.props.common === 'anode'
+  if (!c.running || !commonOk(c, com, anode)) return false
+  const l = c.lvl(seg)
+  return anode ? l === 0 : l === 1
+}
+/** Giá trị một chữ số 7 đoạn: A..G (DP nếu có). */
+function segValues(c: WokwiCtx, ids: string[], com = 'COM'): number[] {
+  return ids.map(id => (segLit(c, id, com) ? 1 : 0))
 }
 /** NeoPixel dev ws: number[] màu 0xRRGGBB → {r,g,b} 0..1 */
 function wsRgb(v: number) {
@@ -163,7 +181,8 @@ export const WOKWI_MAP: Record<string, WokwiDef> = {
   },
   'rgb-led': {
     el: 'rgb-led', w: 42.13, h: 72.58, pins: { R: 'R', G: 'G', B: 'B', C: 'COM' },
-    attrs: c => ({ ledRed: pwmLvl(c, 'R'), ledGreen: pwmLvl(c, 'G'), ledBlue: pwmLvl(c, 'B') }),
+    // catot chung: chân C phải được nối và không ở mức cao thì các kênh mới có dòng
+    attrs: c => { const g = commonOk(c, 'C', false) ? 1 : 0; return { ledRed: pwmLvl(c, 'R') * g, ledGreen: pwmLvl(c, 'G') * g, ledBlue: pwmLvl(c, 'B') * g } },
   },
   seg7: {
     el: '7segment', w: 47.42, h: 83.14,
@@ -174,11 +193,11 @@ export const WOKWI_MAP: Record<string, WokwiDef> = {
     el: '7segment', w: 189.72, h: 83.14,
     pins: { A: 'A', B: 'B', C: 'C', D: 'D', E: 'E', F: 'F', G: 'G', DP: 'DP', D1: 'DIG1', D2: 'DIG2', D3: 'DIG3', D4: 'DIG4' },
     attrs: c => {
-      // multiplex: segment bit chỉ sáng trên digit đang được chọn
+      // multiplex: đoạn chỉ sáng trên chữ số đang được chọn — cathode chung chọn bằng mức THẤP, anode chung bằng mức CAO
       const segs = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'DP']
       const v: number[] = []
       for (let d = 0; d < 4; d++)
-        for (const s of segs) v.push(on(c, s) && on(c, `D${d + 1}`) ? 1 : 0)
+        for (const s of segs) v.push(segLit(c, s, `D${d + 1}`) ? 1 : 0)
       return { digits: 4, values: v }
     },
   },
@@ -201,7 +220,14 @@ export const WOKWI_MAP: Record<string, WokwiDef> = {
       ...Array.from({ length: 10 }, (_, i) => [`A${i + 1}`, `A${i + 1}`] as const),
       ...Array.from({ length: 10 }, (_, i) => [`K${i + 1}`, `C${i + 1}`] as const),
     ]),
-    attrs: c => ({ values: Array.from({ length: 10 }, (_, i) => (on(c, `A${i + 1}`) ? 1 : 0)) }),
+    // cần cả anode cao và catot thấp; có kết quả giải mạch thì dùng dòng thật (LED sáng khi có dòng)
+    attrs: c => ({
+      values: Array.from({ length: 10 }, (_, i) => {
+        const st = c.elec?.ledState?.get(`${c.part.id}:${i + 1}`)
+        if (st) return c.running && st !== 'off' ? Math.min(1, Math.max(0.15, (c.elec?.elemI?.get(`${c.part.id}:${i + 1}`) ?? 0) / 10)) : 0
+        return on(c, `A${i + 1}`) && (!c.wired || c.wired(`K${i + 1}`)) && c.lvl(`K${i + 1}`) !== 1 ? 1 : 0
+      }),
+    }),
   },
   'led-ring': {
     el: 'led-ring', w: 141.59, h: 152.94,
@@ -359,9 +385,6 @@ export const WOKWI_MAP: Record<string, WokwiDef> = {
   rtc: {
     el: 'ds1307', w: 97.5, h: 83.94, pins: { VCC: '5V', GND: 'GND', SCL: 'SCL', SDA: 'SDA' },
   },
-  ds3231: {
-    el: 'ds1307', w: 97.5, h: 83.94, pins: { VCC: '5V', GND: 'GND', SCL: 'SCL', SDA: 'SDA' },
-  },
   hx711: {
     el: 'hx711', w: 219.2, h: 162.52,
     pins: { VCC: 'VCC', DT: 'DT', SCK: 'SCK', GND: 'GND' },
@@ -378,7 +401,7 @@ export const WOKWI_MAP: Record<string, WokwiDef> = {
       let angle = on(c, 'SIG') ? 40 : c.lvl('SIG') === 0 ? -40 : 0
       if (pw && pw.freq >= 40 && pw.freq <= 400) {
         const us = pw.duty * (1_000_000 / pw.freq)
-        angle = Math.max(-90, Math.min(90, ((us - 500) / 2000) * 180 - 90))
+        angle = Math.max(-90, Math.min(90, ((us - 544) / 1856) * 180 - 90))
       }
       return { angle }
     },
@@ -390,7 +413,7 @@ export const WOKWI_MAP: Record<string, WokwiDef> = {
       let angle = on(c, 'SIG') ? 40 : c.lvl('SIG') === 0 ? -40 : 0
       if (pw && pw.freq >= 40 && pw.freq <= 400) {
         const us = pw.duty * (1_000_000 / pw.freq)
-        angle = Math.max(-90, Math.min(90, ((us - 500) / 2000) * 180 - 90))
+        angle = Math.max(-90, Math.min(90, ((us - 544) / 1856) * 180 - 90))
       }
       return { angle, horn: 'double' }
     },

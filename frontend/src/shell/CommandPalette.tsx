@@ -6,6 +6,7 @@ import {
   Activity, Archive, BarChart3, Bell, Building2, FilePlus2, FileText, FolderPlus, Home, Inbox, PencilLine, Search, Settings, SquarePlus, StickyNote, Users,
 } from 'lucide-react'
 import { useWorkspace } from '../stores/workspace'
+import { openProjectCreate } from '../stores/projectCreate'
 import { useAbility } from '../lib/ability'
 import { cx } from '../lib/utils'
 import { OwlMark } from '../pages/auth/AuthLayout'
@@ -51,7 +52,7 @@ export function CommandPalette({ open, onClose, onCreateWorkspace, onCreateItem 
     const C = 'Tạo mới', N = 'Đi tới', P = 'Project', W = 'Workspace'
     const list: Entry[] = []
     if (ability.can('create', 'Item')) list.push({ id: 'new-item', group: C, icon: <SquarePlus size={15} />, label: 'Tạo công việc', run: onCreateItem })
-    if (ability.can('create', 'Project')) list.push({ id: 'new-project', group: C, icon: <FolderPlus size={15} />, label: 'Tạo project', run: go('/projects/new') })
+    if (ability.can('create', 'Project')) list.push({ id: 'new-project', group: C, icon: <FolderPlus size={15} />, label: 'Tạo project', run: openProjectCreate })
     list.push({ id: 'new-ws', group: C, icon: <FilePlus2 size={15} />, label: 'Tạo workspace', run: onCreateWorkspace })
     list.push(
       { id: 'go-home', group: N, icon: <Home size={15} />, label: 'Trang chủ', run: go('') },

@@ -44,8 +44,13 @@ SOC_ARGS=""
 [ -n "$SPIDEV" ]  && SOC_ARGS="$SOC_ARGS -global driver=xtensa.esp32,property=spidev,value=$SPIDEV"
 [ -n "$DEVIN" ]   && SOC_ARGS="$SOC_ARGS -global driver=xtensa.esp32,property=devin,value=$DEVIN"
 
+# Prefer wall time for interactive labs. Instruction counting can take a minute
+# to boot on Docker Desktop. Keep the original clock for timing experiments.
+CLOCK_ARGS=""
+[ "${IOT_ICOUNT:-0}" = "1" ] && CLOCK_ARGS="-icount shift=2,sleep=on"
+
 exec qemu-system-xtensa -nographic -machine esp32 \
-  -icount shift=2,sleep=on \
+  $CLOCK_ARGS \
   -drive file="$FLASH",if=mtd,format=raw \
   -global driver=esp32.gpio,property=strap_mode,value=0x12 \
   -serial "tcp:0.0.0.0:${SERPORT},server=on,wait=off" \

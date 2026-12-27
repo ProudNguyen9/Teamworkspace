@@ -17,6 +17,17 @@ public sealed partial class IotLabModule : IModule
     {
         services.AddSingleton<DockerCli>();
         services.AddSingleton<SimManager>();
+        services.AddSingleton<BlynkBridge>();
+        // Blynk yêu cầu token trong query string: không ghi URL vào log, không tự chuyển hướng.
+        services.AddHttpClient(BlynkDevice.ClientName, c =>
+        {
+            c.Timeout = TimeSpan.FromSeconds(6);
+            c.MaxResponseContentBufferSize = 64 * 1024;
+        }).RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            UseCookies = false,
+        });
         services.AddHostedService<SimReaper>();
     }
 
