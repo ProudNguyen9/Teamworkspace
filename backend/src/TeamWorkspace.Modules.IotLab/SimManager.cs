@@ -260,8 +260,8 @@ public sealed partial class SimManager(DockerCli docker, IHubContext<IotSimHub> 
                 s.HttpPort = httpPort;
 
             // QEMU mất ~1s để mở socket — thử kết nối lặp
-            var pinTcp = await ConnectRetryAsync(pinPort, ct) ?? throw ApiException.BadRequest("Không kết nối được cổng pin."); s.PinTcp = pinTcp;
-            var serTcp = await ConnectRetryAsync(serPort, ct) ?? throw ApiException.BadRequest("Không kết nối được cổng serial."); s.SerialTcp = serTcp;
+            var pinTcp = await SimSocket.ConnectReadyAsync(pinPort, ct); s.PinTcp = pinTcp;
+            var serTcp = await SimSocket.ConnectReadyAsync(serPort, ct); s.SerialTcp = serTcp;
             s.PinWriter = new StreamWriter(pinTcp.GetStream(), Encoding.ASCII) { AutoFlush = true, NewLine = "\n" };
             s.SerialWriter = new StreamWriter(serTcp.GetStream(), Encoding.ASCII) { AutoFlush = true };
             // MQTT broker chạy trong container (mosquitto, cổng 1883 -> publish ngẫu nhiên)
@@ -320,21 +320,6 @@ public sealed partial class SimManager(DockerCli docker, IHubContext<IotSimHub> 
                 try { Directory.Delete(d, true); } catch { }
         }
         catch { }
-    }
-
-    private async Task<TcpClient?> ConnectRetryAsync(int port, CancellationToken ct)
-    {
-        for (var i = 0; i < 30; i++)
-        {
-            try
-            {
-                var t = new TcpClient { NoDelay = true };
-                await t.ConnectAsync("127.0.0.1", port, ct);
-                return t;
-            }
-            catch { await Task.Delay(500, ct); }
-        }
-        throw ApiException.BadRequest($"Không kết nối được QEMU qua cổng {port}.");
     }
 
     private async Task PumpPinsAsync(SimSession s)
