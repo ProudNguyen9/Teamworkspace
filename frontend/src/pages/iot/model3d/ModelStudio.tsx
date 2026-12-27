@@ -13,6 +13,7 @@ import { Inspector, nameOf } from './Inspector'
 import type { Cut, CutAxis } from './Section'
 import { spanOf } from './walk'
 import { WalkCtl } from './walkCtl'
+import { HubBoard } from './HubBoard'
 import { LinkPanel, WalkHud } from './WalkHud'
 import { mid, touching } from './modelOps'
 import { cloneItems, emptyModel, MAX_ITEMS, normalizeModel, restOn, round, snap, supportHeight, unionAabb, yawItems, type ModelDoc, type ModelItem, type V3 } from './modelDoc'
@@ -82,7 +83,7 @@ export function ModelStudio(p: StudioProps) {
   useEffect(() => { if (operate) onSel([]) }, [operate]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- mặt cắt và đi bộ trong nhà ----
-  const [cut, setCut] = useState<Cut | null>(null), [walk, setWalk] = useState<WalkCtl | null>(null), [link, setLink] = useState<{ part: string; board: string } | null>(null)
+  const [cut, setCut] = useState<Cut | null>(null), [walk, setWalk] = useState<WalkCtl | null>(null), [link, setLink] = useState<{ part: string; board: string } | null>(null), [bench, setBench] = useState(false)
   const span = spanOf(model.items), ax = { x: 0, y: 1, z: 2 } as const
   /** Cắt ngang tầm mắt của tầng trệt, cắt dọc qua gian phía trước. */
   function cutBy(axis: CutAxis) {
@@ -95,7 +96,7 @@ export function ModelStudio(p: StudioProps) {
     if (!operate) p.onOperate(true)
     setWalk(new WalkCtl(at)); setTimeout(() => box.current?.focus({ preventScroll: true }), 0)
   }
-  const leave = useCallback(() => { setWalk(null); setLink(null) }, [])
+  const leave = useCallback(() => { setWalk(null); setLink(null); setBench(false) }, [])
   const lockMouse = () => { const el = box.current?.querySelector('canvas'); try { void Promise.resolve(el?.requestPointerLock()).catch(() => toast.err('Trình duyệt không cho khoá chuột ở đây. Bạn vẫn kéo chuột để nhìn quanh được.')) } catch { toast.err('Trình duyệt không cho khoá chuột ở đây.') } }
   const lockRef = useRef(lockMouse); lockRef.current = lockMouse
   useEffect(() => { if (!operate) leave() }, [operate, leave])
@@ -103,7 +104,7 @@ export function ModelStudio(p: StudioProps) {
     const el = box.current
     if (!walk || !el) return
     const MOVE: Record<string, string> = { KeyW: 'f', ArrowUp: 'f', KeyS: 'b', ArrowDown: 'b', KeyA: 'l', KeyD: 'r', ArrowLeft: 'tl', ArrowRight: 'tr', ShiftLeft: 'run', ShiftRight: 'run' }
-    const ACT: Record<string, 'take' | 'wire' | 'spin' | 'cancel'> = { KeyE: 'take', KeyF: 'wire', KeyR: 'spin', KeyQ: 'cancel', Escape: 'cancel' }
+    const ACT: Record<string, 'take' | 'lift' | 'wire' | 'spin' | 'cancel'> = { KeyE: 'take', KeyG: 'lift', KeyF: 'wire', KeyR: 'spin', KeyQ: 'cancel', Escape: 'cancel' }
     const onDown = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement).closest('input, select, textarea, [role=dialog]')) return
       const m = MOVE[e.code], a = ACT[e.code]
@@ -128,6 +129,8 @@ export function ModelStudio(p: StudioProps) {
     if (document.pointerLockElement) document.exitPointerLock()
     walk?.keys.clear(); setLink({ part: board === A ? b : a, board: board.id })
   }
+  const onBoard = () => { if (document.pointerLockElement) document.exitPointerLock(); walk?.keys.clear(); setBench(true) }
+  const closeBench = () => { setBench(false); box.current?.focus({ preventScroll: true }) }
   const linked = link && { part: circuit.parts.find(q => q.id === link.part), board: circuit.parts.find(q => q.id === link.board) }
   const closeLink = () => { setLink(null); box.current?.focus({ preventScroll: true }) }
   const canGather = !readOnly && !operate && !hubOf(model) && circuit.parts.some(q => isBoardPart(q.type))
@@ -253,7 +256,7 @@ export function ModelStudio(p: StudioProps) {
           <Guard>
             <Canvas shadows={{ type: THREE.PCFShadowMap }} frameloop="demand" dpr={walk || readOnly ? [1, 1.25] : [1, 1.75]} camera={{ fov: 38, near: 0.5, far: 900, position: [40, 45, 65] }} gl={{ antialias: true, preserveDrawingBuffer: true }}
               onPointerMissed={() => { if (!operate) onSel([]) }}>
-              <Scene cut={cut} onEnter={cut ? enter : undefined} walk={walk ? { ctl: walk, onLink, say: t => toast.err(t), onExit: leave, nameOf: it => nameOf(it, circuit) } : null} lift={lift} model={model} circuit={circuit} env={p.env} world={world} operate={operate} readOnly={readOnly} dark={dark} sel={sel} onSel={onSel} onItems={items} showWires={wires} view={view}
+              <Scene cut={cut} onEnter={cut ? enter : undefined} walk={walk ? { ctl: walk, onLink, onBoard, say: t => toast.err(t), onExit: leave, nameOf: it => nameOf(it, circuit) } : null} lift={lift} model={model} circuit={circuit} env={p.env} world={world} operate={operate} readOnly={readOnly} dark={dark} sel={sel} onSel={onSel} onItems={items} showWires={wires} view={view}
                 dev={dev} onPress={(q, d, k) => p.onPress?.(q, d, k)} />
             </Canvas>
           </Guard>
@@ -262,6 +265,7 @@ export function ModelStudio(p: StudioProps) {
               action={!readOnly && p.onGallery ? <button type="button" className="btn btn-primary btn-sm pointer-events-auto" onClick={p.onGallery}><LayoutTemplate size={14} /> Xem thư viện mẫu</button> : undefined} /></div>
           </div>}
           {walk && <WalkHud narrow={narrow} ctl={walk} model={model} circuit={circuit} onExit={leave} onLock={lockMouse} />}
+          {walk && bench && <HubBoard circuit={circuit} env={p.env} onCircuit={readOnly ? undefined : p.onCircuit} onClose={closeBench} />}
           {linked?.part && linked.board && <LinkPanel circuit={circuit} model={model} part={linked.part} board={linked.board} onClose={closeLink}
             onSave={picks => { p.onCircuit?.(rewire(circuit, linked.part!, linked.board!, picks)); toast.ok('Đã đấu dây. Dây mới hiện cả ở khung Mạch.'); closeLink() }} />}
           {cut && !walk && <div className="absolute inset-x-2 top-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-app bg-surface/95 px-2 py-1 text-[11.5px] text-2">
