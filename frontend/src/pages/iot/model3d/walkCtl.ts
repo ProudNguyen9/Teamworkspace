@@ -1,17 +1,19 @@
 // Trạng thái điều khiển chung giữa khung 3D (người đi) và lớp nút bấm phủ trên màn hình.
 import type { V3 } from './modelDoc'
 
-export type WalkAct = 'take' | 'use' | 'wire' | 'spin' | 'cancel'
+export type WalkAct = 'take' | 'lift' | 'use' | 'wire' | 'spin' | 'cancel'
 export interface HudState {
   /** vật đang nhìn vào */
-  name: string; note: string; take: boolean; use: string; wire: boolean
+  name: string; note: string; take: boolean
+  /** mở được bảng mạch (hộp mạch, board) */
+  open: boolean; use: string; wire: boolean
   /** tên vật đang cầm; `fits` = chỗ đang ngắm đặt được */
   hold: string; fits: boolean
   /** tên thiết bị đang kéo dây dở */
   link: string
   locked: boolean
 }
-const BLANK: HudState = { name: '', note: '', take: false, use: '', wire: false, hold: '', fits: false, link: '', locked: false }
+const BLANK: HudState = { name: '', note: '', take: false, open: false, use: '', wire: false, hold: '', fits: false, link: '', locked: false }
 export class WalkCtl {
   keys = new Set<string>()
   yaw = 0; pitch = 0

@@ -1,7 +1,7 @@
 // Canvas mạch SVG: vẽ ESP32 + linh kiện + dây nối, tương tác nối dây/kéo/nhấn nút.
 import { analogCommand, loadPower, netLevelOf } from './partIO'
-import { useEffect, useMemo, useRef, useState, type PointerEvent, type MouseEvent, type ReactNode } from 'react'
-import { Minus, Plus, Scan } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type MouseEvent, type ReactNode } from 'react'
+import { Minus, Plus, Scan, Unplug, X } from 'lucide-react'
 import { cx } from '../../lib/utils'
 import {
   buildNets, boardGpioFor, netOf, newId, partDef, pinPos, WIRE_COLORS,
@@ -116,7 +116,9 @@ interface Props {
   probeA?: CircuitPin | null
   probeB?: CircuitPin | null
   onProbePin?: (ref: CircuitPin) => void
+  onEdges?: (f: (gpio: number, level: number) => void) => () => void  // nghe từng cạnh xung, không qua nhịp vẽ
   readOnly?: boolean                         // share view: không kéo/nối/xóa
+  wiring?: boolean                           // bảng mạch mở từ hộp trong nhà: vừa khung khi mở, chỉ đổi dây chứ không xoá linh kiện
 }
 
 const LED_COLORS: Record<string, { on: string; dim: string }> = {
@@ -126,7 +128,7 @@ const LED_COLORS: Record<string, { on: string; dim: string }> = {
   yellow: { on: '#f5a524', dim: '#713f12' },
 }
 
-export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, onKeypad, onIrRemote, onRfidTap, onPinCommand, elec, ic595, dev, pwm, devMap, probeMode, probeA, probeB, onProbePin, readOnly }: Props) {
+export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, onKeypad, onIrRemote, onRfidTap, onPinCommand, elec, ic595, dev, pwm, devMap, probeMode, probeA, probeB, onProbePin, onEdges, readOnly, wiring }: Props) {
   const svgRef = useRef<SVGSVGElement>(null)
   const [pending, setPending] = useState<CircuitPin | null>(null)
   const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null)
@@ -139,6 +141,12 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
   const ovLeave = (id: string) => { ovTimer.current = setTimeout(() => setOvShow(v => v === id ? null : v), 180) }
   const drag = useRef<{ id: string; ox: number; oy: number; moved: boolean } | null>(null)
   const wireDrag = useRef<{ id: string; idx: number } | null>(null)
+  /** Vừa nhấn vào dây: chỉ thành điểm gấp khi thật sự kéo đi, còn bấm thì là chọn dây. */
+  const wirePress = useRef<{ w: CircuitWire; at: { x: number; y: number }; cx: number; cy: number; a: { x: number; y: number }; b: { x: number; y: number } } | null>(null)
+  const [selWire, setSelWire] = useState<string | null>(null)
+  /** Đầu dây đang rút ra khỏi chân, theo con trỏ. */
+  const [plug, setPlug] = useState<{ id: string; end: 'a' | 'b' } | null>(null)
+  const fresh = useRef(false), boxRef = useRef<HTMLDivElement>(null)
   // khung nhìn kiểu Wokwi: cuộn chuột = zoom tại con trỏ, kéo nền / chuột giữa = di chuyển, nút +/−/vừa khung
   const [view, setView] = useState({ x: 0, y: 0, k: 1 })
   const viewRef = useRef(view)
@@ -211,13 +219,44 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     e.stopPropagation()
     if (probeMode) { onProbePin?.(ref); return }
     if (readOnly) return
-    setPending(ref)
+    // cảm ứng tự giữ con trỏ ở chân đầu: nhả ra để thả được vào chân khác
+    ;(e.target as Element).releasePointerCapture?.(e.pointerId)
+    setSelWire(null)
+    fresh.current = !pending
+    if (!pending) setPending(ref)
     setCursor(toSvg(e))
+  }
+  const samePin = (a: CircuitPin, b: CircuitPin) => a.part === b.part && a.pin === b.pin
+  const joined = (a: CircuitPin, b: CircuitPin, skip?: string) => doc.wires.some(w => w.id !== skip && ((samePin(w.a, a) && samePin(w.b, b)) || (samePin(w.a, b) && samePin(w.b, a))))
+  /** Chân gần con trỏ nhất, để thả đầu dây không cần trúng tuyệt đối. */
+  function nearPin(p: { x: number; y: number }): CircuitPin | null {
+    let best: CircuitPin | null = null, bd = Math.max(9, 16 / view.k)
+    for (const q of doc.parts) for (const pin of partDef(q).pins) {
+      const d = Math.hypot(q.x + pin.dx - p.x, q.y + pin.dy - p.y)
+      if (d < bd) { bd = d; best = { part: q.id, pin: pin.id } }
+    }
+    return best
+  }
+  function dropPlug(p: { x: number; y: number }) {
+    const w = plug && doc.wires.find(q => q.id === plug.id), to = nearPin(p)
+    setPlug(null); setCursor(null)
+    if (!w || !plug || !to || samePin(w[plug.end], to)) return
+    const other = w[plug.end === 'a' ? 'b' : 'a']
+    if (samePin(other, to) || joined(other, to, w.id)) return
+    onChange({ ...doc, wires: doc.wires.map(q => q.id === w.id ? { ...q, [plug.end]: to } : q) })
+  }
+  const unplug = () => { onChange({ ...doc, wires: doc.wires.filter(w => w.id !== selWire) }); setSelWire(null) }
+  function onKeys(e: KeyboardEvent) {
+    if ((e.target as HTMLElement).closest('input, select, textarea')) return
+    if (e.key === 'Escape' && (pending || plug || selWire)) { e.preventDefault(); e.stopPropagation(); setPending(null); setPlug(null); setCursor(null); setSelWire(null) }
+    else if ((e.key === 'Delete' || e.key === 'Backspace') && selWire && !readOnly) { e.preventDefault(); e.stopPropagation(); unplug() }
   }
   function onPinUp(e: PointerEvent, ref: CircuitPin) {
     e.stopPropagation()
     if (probeMode) return
-    if (pending && (pending.part !== ref.part || pending.pin !== ref.pin)) {
+    // bấm một cái rồi nhả tại chỗ: giữ đầu dây, chờ bấm chân thứ hai
+    if (pending && samePin(pending, ref) && fresh.current) { fresh.current = false; return }
+    if (pending && !samePin(pending, ref) && !joined(pending, ref)) {
       const used = new Set(doc.wires.map(w => w.color))
       const color = WIRE_COLORS.find(c => !used.has(c)) ?? WIRE_COLORS[doc.wires.length % WIRE_COLORS.length]
       onChange({ ...doc, wires: [...doc.wires, { id: newId('w'), a: pending, b: ref, color }] })
@@ -244,6 +283,15 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     const grab = 14 / view.k
     let idx = pts.findIndex(q => Math.hypot(q.x - p.x, q.y - p.y) < grab)
     if (idx < 0) {
+      wirePress.current = { w, at: p, cx: e.clientX, cy: e.clientY, a, b }
+      ;(e.currentTarget as Element).setPointerCapture?.(e.pointerId)
+      return
+    }
+    wireDrag.current = { id: w.id, idx }
+    ;(e.currentTarget as Element).setPointerCapture?.(e.pointerId)
+  }
+  function bendWire({ w, at: p, a, b }: NonNullable<typeof wirePress.current>) {
+      const pts = w.points ?? []
       // segment gần nhất trong chuỗi [a, ...pts, b] → chèn waypoint mới
       const chain = [a, ...pts, b]
       let best = 0, bestD = Infinity
@@ -251,12 +299,9 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
         const d = distToSeg(p, chain[s], chain[s + 1])
         if (d < bestD) { bestD = d; best = s }
       }
-      idx = best
-      const np = [...pts.slice(0, idx), { x: snap8(p.x), y: snap8(p.y) }, ...pts.slice(idx)]
+      const np = [...pts.slice(0, best), { x: snap8(p.x), y: snap8(p.y) }, ...pts.slice(best)]
       onChange({ ...doc, wires: doc.wires.map(q => q.id === w.id ? { ...q, points: np } : q) })
-    }
-    wireDrag.current = { id: w.id, idx }
-    ;(e.currentTarget as Element).setPointerCapture?.(e.pointerId)
+      wireDrag.current = { id: w.id, idx: best }
   }
   /** Nhấp đúp điểm gấp → xóa điểm (dây về đường thẳng hơn). */
   function onWirePointDbl(w: CircuitWire, idx: number) {
@@ -272,7 +317,9 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
       return
     }
     const p = toSvg(e)
-    if (pending) setCursor(p)
+    if (pending || plug) setCursor(p)
+    const wp = wirePress.current
+    if (wp) { if (Math.hypot(e.clientX - wp.cx, e.clientY - wp.cy) > 4) { wirePress.current = null; bendWire(wp) } return }
     const wd = wireDrag.current
     if (wd) {
       const w = doc.wires.find(q => q.id === wd.id)
@@ -294,8 +341,16 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     }
   }
   const rfidTapped = useRef<Record<string, number>>({})
-  function onUp() {
-    if (pan.current) { pan.current = null; setPanning(false); return }
+  function onUp(e: PointerEvent) {
+    if (pan.current) {
+      const p0 = pan.current
+      pan.current = null; setPanning(false)
+      if (Math.hypot(e.clientX - p0.cx, e.clientY - p0.cy) < 4) { setSelWire(null); setPending(null); setCursor(null) }
+      return
+    }
+    if (plug) { dropPlug(toSvg(e)); return }
+    const wp = wirePress.current
+    if (wp) { wirePress.current = null; setPending(null); setCursor(null); setSelWire(wp.w.id); boxRef.current?.focus({ preventScroll: true }); return }
     const d = drag.current
     drag.current = null; wireDrag.current = null; setPending(null); setCursor(null)
     // RFID: thả thẻ gần đầu đọc (< 110px) → quẹt thẻ
@@ -318,7 +373,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
 
   function onCtx(e: MouseEvent, kind: 'wire' | 'part', id: string) {
     e.preventDefault(); e.stopPropagation()
-    if (readOnly) return
+    if (readOnly || (wiring && kind === 'part')) return
     const p = toSvg(e)
     setMenu({ x: p.x, y: p.y, kind, id })
   }
@@ -1481,17 +1536,19 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
 
   // 28BYJ-48 half-step: mức IN1-4 → vị trí rotor (8 pha)
   const STEP_PHASES = [0b1000, 0b1100, 0b0100, 0b0110, 0b0010, 0b0011, 0b0001, 0b1001]
+  const stepperGpio = (id: string) => ['IN1', 'IN2', 'IN3', 'IN4'].map(pin => boardGpioFor(nets, { part: id, pin }))
+  /** Cộng dồn bước theo pha mới của 4 cuộn dây. */
+  function turnStepper(id: string, mask: number) {
+    const prev = stepPos.current[id] ?? { steps: 0, last: -1 }, idx = STEP_PHASES.indexOf(mask)
+    const d = running && idx >= 0 && prev.last >= 0 ? (idx - prev.last + 8) % 8 : 0
+    return stepPos.current[id] = { steps: prev.steps + (d <= 4 ? d : d - 8), last: idx }
+  }
   function renderStepper(part: CircuitPart) {
     const lv = (p: string) => netLevel({ part: part.id, pin: p })
     const mask = ((lv('IN1') ? 8 : 0) | (lv('IN2') ? 4 : 0) | (lv('IN3') ? 2 : 0) | (lv('IN4') ? 1 : 0))
-    const prev = stepPos.current[part.id] ?? { steps: 0, last: -1 }
-    const idx = STEP_PHASES.indexOf(mask)
-    if (running && idx >= 0 && prev.last >= 0 && idx !== prev.last) {
-      const d = (idx - prev.last + 8) % 8
-      const dd = d <= 4 ? d : d - 8
-      prev.steps += dd
-    }
-    stepPos.current[part.id] = { steps: prev.steps, last: idx }
+    // nối thẳng vào chân board thì đã đếm theo từng cạnh; qua IC trung gian thì suy từ mức điện khi vẽ
+    const direct = !!onEdges && stepperGpio(part.id).every(g => g != null)
+    const prev = direct ? stepPos.current[part.id] ?? { steps: 0, last: -1 } : turnStepper(part.id, mask)
     const ang = (prev.steps * (360 / 2048) * 8) % 360   // 8 nửa-bước/pulse-seq → ~5.625°/bước thu nhỏ hiển thị
     return (
       <g key={part.id} onPointerDown={e => onPartDown(e, part)} onContextMenu={e => onCtx(e, 'part', part.id)} style={{ cursor: 'grab' }}>
@@ -1785,17 +1842,18 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
 
   // ================= Phase F: linh kiện mở rộng (Wokwi-style) =================
   const [clkBlink, setClkBlink] = useState<Record<string, boolean>>({})
-  const [stepCount, setStepCount] = useState<Record<string, number>>({})
+  const stepCount = useRef<Record<string, number>>({})
   const sr165 = useRef<Map<string, number>>(new Map()).current
   const hc165Ph = useRef<Record<string, { latched: number; bit: number }>>({})
   const prevGpio = useRef<Record<number, number>>({})
   const clkRef = useRef<Record<string, { v: number; last: number }>>({})
   const [spinAng, setSpinAng] = useState(0)
+  const spins = doc.parts.some(p => p.type === 'fan' || p.type === 'vibro' || p.type === 'nema17')
   useEffect(() => {
-    if (!running) return
+    if (!running || !spins) return
     const t = setInterval(() => setSpinAng(a => (a + 22) % 360), 50)
     return () => clearInterval(t)
-  }, [running])
+  }, [running, spins])
   // clock-gen: phát xung vuông vào chân OUT theo props.hz
   useEffect(() => {
     if (!running) return
@@ -1816,29 +1874,44 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [running, doc])
   // Giải mã cạnh lên: A4988 đếm STEP; 74HC165 latch + shift-out bit vào chân Q7
-  useEffect(() => {
-    if (!running) return
-    const prev = prevGpio.current
+  function onEdge(levels: Record<number, number>, prev: Record<number, number>) {
     for (const p of doc.parts) {
       if (p.type === 'a4988') {
         const g = boardGpioFor(nets, { part: p.id, pin: 'STEP' })
-        if (g != null && pinStates[g] === 1 && prev[g] !== 1)
-          setStepCount(m => ({ ...m, [p.id]: (m[p.id] ?? 0) + 1 }))
+        if (g != null && levels[g] === 1 && prev[g] !== 1)
+          stepCount.current[p.id] = (stepCount.current[p.id] ?? 0) + 1
+      } else if (p.type === 'stepper') {
+        const io = stepperGpio(p.id)
+        if (io.every(g => g != null) && io.some(g => levels[g!] !== prev[g!])) turnStepper(p.id, io.reduce<number>((m, g) => m << 1 | (levels[g!] ? 1 : 0), 0))
       } else if (p.type === 'hc165') {
         const pl = boardGpioFor(nets, { part: p.id, pin: 'PL' })
         const cp = boardGpioFor(nets, { part: p.id, pin: 'CP' })
         const q7 = boardGpioFor(nets, { part: p.id, pin: 'Q7' })
         const ph = hc165Ph.current[p.id] ?? (hc165Ph.current[p.id] = { latched: 0, bit: 0 })
-        if (pl != null && pinStates[pl] === 0 && prev[pl] !== 0) { ph.latched = Number(p.props.sw ?? 0); ph.bit = 0 }
-        if (cp != null && pinStates[cp] === 1 && prev[cp] !== 1 && ph.bit < 8 && q7 != null) {
+        if (pl != null && levels[pl] === 0 && prev[pl] !== 0) { ph.latched = Number(p.props.sw ?? 0); ph.bit = 0 }
+        if (cp != null && levels[cp] === 1 && prev[cp] !== 1 && ph.bit < 8 && q7 != null) {
           onInjectPin(q7, (ph.latched >> (7 - ph.bit)) & 1); ph.bit++
           sr165.set(p.id, (ph.latched >> (7 - ph.bit)) & 0xff)
         }
       }
     }
+  }
+  const edgeRef = useRef(onEdge)
+  edgeRef.current = onEdge
+  const feed = !!onEdges
+  useEffect(() => onEdges?.((g, v) => {
+    const prev = prevGpio.current
+    prevGpio.current = { ...prev, [g]: v }
+    edgeRef.current(prevGpio.current, prev)
+  }), [onEdges])
+  // nơi không cấp luồng cạnh xung: suy ra từ mức chân giữa hai lần vẽ
+  useEffect(() => {
+    if (!running) { prevGpio.current = {}; return }
+    if (feed) return
+    onEdge(pinStates, prevGpio.current)
     prevGpio.current = { ...pinStates }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pinStates, doc, running, nets])
+  }, [pinStates, doc, running, nets, feed])
 
   /** Inject mức logic lên GPIO nối với chân `pinId` của part (nếu đang chạy). */
   function injectTo(part: CircuitPart, pinId: string, v: number | null) {
@@ -2503,7 +2576,7 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
     ), { label: 'ULN2003 ×4' })
   }
   function renderA4988(part: CircuitPart) {
-    const steps = stepCount[part.id] ?? 0
+    const steps = stepCount.current[part.id] ?? 0
     const dir = lv(part, 'DIR')
     return renderDip(part, 'A4988', `STEP·DIR ${dir === 1 ? 'CW' : 'CCW'}`, (
       <>
@@ -3523,9 +3596,14 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
   }
 
   const pendPos = pending ? pinPos(doc, pending) : null
+  const selW = selWire ? doc.wires.find(w => w.id === selWire) : undefined, aim = plug && cursor ? nearPin(cursor) : null, aimPos = aim && pinPos(doc, aim)
+  const ends = selW && { a: pinPos(doc, selW.a), b: pinPos(doc, selW.b) }
+  const pinName = (r: CircuitPin) => { const q = partAt(r.part); return q ? <>{partDef(q).name} <b className="font-mono font-semibold text-1">{r.pin}</b></> : r.pin }
+  // mở bảng mạch từ hộp: canh vừa khung một lần khi linh kiện đã vẽ xong
+  useEffect(() => { if (!wiring) return; const id = window.setTimeout(fitView, 60); return () => window.clearTimeout(id) }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <div className="relative h-full w-full">
+    <div ref={boxRef} tabIndex={-1} onKeyDown={onKeys} className="relative h-full w-full outline-none">
     <svg ref={svgRef} viewBox="0 0 1200 720" className="h-full w-full select-none"
       onPointerDown={onBgDown} onPointerMove={onMove} onPointerUp={onUp} onClick={() => setMenu(null)}
       style={{ background: 'var(--color-paper-50, #f6f5f1)', cursor: panning ? 'grabbing' : undefined, touchAction: 'none' }}>
@@ -3598,7 +3676,8 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
         const col = w.color ?? '#5d9cec'
         return (
           <g key={w.id}>
-            <path d={d} fill="none" stroke={col} strokeWidth={6} strokeLinecap="round" strokeLinejoin="round" opacity={0.22}
+            <path d={d} fill="none" stroke={col} strokeWidth={6} strokeLinecap="round" strokeLinejoin="round" opacity={0.22} style={{ pointerEvents: 'none' }} />
+            <path d={d} fill="none" stroke="transparent" strokeWidth={Math.max(7, 12 / view.k)} strokeLinecap="round"
               style={{ pointerEvents: 'stroke', cursor: readOnly ? 'context-menu' : 'grab' }}
               onPointerDown={e => onWireDown(e, w, a, b)}
               onDoubleClick={e => {
@@ -3641,6 +3720,19 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
         </text>
       )}
       </g>
+      {/* dây đang chọn: nổi lên trên linh kiện, hai đầu cắm nắm kéo được */}
+      {selW && ends?.a && ends.b && (() => {
+        const col = selW.color ?? '#5d9cec', at = { a: plug?.end === 'a' ? (aimPos ?? cursor ?? ends.a) : ends.a, b: plug?.end === 'b' ? (aimPos ?? cursor ?? ends.b) : ends.b }
+        const pts = plug ? [] : selW.points ?? [], r = Math.max(5.5, 8 / view.k)
+        const d = pts.length ? `M ${at.a.x} ${at.a.y} ${pts.map(q => `L ${q.x} ${q.y}`).join(' ')} L ${at.b.x} ${at.b.y}` : `M ${at.a.x} ${at.a.y} C ${(at.a.x + at.b.x) / 2} ${at.a.y}, ${(at.a.x + at.b.x) / 2} ${at.b.y}, ${at.b.x} ${at.b.y}`
+        return <g>
+          <path d={d} fill="none" stroke="#fff" strokeWidth={6} strokeLinecap="round" style={{ pointerEvents: 'none' }} />
+          <path d={d} fill="none" stroke={col} strokeWidth={3.4} strokeLinecap="round" strokeDasharray={plug ? '7 4' : undefined} style={{ pointerEvents: 'none' }} />
+          {!readOnly && (['a', 'b'] as const).map(k => <circle key={k} data-plug={k} cx={at[k].x} cy={at[k].y} r={plug?.end === k ? r * 1.25 : r} fill={col} fillOpacity={0.35} stroke="#fff" strokeWidth={2.4 / view.k} paintOrder="stroke" style={{ cursor: plug ? 'grabbing' : 'grab' }}
+            onPointerDown={e => { if (e.button !== 0) return; e.stopPropagation(); (e.currentTarget as Element).setPointerCapture?.(e.pointerId); setPlug({ id: selW.id, end: k }); setCursor(toSvg(e)) }}
+            onLostPointerCapture={() => setPlug(null)}><title>Kéo sang chân khác để đổi chỗ cắm</title></circle>)}
+        </g>
+      })()}
       </g>
       {hoverPin && (
         <g transform={`translate(${Math.max(8, hoverPin.x * view.k + view.x + 12)},${Math.max(hoverPin.y * view.k + view.y - 30, 8)})`} style={{ pointerEvents: 'none' }}>
@@ -3650,8 +3742,8 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
           </text>
         </g>
       )}
-      <text x={1196} y={712} textAnchor="end" fontSize={8.5} fill="#a8adb8" style={{ pointerEvents: 'none' }}>
-        kéo chân này sang chân khác = nối dây · kéo giữa dây = thêm điểm gấp · đúp chuột/phải điểm = xóa điểm · cuộn = zoom · kéo nền = pan
+      <text x={1196} y={712} textAnchor="end" fontSize={8.5} fill="#a8adb8" style={{ pointerEvents: 'none' }} display={wiring ? 'none' : undefined}>
+        bấm vào dây = chọn, kéo đầu dây để đổi chân · kéo chân này sang chân khác = nối dây · kéo giữa dây = thêm điểm gấp · đúp chuột/phải điểm = xóa điểm · cuộn = zoom · kéo nền = pan
       </text>
       {menu && (
         <foreignObject x={Math.min(menu.x * view.k + view.x, 1050)} y={menu.y * view.k + view.y} width={150} height={40}>
@@ -3662,6 +3754,11 @@ export function CircuitCanvas({ doc, pinStates, running, onChange, onInjectPin, 
         </foreignObject>
       )}
     </svg>
+    {selW && !readOnly && <div role="status" className="absolute left-1/2 top-2 flex max-w-[calc(100%-16px)] -translate-x-1/2 items-center gap-2 rounded-md border border-app bg-surface px-2.5 py-1.5 text-[12px] text-2 shadow-sm">
+      <span className="min-w-0">{plug ? aim ? <>Cắm vào {pinName(aim)}</> : 'Thả vào chân muốn cắm' : <>{pinName(selW.a)} nối {pinName(selW.b)}</>}</span>
+      {!plug && <><button type="button" className="btn btn-outline btn-sm shrink-0 whitespace-nowrap" title="Rút dây này (Delete)" onClick={unplug}><Unplug size={13} /> Rút dây</button>
+        <button type="button" aria-label="Bỏ chọn dây" className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-3 hover:text-1" onClick={() => setSelWire(null)}><X size={13} /></button></>}
+    </div>}
     <div className="pointer-events-none absolute bottom-3 left-3 flex items-center gap-px rounded-md border border-app bg-surface/95 p-0.5 text-[12px] shadow-sm backdrop-blur" role="group" aria-label="Thu phóng mạch">
       <button type="button" className="pointer-events-auto flex h-7 w-7 items-center justify-center rounded text-2 hover:bg-app hover:text-1" title="Thu nhỏ" aria-label="Thu nhỏ" onClick={() => zoomAt(1 / 1.25)}><Minus size={14} /></button>
       <button type="button" className="pointer-events-auto h-7 min-w-[46px] rounded px-1 text-center font-mono text-[11.5px] tabular-nums text-2 hover:bg-app hover:text-1" title="Về 100%" onClick={() => setView({ x: 0, y: 0, k: 1 })}>{Math.round(view.k * 100)}%</button>

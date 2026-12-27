@@ -1,6 +1,6 @@
 // Lớp phủ khi đi trong mô hình: tâm ngắm, gợi ý thao tác (bấm được trên màn cảm ứng), bản đồ nhỏ, bảng nối chân.
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Cable, Hand, LogOut, MousePointer2, RotateCw, X } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Cable, CircuitBoard, Hand, LogOut, MousePointer2, RotateCw, X } from 'lucide-react'
 import { cx } from '../../../components/ui'
 import { partDef, type CircuitDoc, type CircuitPart } from '../iotModel'
 import { cablesOf, HUB, inputOnly, suggestPins } from './hub'
@@ -32,7 +32,7 @@ export function WalkHud({ ctl, model, circuit, onExit, onLock, narrow }: { narro
   const pad = (k: string, n: string, I: typeof ArrowUp, at: string) => <button key={k} type="button" aria-label={n} className={cx('pointer-events-auto flex h-11 w-11 touch-none select-none items-center justify-center rounded-md border border-app bg-surface/90 text-1 active:bg-dntu-50 dark:active:bg-dntu-950', at)}
     onPointerDown={e => { e.currentTarget.setPointerCapture(e.pointerId); ctl.press(k, true) }} onPointerUp={() => ctl.press(k, false)} onPointerCancel={() => ctl.press(k, false)} onContextMenu={e => e.preventDefault()}><I size={18} /></button>
   return <div className="pointer-events-none absolute inset-0 z-10 select-none">
-    <span aria-hidden className={cx('absolute left-1/2 top-1/2 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-black/40', h.fits || h.take || h.use ? 'bg-amber-400' : 'bg-white')} />
+    <span aria-hidden className={cx('absolute left-1/2 top-1/2 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-black/40', h.fits || h.take || h.open || h.use ? 'bg-amber-400' : 'bg-white')} />
     {!narrow && <div className="absolute left-2 top-2"><Plan model={model} circuit={circuit} ctl={ctl} /></div>}
     <div className="absolute right-2 top-2 flex gap-1.5">
       {!coarse && !narrow && !h.locked && <Chip k="L" icon={<MousePointer2 size={14} />} onClick={onLock}>Khoá chuột</Chip>}
@@ -46,9 +46,10 @@ export function WalkHud({ ctl, model, circuit, onExit, onLock, narrow }: { narro
             : h.name ? <><b>{h.name}</b>{h.note && <span className="font-mono text-[11.5px] text-2"> · {h.note}</span>}</> : null}</p>
       <div className="flex flex-wrap justify-center gap-1.5">
         {h.hold ? <><Chip main k="E" icon={<Hand size={14} />} onClick={() => ctl.act('take')}>Đặt xuống</Chip><Chip k="R" icon={<RotateCw size={14} />} onClick={() => ctl.act('spin')}>Xoay</Chip><Chip k="Q" icon={<X size={14} />} onClick={() => ctl.act('cancel')}>Trả về chỗ cũ</Chip></>
-          : <>{h.take && !h.link && <Chip main k="E" icon={<Hand size={14} />} onClick={() => ctl.act('take')}>Cầm lên</Chip>}
-            {h.use && !h.take && <Chip main k="E" icon={<Hand size={14} />} onClick={() => ctl.act('use')}>{h.use}</Chip>}
-            {h.use && h.take && <Chip k="Bấm" icon={<Hand size={14} />} onClick={() => ctl.act('use')}>{h.use}</Chip>}
+          : <>{h.open && !h.link && <Chip main k="E" icon={<CircuitBoard size={14} />} onClick={() => ctl.act('take')}>Mở bảng mạch</Chip>}
+            {h.take && !h.link && <Chip main={!h.open} k={h.open ? 'G' : 'E'} icon={<Hand size={14} />} onClick={() => ctl.act('lift')}>{h.open ? 'Bê đi' : 'Cầm lên'}</Chip>}
+            {h.use && !h.take && !h.open && <Chip main k="E" icon={<Hand size={14} />} onClick={() => ctl.act('use')}>{h.use}</Chip>}
+            {h.use && h.take && !h.open && <Chip k="Bấm" icon={<Hand size={14} />} onClick={() => ctl.act('use')}>{h.use}</Chip>}
             {h.wire && <Chip main={!!h.link} k="F" icon={<Cable size={14} />} onClick={() => ctl.act('wire')}>{h.link ? 'Nối vào đây' : 'Kéo dây'}</Chip>}
             {h.link && <Chip k="Q" icon={<X size={14} />} onClick={() => ctl.act('cancel')}>Bỏ dây</Chip>}</>}
       </div>
