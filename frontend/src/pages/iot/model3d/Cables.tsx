@@ -10,9 +10,12 @@ const noHit = () => null
 export const Wire = memo(function Wire({ a, b, c, r = 0.08, flat }: { a: string; b: string; c: string; r?: number; flat?: string }) {
   const geo = useMemo(() => {
     const [p, q] = [a, b].map(k => new THREE.Vector3(...k.split(',').map(Number) as V3)), dist = p.distanceTo(q), m = p.clone().add(q).multiplyScalar(0.5)
-    // trong hộp: dây võng ra phía mặt hộp; trên bàn: võng lên trên
+    // trong hộp: dây võng ra phía mặt hộp; ngoài bàn: rủ thấp sát mặt đất thay vì vồng cao cắt ngang xe/công trình
     if (flat) m.addScaledVector(new THREE.Vector3(...flat.split(',').map(Number) as V3), r * 4 + dist * 0.16)
-    else m.y = Math.max(p.y, q.y) + r * 10 + dist * 0.12
+    else {
+      const low = Math.min(p.y, q.y), high = Math.max(p.y, q.y)
+      m.y = high < 3 ? high + 0.16 + Math.min(0.45, dist * 0.025) : Math.max(0.18, low + 0.35)
+    }
     return new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(p, m, q), 20, r, 6)
   }, [a, b, r, flat])
   useEffect(() => () => geo.dispose(), [geo])
@@ -53,7 +56,7 @@ const key = (p: V3) => p.map(v => round(v, 3)).join(',')
 const SHEATH = ['#e4e6e8', '#3a3f46', '#c9ccd0', '#5b6470']
 
 /** `skip` = các vật đang cầm trên tay: dây của chúng được vẽ riêng cho tới khi đặt xuống. */
-export function Wires({ model, items, circuit, skip }: { model: ModelDoc; items: ModelItem[]; circuit: CircuitDoc; skip: Set<string> }) {
+export const Wires = memo(function Wires({ model, items, circuit, skip }: { model: ModelDoc; items: ModelItem[]; circuit: CircuitDoc; skip: Set<string> }) {
   const plan = { base: model.base, items: model.items, wires: circuit.wires }
   // đường dây chỉ tính lại khi mô hình hoặc mạch đổi, không tính theo từng nhịp cảm biến
   const cables = useMemo(() => cablesOf(model, circuit), [plan.base, plan.items, plan.wires]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -67,14 +70,14 @@ export function Wires({ model, items, circuit, skip }: { model: ModelDoc; items:
       const a = pinAt(A, circuit.parts.find(p => p.id === w.a.part)!, w.a.pin), b = pinAt(B, circuit.parts.find(p => p.id === w.b.part)!, w.b.pin)
       if (!a || !b) return null
       const n = ha && normal(ha)
-      return <Wire key={w.id} a={key(a)} b={key(b)} c={w.color ?? '#5d9cec'} r={0.08 * Math.min(partK(A), partK(B)) * (ha ? 0.8 : 1)} flat={n ? key(n) : undefined} />
+      return <Wire key={w.id} a={key(a)} b={key(b)} c={w.color ?? '#5d9cec'} r={(ha ? 0.064 : 0.045) * Math.min(partK(A), partK(B))} flat={n ? key(n) : undefined} />
     })}
     {cables.filter(c => !held(c.part) && !skip.has(c.hub)).map((c, i) => <group key={c.hub + c.part}>
       <Sheath k={JSON.stringify(c.pts)} r={0.06} c={SHEATH[i % SHEATH.length]} />
       {c.cores.map((q, j) => <Core key={j} a={key(q.from)} b={key(q.to)} c={q.color} />)}
     </group>)}
   </>
-}
+})
 const normal = (it: ModelItem): V3 => new THREE.Vector3(0, 1, 0).applyEuler(new THREE.Euler(it.r[0] * Math.PI / 180, it.r[1] * Math.PI / 180, it.r[2] * Math.PI / 180, 'YXZ')).toArray() as V3
 
 /** Dây còn đang kéo trên tay: một đầu ở thiết bị, đầu kia theo người. */

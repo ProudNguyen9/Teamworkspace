@@ -1,5 +1,5 @@
 // Bàn trưng bày: tấm đế có viền gỗ, nền trường quay, bóng đổ; dùng chung cho xưởng và ảnh xem trước.
-import { useEffect, useMemo } from 'react'
+import { memo, useEffect, useMemo } from 'react'
 import * as THREE from 'three'
 import type { CircuitDoc } from '../iotModel'
 import { paramOf } from './catalog'
@@ -29,15 +29,15 @@ function fadeTexture() {
 /** Phông chụp: mặt bàn nhận nắng và bóng thật, tan dần vào màu nền. */
 /** Mặt bàn phông không bị mặt cắt chém ngang. */
 const uncut = (s: { fragmentShader: string }) => { s.fragmentShader = s.fragmentShader.replace('#include <clipping_planes_fragment>', '') }
-export function Backdrop({ L = 0.85, dark, span }: { L?: number; dark: boolean; span: number }) {
+export const Backdrop = memo(function Backdrop({ L = 0.85, dark, span }: { L?: number; dark: boolean; span: number }) {
   const k = 1 - Math.min(1, L * 1.25) ** 1.8, night = new THREE.Color('#0a0d14')
   const sky = new THREE.Color(dark ? '#4a515c' : '#e8e2d6').multiplyScalar(dark ? 0.55 : 1.5).lerp(night, k), desk = new THREE.Color(dark ? '#3a4049' : '#e6e1d6').lerp(new THREE.Color('#15171c'), k)
   return <><color attach="background" args={[sky.r, sky.g, sky.b]} />
     <mesh position={[0, -2.42, 0]} rotation={[-Math.PI / 2, 0, 0]} raycast={() => null} renderOrder={-2} receiveShadow><circleGeometry args={[span * 3.4, 72]} />
       <meshStandardMaterial color={desk} roughness={0.92} alphaMap={fadeTexture()} transparent depthWrite={false} onBeforeCompile={uncut} /></mesh></>
-}
+})
 /** Tấm đế: mặt vật liệu, viền gỗ, lưới 1 cm / 5 cm khi lắp ghép. */
-export function Base({ model, dark, grid = true }: { model: ModelDoc; dark: boolean; grid?: boolean }) {
+export const Base = memo(function Base({ model, dark, grid = true }: { model: ModelDoc; dark: boolean; grid?: boolean }) {
   const { w, d } = model.base, mat = model.base.mat === 'wood' ? 'planks' : model.base.mat, color = BASE_COLOR[mat] ?? BASE_COLOR.fomex, W = '#5e4029'
   const lines = useMemo(() => [1, 5].map(step => {
     const v: number[] = [], y = mat === 'grass' ? 0.06 : 0.015
@@ -55,7 +55,7 @@ export function Base({ model, dark, grid = true }: { model: ModelDoc; dark: bool
     {mat === 'grass' && <Lawn w={w} d={d} y={0} c={BASE_COLOR.grass} />}
     {grid && lines.map((g, i) => <lineSegments key={i} geometry={g} raycast={() => null}><lineBasicMaterial color={dark ? '#1a1c20' : '#24262b'} transparent opacity={i ? 0.13 : 0.045} depthWrite={false} /></lineSegments>)}
   </group>
-}
+})
 const OFF = { on: 1, speed: 0 }
 /** Mô hình tĩnh để chụp ảnh xem trước. */
 export function StaticModel({ model, circuit }: { model: ModelDoc; circuit?: CircuitDoc }) {

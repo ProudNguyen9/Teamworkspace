@@ -106,7 +106,7 @@ export function surfaceOf(id: string | undefined): Surface | null {
   if (!m.px) return null
   const hit = surfaces.get(key)
   if (hit) return hit
-  const n = m.size ?? 512, col = new Uint8ClampedArray(n * n * 4), nor = new Uint8ClampedArray(n * n * 4), rgh = new Uint8ClampedArray(n * n * 4), H = new Float32Array(n * n)
+  const n = Math.min(256, m.size ?? 256), col = new Uint8ClampedArray(n * n * 4), nor = new Uint8ClampedArray(n * n * 4), rgh = new Uint8ClampedArray(n * n * 4), H = new Float32Array(n * n)
   for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
     const [r, gg, b, h, q] = m.px((x + 0.5) / n, (y + 0.5) / n), i = y * n + x
     H[i] = h
@@ -124,7 +124,7 @@ export function surfaceOf(id: string | undefined): Surface | null {
     cv.width = cv.height = n
     cv.getContext('2d')!.putImageData(new ImageData(d as Uint8ClampedArray<ArrayBuffer>, n, n), 0, 0)
     const t = new THREE.CanvasTexture(cv)
-    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4
     if (srgb) t.colorSpace = THREE.SRGBColorSpace
     return t
   }

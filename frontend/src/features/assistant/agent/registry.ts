@@ -47,7 +47,12 @@ export interface SurfaceRuntime {
   signal?: AbortSignal
   step: number
   /** Xin người dùng đồng ý một lần cho một nhóm hành động trong lượt chạy hiện tại. */
-  requestConsent: (key: string, title: string, detail: string, opts?: { always?: boolean }) => Promise<boolean>
+  requestConsent: (
+    key: string,
+    title: string,
+    detail: string,
+    opts?: { always?: boolean; allowLabel?: string; denyLabel?: string; abortOnDeny?: boolean },
+  ) => Promise<boolean>
   /** Cho phép các request ghi nằm trong một lô đã được người dùng đồng ý rõ ràng (vẫn chặn vùng cấm). */
   withApprovedBatch: <T>(fn: () => Promise<T>) => Promise<T>
   log: (detail: string) => void

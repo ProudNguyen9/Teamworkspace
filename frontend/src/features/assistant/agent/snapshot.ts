@@ -14,8 +14,8 @@ export interface PageSnapshot {
 const MAX_ELEMENTS = 120
 const MAX_SNAPSHOT_CHARS = 6000
 
-/** Vùng có công cụ riêng (canvas mạch, Monaco) — không liệt kê từng phần tử con vào ảnh chụp. */
-const OPAQUE_SELECTOR = '[data-iot-canvas], .monaco-editor'
+/** Vùng có công cụ riêng (canvas mạch, palette linh kiện/mô hình, Monaco) — không liệt kê từng phần tử con vào ảnh chụp để AI dùng đúng tool iot_*. */
+const OPAQUE_SELECTOR = '[data-iot-canvas], [data-iot-palette], [data-iot-model-palette], [data-iot-model-loose], [data-iot-model-sync2d], .monaco-editor'
 
 const INTERACTIVE_SELECTOR = [
   'a[href]',

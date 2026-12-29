@@ -14,10 +14,43 @@ import {
   type CircuitDoc, type CircuitPart, type CircuitPin, type Net, type PinDef,
 } from './iotModel'
 import { IOT_LABS, type LabCheck } from './iotLabs'
+import { MODEL_LABS } from './modelLabs'
 import { buildSimSpec } from './simSpec'
 import type { PinTrace } from './LogicAnalyzer'
+import type { PartEnv } from './partIO'
+import type { ModelWorld } from './model3d/useModelWorld'
+import { emptyModel, round, type ModelDoc, type V3 } from './model3d/modelDoc'
+import { rewire, suggestPins } from './model3d/hub'
+import { flip, placed, SENSES } from './model3d/world'
+import {
+  applyModelOp, describeModelCatalog, describeModelDoc, describeModelLive, modelOverviewLine, validateModelBatch,
+  type ModelOp, type ModelVisual,
+} from './model3d/agentModelOps'
+
+const ALL_LABS = [...IOT_LABS, ...MODEL_LABS]
 
 export type IotSimStatus = 'idle' | 'building' | 'running' | 'failed' | 'stopped'
+export type IotBenchView = 'circuit' | 'model' | 'both'
+export type IotCamView = 'iso' | 'top' | 'front' | 'side' | 'focus'
+export type IotAgentStage = '2d-circuit' | '2d-code' | '2d-run' | '3d-build' | '3d-run' | null
+
+/** Tay cầm điều khiển Xưởng mô hình 3D do ModelStudio đăng ký (giữ Three.js lazy-load). */
+export interface ModelStudioHandle {
+  setCamera: (v: IotCamView, opts?: { zoom?: number; yawDeg?: number; focusIds?: string[] }) => void
+  setLiftRoof: (v: boolean) => void
+  setShowWires: (v: boolean) => void
+  setInspector: (v: boolean) => void
+  setCut: (cut: { axis: 'x' | 'y' | 'z'; at?: number; flip?: boolean } | null) => void
+  setWalk: (on: boolean, at?: V3 | null) => void
+  project3D: (p: V3) => { x: number; y: number } | null
+  pulseItems: (ids: string[]) => void
+  dom: () => HTMLElement | null
+}
+
+let modelStudio: ModelStudioHandle | null = null
+export function setModelStudioHandle(handle: ModelStudioHandle | null) {
+  modelStudio = handle
+}
 
 /** Những gì IotLabPage cho agent dùng — cập nhật mỗi lần render nên luôn phản ánh trạng thái mới nhất. */
 export interface IotLabHandles {
@@ -71,6 +104,21 @@ export interface IotLabHandles {
   keypad: (ref: { part: string; row: string; col: string }, down: boolean) => void
   irRemote: (code: number) => void
   rfidTap: (cardId: string, uid: string) => void
+
+  bench: IotBenchView
+  setBench: (v: IotBenchView) => void
+  zen: boolean
+  setZen: (v: boolean) => void
+  setZenLog: (v: boolean) => void
+  stage: IotAgentStage
+  setStage: (v: IotAgentStage) => void
+  needsRecompile: () => boolean
+  operate: boolean
+  setOperate: (v: boolean) => void
+  modelSel: string[]
+  setModelSel: (ids: string[]) => void
+  world: ModelWorld
+  partEnv: PartEnv
 }
 
 /** Trình soạn thảo code (Monaco) do SketchEditor đăng ký — giao diện tối thiểu để không kéo monaco vào lõi agent. */
@@ -119,7 +167,7 @@ const PROP_HINTS: Record<string, string> = {
   dht22: 'temp: °C (-10–80), hum: % (0–100)',
   pot: 'value: 0–100 (%)',
   'slide-pot': 'value: 0–100 (%)',
-  ldr: 'lux: cường độ sáng',
+  ldr: 'lux: cường độ sáng (LƯU Ý CỰC TÍNH: nối 1→3V3, 2→GPIO analog thì trời tối → điện áp CAO analogRead > 2500, trời sáng → thấp!)',
   tmp36: 'temp: °C',
   lm35: 'temp: °C',
   mq2: 'ppm: nồng độ khí',
@@ -162,8 +210,31 @@ function describePins(pins: PinDef[]): string {
 }
 
 function catalog(args: Record<string, unknown>): Outcome {
-  const types = Array.isArray(args.types) ? (args.types as unknown[]).map(t => String(t).trim()).filter(Boolean) : []
+  const kind = typeof args.kind === 'string' && args.kind.trim() ? args.kind.trim().toLowerCase() : 'parts'
   const query = typeof args.query === 'string' ? args.query.trim().toLowerCase() : ''
+  const types = Array.isArray(args.types) ? (args.types as unknown[]).map(t => String(t).trim()).filter(Boolean) : []
+
+  if (kind === 'model_items' || kind === 'templates' || kind === 'materials') {
+    const r = describeModelCatalog({
+      kind,
+      query: typeof args.query === 'string' ? args.query : undefined,
+      category: typeof args.category === 'string' ? args.category : undefined,
+      types,
+    })
+    return ok(r.summary, r.output)
+  }
+
+  if (kind === 'labs') {
+    const hits = ALL_LABS.filter(l => !query || `${l.id} ${l.name} ${l.desc}`.toLowerCase().includes(query))
+    const lines = hits.map(l => {
+      const has3D = MODEL_LABS.some(m => m.id === l.id)
+      return `- ${l.id}${has3D ? ' [3D]' : ''} — ${l.name}: ${l.desc}${l.checks?.length ? ` (${l.checks.length} tiêu chí chấm)` : ''}`
+    })
+    return ok(
+      `Danh sách ${hits.length} bài lab mẫu`,
+      `${lines.join('\n') || '(Không có bài lab khớp.)'}\nDùng iot_sim với action="load_lab" và labId="..." để nạp (hệ thống sẽ hỏi người dùng).`,
+    )
+  }
 
   if (types.length) {
     const lines: string[] = []
@@ -324,7 +395,7 @@ function gradeChecks(h: IotLabHandles, checks: LabCheck[]): { desc: string; pass
 }
 
 function read(args: Record<string, unknown>, h: IotLabHandles): Outcome {
-  const allowed = ['overview', 'code', 'build_log', 'serial', 'pins', 'grade', 'mqtt']
+  const allowed = ['overview', 'model', 'model_live', 'code', 'build_log', 'serial', 'pins', 'grade', 'mqtt']
   let sections = Array.isArray(args.sections) ? (args.sections as unknown[]).map(String).filter(s => allowed.includes(s)) : []
   if (!sections.length) sections = ['overview']
   const tail = Math.min(120, Math.max(5, Number(args.tail) || 40))
@@ -332,7 +403,21 @@ function read(args: Record<string, unknown>, h: IotLabHandles): Outcome {
 
   for (const section of sections) {
     if (section === 'overview') {
-      parts.push(`IoT Lab "${h.projectName}"`, statusText(h), circuitText(h.circuit()), filesText(h))
+      parts.push(
+        `IoT Lab "${h.projectName}"`,
+        statusText(h),
+        modelOverviewLine(h.circuit().model, h.circuit(), h.bench, h.operate),
+        circuitText(h.circuit()),
+        filesText(h),
+      )
+    } else if (section === 'model') {
+      parts.push(describeModelDoc(h.circuit(), h.circuit().model, {
+        modelQuery: typeof args.modelQuery === 'string' ? args.modelQuery : undefined,
+        offset: args.offset != null ? Number(args.offset) : undefined,
+        limit: args.limit != null ? Number(args.limit) : undefined,
+      }))
+    } else if (section === 'model_live') {
+      parts.push('--- 3D live ---', describeModelLive(h.circuit(), h.circuit().model, h.partEnv, h.world.live))
     } else if (section === 'code') {
       const files = h.files()
       const file = typeof args.file === 'string' && args.file.trim() ? args.file.trim() : 'sketch.ino'
@@ -353,7 +438,7 @@ function read(args: Record<string, unknown>, h: IotLabHandles): Outcome {
     } else if (section === 'mqtt') {
       parts.push('--- MQTT (cuối) ---', h.mqttLog.length ? h.mqttLog.slice(-tail).map(m => `${m.self ? '→' : '←'} ${m.t}: ${m.p}`).join('\n') : '(chưa có message MQTT)')
     } else if (section === 'grade') {
-      const lab = IOT_LABS.find(l => l.id === h.labId)
+      const lab = ALL_LABS.find(l => l.id === h.labId)
       if (!lab?.checks?.length) parts.push('Chưa nạp bài lab có tiêu chí chấm. Dùng iot_sim grade kèm labId để chấm theo tiêu chí một bài cụ thể.')
       else parts.push(`Chấm bài "${lab.name}": ${gradeChecks(h, lab.checks).map(r => `${r.pass ? 'ĐẠT' : 'CHƯA'} — ${r.desc}`).join(' | ')}`)
     }
@@ -412,14 +497,22 @@ function normalizeEol(text: string): string {
   return text.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
 }
 
-function paletteAnchor(type: string): { x: number; y: number } | null {
+function paletteAnchor(type: string): { pt: { x: number; y: number }; rect: DOMRect } | null {
   const btn = document.querySelector<HTMLElement>(`[data-iot-palette="${CSS.escape(type)}"]`)
     ?? document.querySelector<HTMLElement>('[data-iot-add-part]')
   if (!btn) return null
   btn.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   const r = btn.getBoundingClientRect()
   if (r.width === 0) return null
-  return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+  return { pt: { x: r.left + r.width / 2, y: r.top + r.height / 2 }, rect: r }
+}
+
+function canvasCenter(): { x: number; y: number } | null {
+  const el = document.querySelector<HTMLElement>('[data-iot-canvas]')
+  if (!el) return null
+  const r = el.getBoundingClientRect()
+  if (r.width === 0 || r.height === 0) return null
+  return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }
 }
 
 // ------------------------------------------------------------------ sửa mạch
@@ -494,6 +587,27 @@ function resolvePin(doc: CircuitDoc, raw: string): { ref: CircuitPin } | { error
       const a = /^a(\d)$/.exec(lower)
       if (!pin && a) pin = pins.find(p => p.id.toLowerCase().startsWith(`a${a[1]}`))
     }
+  } else if (!pin) {
+    // Bí danh chân thông dụng cho cảm biến / relay / module (vd DATA→DAT trên DHT22, IN1→IN trên Relay 1 kênh, AOUT→A0)
+    if (/^(gnd|ground|0v|mass|v-|vn)$/.test(lower)) {
+      const gnds = pins.filter(p => p.role === 'gnd')
+      if (gnds.length === 1) pin = gnds[0]
+    } else if (/^(vcc|5v|3v3|3\.3v|vin|v\+|vp)$/.test(lower)) {
+      const pwrs = pins.filter(p => p.role === 'pwr')
+      if (pwrs.length === 1) pin = pwrs[0]
+    } else if (/^(ao|aout|analog)$/.test(lower)) {
+      pin = pins.find(p => p.id.toLowerCase() === 'a0' || p.id.toLowerCase() === 'out')
+    } else if (/^(do|dout|digital)$/.test(lower)) {
+      pin = pins.find(p => p.id.toLowerCase() === 'd0' || p.id.toLowerCase() === 'do' || p.id.toLowerCase() === 'out')
+    } else if (/^(in1|ctrl)$/.test(lower) && part.type === 'relay') {
+      pin = pins.find(p => p.id === 'IN')
+    } else if (/^(data|dat|dq|out|sig|signal|s)$/.test(lower)) {
+      pin = pins.find(p => /^(dat|data|dq|out|sig|s)$/i.test(p.id))
+      if (!pin) {
+        const sigs = pins.filter(p => p.role !== 'pwr' && p.role !== 'gnd')
+        if (sigs.length === 1) pin = sigs[0]
+      }
+    }
   }
   if (!pin) return { error: `Linh kiện "${part.id}" (${part.type}) không có chân "${pinRaw}". Chân hợp lệ: ${describePins(pins)}.` }
   return { ref: { part: part.id, pin: pin.id } }
@@ -520,16 +634,27 @@ function wireColorFor(doc: CircuitDoc, a: CircuitPin, b: CircuitPin, requested?:
 let wireSeq = 0
 const newWireId = () => `w${Date.now().toString(36)}${(wireSeq++).toString(36)}`
 
+type WireVisualItem = { from: { x: number; y: number }; to: { x: number; y: number }; color: string; label: string }
+
 type Visual =
+  | { kind: 'clear' }
   | { kind: 'add'; type: string; at: { x: number; y: number }; label: string }
   | { kind: 'move'; from: { x: number; y: number }; to: { x: number; y: number }; label: string }
   | { kind: 'point'; at: { x: number; y: number }; label: string }
   | { kind: 'wire'; from: { x: number; y: number }; to: { x: number; y: number }; color: string; label: string }
+  | { kind: 'wires'; list: WireVisualItem[] }
   | { kind: 'none' }
 
 /** Áp một thao tác lên bản sao mạch (thuần hàm). Trả về mạch mới + mô tả hoạt ảnh, hoặc lỗi. */
 function applyOp(doc: CircuitDoc, op: CircuitOp): { doc: CircuitDoc; visual: Visual; note: string } | { error: string } {
   switch (op.op) {
+    case 'clear_circuit': {
+      return {
+        doc: { ...doc, parts: [], wires: [] },
+        visual: { kind: 'clear' },
+        note: `xoá sạch mạch 2D cũ (${doc.parts.length} linh kiện)`,
+      }
+    }
     case 'add_part': {
       const type = String(op.type ?? '').trim()
       if (!PART_DEFS[type]) {
@@ -624,6 +749,40 @@ function applyOp(doc: CircuitDoc, op: CircuitOp): { doc: CircuitDoc; visual: Vis
         note: `✂ ${refStr(a.ref)}—${refStr(b.ref)}`,
       }
     }
+    case 'auto_wire_part': {
+      if (!op.id || !String(op.id).trim()) {
+        return { error: 'auto_wire_part cần trường "id" của linh kiện (ví dụ {"op":"auto_wire_part","id":"dht1"}).' }
+      }
+      const part = doc.parts.find(p => p.id === op.id) ?? doc.parts.find(p => p.id.toLowerCase() === String(op.id ?? '').toLowerCase())
+      if (!part) return { error: `Không có linh kiện id "${op.id ?? ''}".` }
+      const board = boardOf(doc)
+      if (!board) return { error: 'Mạch chưa có board vi điều khiển để tự nối dây.' }
+      if (isBoardPart(part.type)) return { error: 'Chọn một linh kiện (không phải board) cho auto_wire_part.' }
+      const suggested = suggestPins(doc, part, board)
+      const picks: Record<string, string> = {}
+      const linked: string[] = []
+      for (const s of suggested) {
+        if (s.pick) {
+          picks[s.pin.id] = s.pick
+          if (!s.now) linked.push(`${s.pin.id}→${s.pick}`)
+        }
+      }
+      if (!linked.length) return { doc, visual: { kind: 'none' }, note: `${part.id}: không có chân trống cần nối thêm` }
+      const next = rewire(doc, part, board, picks)
+      const addedWires = next.wires
+        .filter(nw => !doc.wires.some(ow => sameWire(ow, nw.a, nw.b)))
+        .flatMap(w => {
+          const pa = pinPos(next, w.a), pb = pinPos(next, w.b)
+          return pa && pb ? [{ from: pa, to: pb, color: w.color ?? '#22c55e', label: `${refStr(w.a)} → ${refStr(w.b)}` }] : []
+        })
+      return {
+        doc: next,
+        visual: addedWires.length
+          ? { kind: 'wires', list: addedWires }
+          : { kind: 'wire', from: partCenter(part), to: partCenter(board), color: '#22c55e', label: `Tự nối ${part.id}: ${linked.join(', ')}` },
+        note: `⚡ ${part.id}: ${linked.join(', ')}`,
+      }
+    }
     case 'auto_layout':
       return { doc: resolveOverlaps(doc), visual: { kind: 'none' }, note: 'sắp xếp lại' }
     default:
@@ -631,18 +790,35 @@ function applyOp(doc: CircuitDoc, op: CircuitOp): { doc: CircuitDoc; visual: Vis
   }
 }
 
-async function animate(visual: Visual, speed: number, signal?: AbortSignal) {
-  if (visual.kind === 'none' || prefersReducedMotion()) return
+async function animateSingleWire(w: WireVisualItem, speed: number, signal?: AbortSignal) {
+  const from = toScreen(w.from.x, w.from.y), to = toScreen(w.to.x, w.to.y)
+  if (!from || !to) return
+  setCursorLabel(`Nối dây: ${w.label}`)
+  await moveCursorTo(from, { signal, speed })
+  rippleAt(from)
+  setCursorTether({ from, color: w.color })
+  setCursorHolding(true)
+  await moveCursorTo(to, { signal, speed })
+  setCursorHolding(false)
+  setCursorTether(null)
+  rippleAt(to)
+}
+
+async function animate(visual: Visual, speed: number, signal?: AbortSignal, emptyBeforeAdd = false) {
+  if (visual.kind === 'none' || visual.kind === 'clear' || prefersReducedMotion()) return
   if (visual.kind === 'add') {
-    const to = toScreen(visual.at.x, visual.at.y)
-    const from = paletteAnchor(visual.type)
+    const to = emptyBeforeAdd ? (canvasCenter() ?? toScreen(visual.at.x, visual.at.y)) : (toScreen(visual.at.x, visual.at.y) ?? canvasCenter())
+    const fromAnchor = paletteAnchor(visual.type)
     if (!to) return
-    if (from) {
+    if (fromAnchor) {
       await nextFrames(1)
-      const freshFrom = paletteAnchor(visual.type) ?? from
+      const freshAnchor = paletteAnchor(visual.type) ?? fromAnchor
+      highlightRect(freshAnchor.rect)
       setCursorLabel(`Kéo linh kiện: ${visual.label}`)
-      await moveCursorTo(freshFrom, { signal, speed })
-      rippleAt(freshFrom)
+      await moveCursorTo(freshAnchor.pt, { signal, speed })
+      rippleAt(freshAnchor.pt)
+      await sleep(75, signal)
+      highlightRect(null)
     }
     setCursorHolding(true, visual.label)
     await moveCursorTo(to, { signal, speed })
@@ -663,17 +839,13 @@ async function animate(visual: Visual, speed: number, signal?: AbortSignal) {
     await moveCursorTo(at, { signal, speed })
     rippleAt(at)
   } else if (visual.kind === 'wire') {
-    const from = toScreen(visual.from.x, visual.from.y), to = toScreen(visual.to.x, visual.to.y)
-    if (!from || !to) return
-    setCursorLabel(`Nối dây: ${visual.label}`)
-    await moveCursorTo(from, { signal, speed })
-    rippleAt(from)
-    setCursorTether({ from, color: visual.color })
-    setCursorHolding(true)
-    await moveCursorTo(to, { signal, speed })
-    setCursorHolding(false)
-    setCursorTether(null)
-    rippleAt(to)
+    await animateSingleWire(visual, speed, signal)
+  } else if (visual.kind === 'wires') {
+    const wSpeed = Math.min(speed, visual.list.length > 3 ? 0.55 : 0.72)
+    for (const w of visual.list) {
+      if (signal?.aborted) break
+      await animateSingleWire(w, wSpeed, signal)
+    }
   }
 }
 
@@ -682,6 +854,14 @@ async function animate(visual: Visual, speed: number, signal?: AbortSignal) {
 let getHandles: (() => IotLabHandles) | null = null
 let userTouched = false
 let executing = false
+let circuitEditedThisRun = false
+let circuitClearedThisRun = false
+let circuitFailedPendingFix = false
+let codeEditedThisRun = false
+let sim2DVerifiedThisRun = false
+let modelEditedThisRun = false
+let resetApprovedThisRun = false
+let editApprovedThisRun = false
 
 function takeRestorePoint(h: IotLabHandles) {
   if (useIotAgentState.getState().restorePoint) return
@@ -702,8 +882,15 @@ function noteChange() {
 
 const EDIT_CONSENT = {
   key: 'iot-edit',
-  title: 'Cho Cú sửa mạch và code trong IoT Lab này?',
-  detail: 'Cú sẽ tự kéo thả linh kiện, nối dây và viết code ngay trên màn hình. Thay đổi chưa được lưu lên máy chủ, hoàn tác được bằng Ctrl+Z hoặc nút "Khôi phục về trước khi Cú thao tác".',
+  title: 'Cho Cú sửa mạch, mô hình 3D và code trong IoT Lab này?',
+  detail: 'Cú sẽ tự kéo thả linh kiện, dựng mô hình 3D, nối dây/khe chấp hành và viết code ngay trên màn hình. Thay đổi chưa được lưu lên máy chủ, hoàn tác được bằng Ctrl+Z hoặc nút "Khôi phục về trước khi Cú thao tác".',
+}
+
+async function ensureEditConsent(rt: SurfaceRuntime): Promise<boolean> {
+  if (editApprovedThisRun || resetApprovedThisRun) return true
+  const okConsent = await rt.requestConsent(EDIT_CONSENT.key, EDIT_CONSENT.title, EDIT_CONSENT.detail)
+  if (okConsent) editApprovedThisRun = true
+  return okConsent
 }
 
 /** Người dùng tự thao tác giữa chừng → hỏi có cho Cú làm tiếp không (để hai bên không ghi đè nhau). */
@@ -728,24 +915,61 @@ async function circuitTool(args: Record<string, unknown>, rt: SurfaceRuntime): P
     else probe = r.doc
   })
   if (errors.length) {
-    return fail(`Lô thao tác mạch có ${errors.length} lỗi — CHƯA áp dụng thao tác nào`, `${errors.join('\n')}\nSửa các lỗi trên rồi gửi lại TOÀN BỘ lô.\n\nMạch hiện tại:\n${circuitText(h.circuit())}`)
+    circuitFailedPendingFix = true
+    return fail(
+      `Lô thao tác mạch có ${errors.length} lỗi — CHƯA áp dụng thao tác nào`,
+      `${errors.join('\n')}\nGợi ý: nếu muốn xóa toàn bộ mạch 2D cũ để lắp mới, đặt {"op":"clear_circuit"} ở đầu danh sách ops. Sửa các lỗi trên rồi gửi lại TOÀN BỘ lô.\n\nMạch hiện tại:\n${circuitText(h.circuit())}`,
+    )
   }
 
-  if (!(await rt.requestConsent(EDIT_CONSENT.key, EDIT_CONSENT.title, EDIT_CONSENT.detail))) {
+  const curCircuit = h.circuit()
+  const hasClear = ops.some(o => o.op === 'clear_circuit')
+  const removeOps = ops.filter(o => o.op === 'remove_part')
+  const removesBoard = removeOps.some(o => {
+    const p = curCircuit.parts.find(x => x.id === o.id)
+    return p && isBoardPart(p.type)
+  })
+  const existingModelCount = curCircuit.model?.items.length ?? 0
+  const destructiveCircuit =
+    (curCircuit.parts.length > 0 || existingModelCount > 0) &&
+    (hasClear || (curCircuit.parts.length >= 2 && (removesBoard || removeOps.length >= 2)))
+
+  // Hỏi xác nhận TRƯỚC khi phóng to / chuyển màn hình để giao diện không nhảy bất ngờ
+  if (destructiveCircuit && !resetApprovedThisRun) {
+    const keepOld = await rt.requestConsent(
+      'iot-keep-or-reset-circuit',
+      'Đã có mạch & mô hình hiện tại — làm tiếp hay xóa làm lại?',
+      `IoT Lab đang có ${curCircuit.parts.length} linh kiện 2D${existingModelCount ? ` và ${existingModelCount} vật 3D` : ''}. Bạn muốn giữ bài cũ để làm tiếp hay xóa sạch làm lại từ đầu (2D → 3D)?`,
+      { always: true, allowLabel: 'Giữ cái cũ, làm tiếp', denyLabel: 'Làm lại từ đầu (xóa cũ)', abortOnDeny: false },
+    )
+    if (keepOld) {
+      return fail(
+        'Người dùng chọn GIỮ mạch & mô hình cũ để làm tiếp',
+        `KHÔNG gọi clear_circuit, không xóa board hay gỡ hàng loạt linh kiện cũ. Hãy đọc lại bằng iot_read và chỉ thêm/sửa/nối bổ sung trên mạch hiện có:\n${circuitText(curCircuit)}`,
+      )
+    }
+    resetApprovedThisRun = true
+    editApprovedThisRun = true
+  } else if (!(await ensureEditConsent(rt))) {
     return fail('Người dùng không cho phép Cú sửa mạch', 'Người dùng đã từ chối. Dừng lại, không thử lại; hướng dẫn bằng lời nếu cần.')
   }
 
-  h.showLab()
-  h.ensurePanes()
+  // Bật phóng to khung Mạch 2D + cột Linh kiện bên trái để thấy rõ toàn bộ hoạt ảnh xóa & kéo thả
+  h.setStage('2d-circuit')
+  await sleep(220, rt.signal)
   await nextFrames(4)
   fitCanvas()
   await nextFrames(2)
   h = getHandles!()
   takeRestorePoint(h)
+  if (hasClear) {
+    h.setLibs('')
+    circuitClearedThisRun = true
+  }
   showCursor()
   userTouched = false
 
-  const speed = ops.length > 14 ? 0.45 : ops.length > 6 ? 0.7 : 1
+  const speed = ops.length > 14 ? 0.52 : ops.length > 6 ? 0.72 : 0.92
   let doc = h.circuit()
   let committed = false
   const notes: string[] = []
@@ -757,13 +981,34 @@ async function circuitTool(args: Record<string, unknown>, rt: SurfaceRuntime): P
       notes.push('(dừng vì người dùng tự thao tác)')
       break
     }
-    // người dùng có thể đã đổi mạch trong lúc Cú tạm dừng → lấy lại bản mới nhất
     const current = getHandles!().circuit()
     if (current !== doc) doc = current
+
+    if (op.op === 'clear_circuit' && doc.parts.length > 0 && !prefersReducedMotion()) {
+      // Diễn hoạt ảnh Cú gỡ các linh kiện 2D cũ rõ ràng trước khi dọn sạch bàn mạch
+      const targets = [...doc.parts].slice(0, 5)
+      for (const oldPart of targets) {
+        if (rt.signal?.aborted) break
+        const at = toScreen(partCenter(oldPart).x, partCenter(oldPart).y)
+        setCursorLabel(`Xóa mạch cũ: ${partDisplayName(oldPart.type)} (${oldPart.id})`)
+        if (at) {
+          await moveCursorTo(at, { signal: rt.signal, speed: 0.45 })
+          rippleAt(at)
+        }
+        const remainParts = doc.parts.filter(p => p.id !== oldPart.id)
+        const remainWires = doc.wires.filter(w => w.a.part !== oldPart.id && w.b.part !== oldPart.id)
+        doc = { ...doc, parts: remainParts, wires: remainWires }
+        if (!committed) { getHandles!().commitCircuit(doc); committed = true }
+        else getHandles!().replaceCircuit(doc)
+        await nextFrames(2)
+      }
+    }
+
+    const wasEmpty = doc.parts.length === 0
     const r = applyOp(doc, op)
     if ('error' in r) { notes.push(`✕ ${r.error}`); break }
     rt.log(r.note)
-    await animate(r.visual, speed, rt.signal)
+    await animate(r.visual, speed, rt.signal, wasEmpty)
     if (rt.signal?.aborted) break
     // Never commit an animation's stale copy over an edit made during the drag.
     if (!(await checkUserInterruption(rt)) || rt.signal?.aborted) break
@@ -776,20 +1021,500 @@ async function circuitTool(args: Record<string, unknown>, rt: SurfaceRuntime): P
     applied += 1
     notes.push(r.note)
     await nextFrames(2)
-    if (r.visual.kind === 'add' || r.visual.kind === 'move') { fitCanvas(); await nextFrames(2) }
+    if (r.visual.kind === 'add' || r.visual.kind === 'move' || r.visual.kind === 'clear') { fitCanvas(); await nextFrames(2) }
   }
 
   setCursorTether(null)
   setCursorHolding(false)
   highlightRect(null)
-  if (committed) { noteChange(); fitCanvas() }
+  if (committed) {
+    circuitEditedThisRun = true
+    circuitFailedPendingFix = false
+    sim2DVerifiedThisRun = false
+    if (removesBoard) circuitClearedThisRun = true
+    noteChange()
+    fitCanvas()
+  }
   await nextFrames(2)
   const after = getHandles!().circuit()
   const stoppedEarly = applied < ops.length
   const summary = stoppedEarly
     ? `Đã áp dụng ${applied}/${ops.length} thao tác mạch rồi dừng`
     : `Đã áp dụng ${applied} thao tác mạch (một bước hoàn tác)`
-  return { success: !stoppedEarly, summary, output: `${summary}\n${notes.join('; ')}\n\nMạch sau khi sửa:\n${circuitText(after)}` }
+  return {
+    success: !stoppedEarly,
+    summary,
+    output: `${summary}\n${notes.join('; ')}\n\nMạch sau khi sửa:\n${circuitText(after)}\n👉 Bước tiếp theo: gọi iot_code viết sketch.ino khớp đúng chân GPIO trên, rồi gọi iot_sim action="run" để chạy kiểm tra trên màn hình 2D TRƯỚC khi sang 3D.`,
+  }
+}
+
+// ------------------------------------------------------------------ Xưởng mô hình 3D
+
+function studioCenter(): { x: number; y: number } | null {
+  const el = modelStudio?.dom() ?? document.querySelector<HTMLElement>('[aria-label="Xưởng mô hình 3D"]')
+  if (!el) return null
+  const r = el.getBoundingClientRect()
+  if (r.width === 0 || r.height === 0) return null
+  return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }
+}
+
+function projectModelPoint(pt: V3): { x: number; y: number } | null {
+  return modelStudio?.project3D(pt) ?? studioCenter()
+}
+
+function modelPaletteAnchor(type: string): { pt: { x: number; y: number }; rect: DOMRect } | null {
+  const btn = document.querySelector<HTMLElement>(`[data-iot-model-palette="${CSS.escape(type)}"]`)
+    ?? document.querySelector<HTMLElement>('[data-iot-model-sync2d]')
+  if (!btn) return null
+  btn.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  const r = btn.getBoundingClientRect()
+  if (r.width === 0) return null
+  return { pt: { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }, rect: r }
+}
+
+function loosePartAnchor(partId: string): { pt: { x: number; y: number }; rect?: DOMRect } | null {
+  const btn = document.querySelector<HTMLElement>(`[data-iot-model-loose="${CSS.escape(partId)}"]`)
+    ?? document.querySelector<HTMLElement>('[data-iot-model-sync2d]')
+  if (btn) {
+    btn.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    const r = btn.getBoundingClientRect()
+    if (r.width > 0) return { pt: { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }, rect: r }
+  }
+  const part = getHandles?.().circuit().parts.find(p => p.id === partId)
+  if (part) {
+    const pt = toScreen(partCenter(part).x, partCenter(part).y)
+    if (pt) return { pt }
+  }
+  return null
+}
+
+/** Ánh xạ danh sách focusIds (có thể chứa id vật 3D hoặc id linh kiện mạch 2D) sang id thực tế của vật 3D trên bàn. */
+function resolveModelFocusIds(model: ModelDoc | undefined, rawIds?: string[]): string[] {
+  const items = model?.items ?? []
+  if (!rawIds?.length || !items.length) return []
+  const out: string[] = []
+  const push = (id: string) => { if (!out.includes(id)) out.push(id) }
+  for (const raw of rawIds) {
+    const key = String(raw ?? '').trim().toLowerCase()
+    if (!key) continue
+    for (const it of items) {
+      if (it.hidden) continue
+      const matchId = it.id.toLowerCase() === key
+      const matchPart = it.type === 'part' && it.part?.toLowerCase() === key
+      const matchLink = it.links ? Object.values(it.links).some(v => v.toLowerCase() === key) : false
+      if (matchId || matchPart || matchLink) push(it.id)
+    }
+  }
+  return out
+}
+
+async function waitForModelStudio(timeoutMs = 2400): Promise<boolean> {
+  const t0 = performance.now()
+  while (performance.now() - t0 < timeoutMs) {
+    if (modelStudio && modelStudio.dom()) return true
+    await sleep(60)
+  }
+  return !!modelStudio
+}
+
+async function animateModelVisual(visual: ModelVisual, speed: number, usePalette: boolean, signal?: AbortSignal) {
+  if (visual.kind === 'none' || prefersReducedMotion()) return
+  if (visual.kind === 'add') {
+    const to = projectModelPoint(visual.to)
+    if (!to) return
+    const from = usePalette ? modelPaletteAnchor(visual.type) : null
+    if (from) {
+      highlightRect(from.rect)
+      setCursorLabel(`Kéo vào 3D: ${visual.label}`)
+      await moveCursorTo(from.pt, { signal, speed })
+      rippleAt(from.pt)
+      await sleep(70, signal)
+      highlightRect(null)
+    } else {
+      setCursorLabel(`Đặt 3D: ${visual.label}`)
+    }
+    setCursorHolding(true, visual.label)
+    await moveCursorTo(to, { signal, speed })
+    setCursorHolding(false)
+    rippleAt(to)
+  } else if (visual.kind === 'mount') {
+    const to = projectModelPoint(visual.to)
+    if (!to) return
+    const from = usePalette ? loosePartAnchor(visual.partId) : null
+    if (from) {
+      if (from.rect) highlightRect(from.rect)
+      setCursorLabel(`Kéo thiết bị 2D → 3D: ${visual.label}`)
+      await moveCursorTo(from.pt, { signal, speed })
+      rippleAt(from.pt)
+      await sleep(70, signal)
+      highlightRect(null)
+    } else {
+      setCursorLabel(`Gắn 3D: ${visual.label}`)
+    }
+    setCursorHolding(true, visual.label)
+    await moveCursorTo(to, { signal, speed })
+    setCursorHolding(false)
+    rippleAt(to)
+  } else if (visual.kind === 'move') {
+    const from = projectModelPoint(visual.from)
+    const to = projectModelPoint(visual.to)
+    if (!from || !to) return
+    setCursorLabel(visual.label)
+    await moveCursorTo(from, { signal, speed })
+    setCursorHolding(true, visual.label)
+    await moveCursorTo(to, { signal, speed })
+    setCursorHolding(false)
+    rippleAt(to)
+  } else if (visual.kind === 'link') {
+    const from = projectModelPoint(visual.from)
+    const to = projectModelPoint(visual.to)
+    if (!from || !to) return
+    setCursorLabel(visual.label)
+    await moveCursorTo(from, { signal, speed })
+    rippleAt(from)
+    setCursorTether({ from, color: visual.color })
+    setCursorHolding(true)
+    await moveCursorTo(to, { signal, speed })
+    setCursorHolding(false)
+    setCursorTether(null)
+    rippleAt(to)
+  } else if (visual.kind === 'point') {
+    const at = projectModelPoint(visual.at)
+    if (!at) return
+    setCursorLabel(visual.label)
+    await moveCursorTo(at, { signal, speed })
+    rippleAt(at)
+  } else if (visual.kind === 'scene') {
+    const at = studioCenter()
+    if (!at) return
+    setCursorLabel(visual.label)
+    await moveCursorTo(at, { signal, speed })
+    rippleAt(at)
+  }
+}
+
+async function stageExpanded3D(
+  h: IotLabHandles,
+  opts: { operate: boolean; showLog: boolean; zoom?: number; focusIds?: string[] },
+): Promise<void> {
+  h.setStage('3d-run')
+  h.setZenLog(opts.showLog)
+  h.setOperate(opts.operate)
+  await waitForModelStudio(2600)
+  await nextFrames(3)
+  modelStudio?.setInspector(false)
+  if (opts.zoom != null && modelStudio) {
+    const curModel = getHandles!().circuit().model
+    const items = curModel?.items ?? []
+    const resolved = resolveModelFocusIds(curModel, opts.focusIds)
+    const targets = resolved.length
+      ? resolved
+      : items
+          .filter(i => !i.hidden && (i.type === 'part' || (i.links && Object.keys(i.links).length > 0) || ['car', 'person', 'barrier', 'door', 'gate', 'street-light', 'lamp', 'stand-fan', 'ceiling-fan', 'exhaust-fan'].includes(i.type)))
+          .map(i => i.id)
+    if (targets.length) {
+      modelStudio.setCamera('focus', { zoom: opts.zoom, focusIds: targets })
+    } else {
+      modelStudio.setCamera('iso', { zoom: Math.min(0.85, opts.zoom + 0.12) })
+    }
+    await nextFrames(4)
+  }
+}
+
+async function applySetView(op: ModelOp, h: IotLabHandles): Promise<string> {
+  const parts: string[] = []
+  if (op.expand === true && (op.bench == null || op.bench === 'model')) {
+    h.setStage('3d-run')
+    parts.push('phóng to 3D')
+  } else if (typeof op.expand === 'boolean') {
+    h.setZen(op.expand)
+    parts.push(op.expand ? 'phóng to' : 'thu nhỏ')
+  }
+  if (op.bench === 'circuit' || op.bench === 'model' || op.bench === 'both') {
+    h.setBench(op.bench)
+    parts.push(`khung=${op.bench}`)
+    if (op.bench !== 'circuit') await waitForModelStudio()
+  } else if (h.bench === 'circuit' && (op.camera || op.liftRoof != null || op.cutAxis != null || op.walk != null || op.showWires != null)) {
+    h.setBench('both')
+    await waitForModelStudio()
+  }
+  if (op.operate != null) {
+    h.setOperate(op.operate)
+    parts.push(op.operate ? 'Vận hành' : 'Lắp ghép')
+  }
+  const resolvedFocus = resolveModelFocusIds(h.circuit().model, op.focusIds)
+  const effectiveFocus = resolvedFocus.length ? resolvedFocus : op.focusIds
+  if (effectiveFocus?.length && !op.operate && !h.operate) h.setModelSel(effectiveFocus)
+  if (modelStudio) {
+    if (typeof op.inspector === 'boolean') { modelStudio.setInspector(op.inspector); parts.push(op.inspector ? 'hiện thông số' : 'ẩn thông số') }
+    if (op.liftRoof != null) { modelStudio.setLiftRoof(op.liftRoof); parts.push(op.liftRoof ? 'nhấc mái' : 'đậy mái') }
+    if (op.showWires != null) { modelStudio.setShowWires(op.showWires); parts.push(op.showWires ? 'hiện dây' : 'ẩn dây') }
+    if (op.cutAxis === 'off') { modelStudio.setCut(null); parts.push('tắt mặt cắt') }
+    else if (op.cutAxis === 'x' || op.cutAxis === 'y' || op.cutAxis === 'z') {
+      modelStudio.setCut({ axis: op.cutAxis, at: op.cutAt, flip: op.cutFlip })
+      parts.push(`mặt cắt ${op.cutAxis}`)
+    }
+    if (op.walk != null) {
+      modelStudio.setWalk(op.walk)
+      parts.push(op.walk ? 'đi trong nhà' : 'thoát đi trong nhà')
+    }
+    if (op.camera === 'iso' || op.camera === 'top' || op.camera === 'front' || op.camera === 'side' || op.camera === 'focus') {
+      await nextFrames(2)
+      const zoom = op.zoom != null && Number.isFinite(Number(op.zoom)) ? Math.min(2, Math.max(0.3, Number(op.zoom))) : undefined
+      const yawDeg = op.yaw != null && Number.isFinite(Number(op.yaw)) ? Number(op.yaw) : undefined
+      const camMode: IotCamView = op.camera === 'focus' && (!effectiveFocus || !effectiveFocus.length) ? 'iso' : op.camera
+      modelStudio.setCamera(camMode, { zoom, yawDeg, focusIds: effectiveFocus })
+      parts.push(`camera=${camMode}${zoom ? ` zoom=${zoom}` : ''}`)
+    }
+  }
+  return parts.length ? `góc nhìn: ${parts.join(', ')}` : 'đổi góc nhìn 3D'
+}
+
+async function modelTool(args: Record<string, unknown>, rt: SurfaceRuntime): Promise<Outcome> {
+  const ops = (Array.isArray(args.ops) ? args.ops : []) as ModelOp[]
+  if (!ops.length) return fail('iot_model cần danh sách ops.')
+  if (ops.length > 60) return fail('Mỗi lần gọi iot_model tối đa 60 thao tác — chia thành nhiều lô.')
+
+  let h = getHandles!()
+  const hasEdit = ops.some(o => o.op !== 'set_view')
+  const existingItemCount = h.circuit().model?.items.length ?? 0
+  const resetsModel = ops.some(o => o.op === 'clear_model' || o.op === 'load_template')
+
+  // CHỐT CỨNG QUY TRÌNH 2D → 3D TRƯỚC MỌI THAY ĐỔI GIAO DIỆN (kể cả clear_model!):
+  // Tuyệt đối không cho phép nhảy sang 3D xóa/dựng trước khi hoàn tất & chạy kiểm tra Mạch 2D.
+  if (circuitFailedPendingFix) {
+    return fail(
+      'Cần sửa lỗi Mạch 2D (iot_circuit) trước khi sang Mô hình 3D',
+      'Lô iot_circuit trước đó bị lỗi nên chưa áp dụng được. Hãy gọi lại iot_circuit → iot_code → iot_sim action="run" (chạy thử trên màn hình 2D) hoàn chỉnh trước, rồi mới gọi iot_model!',
+    )
+  }
+  if (hasEdit && h.circuit().parts.length === 0) {
+    return fail(
+      'Cần dựng & chạy thử Mạch 2D trước khi dựng Mô hình 3D',
+      'Mạch 2D đang TRỐNG (chưa có board hay linh kiện nào). Theo quy trình bắt buộc 2D → 3D: (1) gọi iot_circuit lắp mạch 2D, (2) gọi iot_code viết code, (3) gọi iot_sim action="run" chạy thử trên màn hình 2D TRƯỚC, rồi mới gọi iot_model chuyển sang 3D.',
+    )
+  }
+  if (hasEdit && (resetsModel || circuitEditedThisRun || codeEditedThisRun) && !sim2DVerifiedThisRun) {
+    const why = !circuitEditedThisRun && !codeEditedThisRun
+      ? 'KHÔNG được mở/xóa Mô hình 3D trước Mạch 2D! Khi làm mới dự án, phải thực hiện GIAI ĐOẠN 2D trước: (1) gọi iot_circuit (dùng clear_circuit ở đầu lô nếu xóa mạch cũ, rồi lắp linh kiện & nối dây), (2) gọi iot_code viết code, (3) gọi iot_sim action="run" chạy kiểm tra trên màn hình 2D. Chỉ sau khi 2D chạy thành công mới được gọi iot_model sang 3D!'
+      : 'Bạn đã sửa Mạch 2D / Code nhưng CHƯA chạy kiểm tra trên màn hình 2D! Hãy gọi iot_sim với action="run" để biên dịch & chạy thử trên màn hình 2D trước, rồi mới gọi iot_model để chuyển sang Mô hình 3D.'
+    return fail('SAI THỨ TỰ QUY TRÌNH: Phải hoàn tất & chạy Mạch 2D trước khi chuyển sang 3D', why)
+  }
+
+  const { errors } = validateModelBatch(h.circuit(), ops)
+  if (errors.length) {
+    return fail(
+      `Lô thao tác 3D có ${errors.length} lỗi — CHƯA áp dụng thao tác nào`,
+      `${errors.join('\n')}\nSửa các lỗi trên rồi gửi lại TOÀN BỘ lô.\n\n${describeModelDoc(h.circuit(), h.circuit().model, { limit: 30 })}`,
+    )
+  }
+
+  if (resetsModel && existingItemCount > 0 && !resetApprovedThisRun) {
+    const resetKind = ops.some(o => o.op === 'load_template') ? 'nạp mẫu mới ghi đè mô hình 3D hiện tại' : 'xóa sạch toàn bộ mô hình 3D hiện tại'
+    const keepOld = await rt.requestConsent(
+      'iot-keep-or-reset-model',
+      'Đã có mô hình 3D hiện tại — làm tiếp hay làm lại?',
+      `Trên bàn 3D đang có ${existingItemCount} vật. Cú định ${resetKind}. Bạn muốn giữ mô hình cũ để làm tiếp hay xóa làm lại từ đầu?`,
+      { always: true, allowLabel: 'Giữ cái cũ, làm tiếp', denyLabel: 'Làm lại từ đầu (xóa cũ)', abortOnDeny: false },
+    )
+    if (keepOld) {
+      return fail(
+        'Người dùng chọn GIỮ mô hình 3D cũ để làm tiếp',
+        `KHÔNG gọi clear_model hay load_template nữa! Hãy đọc mô hình hiện tại bằng iot_read(sections=['model']) rồi chỉ gắn bổ sung linh kiện mới (mount_all_parts gatherHub=true / mount_part) và link_slot trên mô hình đang có.\n\n${describeModelDoc(h.circuit(), h.circuit().model, { limit: 30 })}`,
+      )
+    }
+    resetApprovedThisRun = true
+    editApprovedThisRun = true
+  } else if (hasEdit && !(await ensureEditConsent(rt))) {
+    return fail('Người dùng không cho phép Cú sửa mô hình 3D', 'Người dùng đã từ chối. Dừng lại, không thử lại; hướng dẫn bằng lời nếu cần.')
+  }
+
+  if (hasEdit) {
+    // Mở chế độ Lắp ghép 3D toàn khung CÓ HIỆN CỘT MÔ HÌNH BÊN TRÁI để người dùng thấy rõ hoạt ảnh kéo thả vật 3D & thiết bị từ "LINH KIỆN CHƯA GẮN"
+    h.setStage('3d-build')
+    await waitForModelStudio(2600)
+    modelStudio?.setInspector(false)
+    await sleep(240, rt.signal)
+  } else {
+    h.showLab()
+    if (h.bench === 'circuit' && ops.some(o => o.bench !== 'circuit')) {
+      h.setBench('model')
+      await waitForModelStudio(2600)
+    }
+  }
+  await nextFrames(4)
+  h = getHandles!()
+
+  if (hasEdit) {
+    takeRestorePoint(h)
+    if (h.operate && h.status !== 'running') h.setOperate(false)
+    showCursor()
+    userTouched = false
+  }
+
+  const editCount = ops.filter(o => o.op !== 'set_view').length
+  const speed = editCount > 18 ? 0.35 : editCount > 6 ? 0.55 : 0.85
+  const usePalette = editCount <= 28
+  let committed = false
+  const notes: string[] = []
+  let applied = 0
+  let curModel: ModelDoc = structuredClone(h.circuit().model ?? emptyModel())
+
+  const commitModelStep = (nextModel: ModelDoc, focusIds?: string[]) => {
+    const latest = getHandles!()
+    const nextDoc: CircuitDoc = { ...latest.circuit(), model: nextModel }
+    curModel = nextModel
+    if (!committed) { latest.commitCircuit(nextDoc); committed = true }
+    else latest.replaceCircuit(nextDoc)
+    if (focusIds?.length) {
+      modelStudio?.pulseItems(focusIds)
+      if (editCount <= 14) latest.setModelSel(focusIds)
+    }
+  }
+
+  for (const op of ops) {
+    if (rt.signal?.aborted) break
+    if (hasEdit && !(await checkUserInterruption(rt))) {
+      notes.push('(dừng vì người dùng tự thao tác)')
+      break
+    }
+    h = getHandles!()
+    if (op.op === 'set_view') {
+      const note = await applySetView(op, h)
+      rt.log(note)
+      notes.push(note)
+      applied += 1
+      await nextFrames(2)
+      continue
+    }
+
+    const latestModel = h.circuit().model ?? emptyModel()
+    if (latestModel !== curModel && applied > 0 && committed) {
+      curModel = structuredClone(latestModel)
+    } else if (!committed) {
+      curModel = structuredClone(latestModel)
+    }
+
+    // Hoạt ảnh xóa mô hình 3D cũ rõ ràng trước khi dọn bàn
+    if (op.op === 'clear_model' && curModel.items.length > 0 && !prefersReducedMotion()) {
+      const sample = curModel.items.filter(i => !i.hidden).slice(0, 3)
+      for (const it of sample) {
+        if (rt.signal?.aborted) break
+        const at = projectModelPoint([it.p[0], it.p[1] + it.s[1] * 0.5, it.p[2]])
+        setCursorLabel(`Xóa mô hình 3D cũ: ${it.name ?? it.type}`)
+        if (at) {
+          await moveCursorTo(at, { signal: rt.signal, speed: 0.45 })
+          rippleAt(at)
+        }
+      }
+    }
+
+    // Tách mount_all_parts thành hoạt ảnh kéo từng linh kiện từ cột "LINH KIỆN CHƯA GẮN" sang 3D rồi mới gom hộp iot-hub
+    if (op.op === 'mount_all_parts') {
+      const mountedNow = new Set(curModel.items.map(i => i.part).filter(Boolean))
+      const looseParts = h.circuit().parts.filter(p => !mountedNow.has(p.id))
+      if (looseParts.length > 0 && !prefersReducedMotion()) {
+        const partSpeed = looseParts.length > 6 ? 0.45 : 0.7
+        let stepOk = true
+        for (const p of looseParts) {
+          if (rt.signal?.aborted) break
+          if (!(await checkUserInterruption(rt))) { stepOk = false; break }
+          const sub = applyModelOp(getHandles!().circuit(), curModel, { op: 'mount_part', part: p.id, scale: op.scale })
+          if ('error' in sub) { notes.push(`✕ ${sub.error}`); stepOk = false; break }
+          rt.log(sub.note)
+          await animateModelVisual(sub.visual, partSpeed, true, rt.signal)
+          if (rt.signal?.aborted) break
+          commitModelStep(sub.model, sub.focusIds)
+          await nextFrames(3)
+        }
+        if (!stepOk || rt.signal?.aborted) break
+        if (op.gatherHub && getHandles!().circuit().parts.some(p => isBoardPart(p.type))) {
+          const syncBtn = document.querySelector<HTMLElement>('[data-iot-model-sync2d]')
+          if (syncBtn) {
+            const sr = syncBtn.getBoundingClientRect()
+            if (sr.width > 0) {
+              highlightRect(sr)
+              setCursorLabel('Gom board & relay vào hộp điều khiển IoT')
+              await moveCursorTo({ x: sr.left + sr.width / 2, y: sr.top + sr.height / 2 }, { signal: rt.signal, speed: 0.65 })
+              rippleAt({ x: sr.left + sr.width / 2, y: sr.top + sr.height / 2 })
+              highlightRect(null)
+            }
+          }
+          const hubRes = applyModelOp(getHandles!().circuit(), curModel, { op: 'gather_hub' })
+          if (!('error' in hubRes)) {
+            await animateModelVisual(hubRes.visual, 0.65, true, rt.signal)
+            commitModelStep(hubRes.model, hubRes.focusIds)
+            await nextFrames(3)
+          }
+        }
+        applied += 1
+        notes.push(`gắn ${looseParts.length} linh kiện 2D sang 3D${op.gatherHub ? ' + gom hộp iot-hub' : ''}`)
+        continue
+      }
+    }
+
+    const r = applyModelOp(h.circuit(), curModel, op)
+    if ('error' in r) { notes.push(`✕ ${r.error}`); break }
+
+    rt.log(r.note)
+    if (op.op === 'load_template' && !prefersReducedMotion()) {
+      const tplBtn = Array.from(document.querySelectorAll<HTMLElement>('button')).find(b => (b.textContent ?? '').includes('Thư viện mẫu'))
+      if (tplBtn) {
+        const br = tplBtn.getBoundingClientRect()
+        if (br.width > 0) {
+          highlightRect(br)
+          setCursorLabel(r.visual.kind === 'scene' ? r.visual.label : 'Mở mẫu bối cảnh 3D')
+          await moveCursorTo({ x: br.left + br.width / 2, y: br.top + br.height / 2 }, { signal: rt.signal, speed: 0.65 })
+          rippleAt({ x: br.left + br.width / 2, y: br.top + br.height / 2 })
+          highlightRect(null)
+        }
+      }
+    }
+    await animateModelVisual(r.visual, speed, usePalette, rt.signal)
+    if (rt.signal?.aborted) break
+    if (hasEdit && !(await checkUserInterruption(rt))) {
+      notes.push('(dừng vì người dùng tự thao tác)')
+      break
+    }
+
+    commitModelStep(r.model, r.focusIds)
+    if (op.op === 'load_template') {
+      await nextFrames(4)
+      modelStudio?.setCamera('iso', { zoom: 0.82 })
+      await sleep(260, rt.signal)
+    }
+    applied += 1
+    notes.push(r.note)
+    await nextFrames(2)
+  }
+
+  setCursorTether(null)
+  setCursorHolding(false)
+  highlightRect(null)
+  if (committed) {
+    modelEditedThisRun = true
+    noteChange()
+    getHandles!().setModelSel([])
+  }
+  await nextFrames(2)
+  const after = getHandles!()
+  const mountedSet = new Set((after.circuit().model?.items ?? []).filter(i => i.type === 'part' && i.part).map(i => i.part!))
+  const unmountedSensors = after.circuit().parts.filter(p => SENSES.has(p.type) && !mountedSet.has(p.id))
+  const mountWarn = unmountedSensors.length > 0 && (after.circuit().model?.items.length ?? 0) > 0
+    ? `\n⚠ CÒN ${unmountedSensors.length} CẢM BIẾN CHƯA GẮN LÊN 3D (${unmountedSensors.map(p => `${p.id}:${p.type}`).join(', ')}) — cảm biến chưa gắn sẽ không đo được vật thể 3D; chỉ cần gắn thêm các cảm biến này (bỏ trống scale để dùng cỡ thu nhỏ thực tế 45%).`
+    : ''
+  const empty3dWarn = (after.circuit().model?.items.length ?? 0) === 0 && after.circuit().parts.length > 0
+    ? '\n⚠ BÀN MÔ HÌNH 3D ĐANG TRỐNG — chưa xong! Hãy hoàn thiện mạch 2D + code (nếu chưa xong), rồi gọi iot_model dựng bối cảnh 3D (nhà/phòng/cổng/bãi xe) + mount_all_parts(gatherHub=true) + link_slot để bàn 3D hoàn chỉnh!'
+    : ''
+  const stoppedEarly = applied < ops.length
+  const summary = stoppedEarly
+    ? `Đã áp dụng ${applied}/${ops.length} thao tác 3D rồi dừng`
+    : `Đã áp dụng ${applied} thao tác 3D${committed ? ' (một bước hoàn tác)' : ''}`
+  return {
+    success: !stoppedEarly,
+    summary,
+    output: `${summary}\n${notes.join('; ')}${mountWarn}${empty3dWarn}\n\n${modelOverviewLine(after.circuit().model, after.circuit(), after.bench, after.operate)}\n${describeModelDoc(after.circuit(), after.circuit().model, { limit: 30 })}`,
+  }
 }
 
 // ------------------------------------------------------------------ sửa code
@@ -856,7 +1581,48 @@ function lineOfOffset(text: string, offset: number): number {
   return text.slice(0, offset).split('\n').length
 }
 
+const AUTO_HEADER_LIBS: readonly [RegExp, string[]][] = [
+  [/#include\s*[<"]DHT\.h[>"]/i, ['DHT sensor library']],
+  [/#include\s*[<"]ESP32Servo\.h[>"]/i, ['ESP32Servo']],
+  [/#include\s*[<"]Adafruit_SSD1306\.h[>"]/i, ['Adafruit SSD1306', 'Adafruit GFX Library']],
+  [/#include\s*[<"]Adafruit_ST7735\.h[>"]/i, ['Adafruit ST7735 and ST7789 Library', 'Adafruit GFX Library']],
+  [/#include\s*[<"]Adafruit_ILI9341\.h[>"]/i, ['Adafruit ILI9341', 'Adafruit GFX Library']],
+  [/#include\s*[<"]Adafruit_NeoPixel\.h[>"]/i, ['Adafruit NeoPixel']],
+  [/#include\s*[<"]LiquidCrystal_I2C\.h[>"]/i, ['LiquidCrystal I2C']],
+  [/#include\s*[<"]U8g2lib\.h[>"]/i, ['U8g2']],
+  [/#include\s*[<"]MFRC522\.h[>"]/i, ['MFRC522']],
+  [/#include\s*[<"]DallasTemperature\.h[>"]/i, ['DallasTemperature', 'OneWire']],
+  [/#include\s*[<"]OneWire\.h[>"]/i, ['OneWire']],
+  [/#include\s*[<"]Keypad\.h[>"]/i, ['Keypad']],
+  [/#include\s*[<"]RTClib\.h[>"]/i, ['RTClib']],
+]
+
+function autoSyncArduinoLibs(h: IotLabHandles): string[] {
+  const allCode = Object.values(h.files()).join('\n')
+  const existing = h.libs().split(',').map(s => s.trim()).filter(Boolean)
+  const lowerSet = new Set(existing.map(s => s.split('@')[0].trim().toLowerCase()))
+  const added: string[] = []
+  for (const [re, libs] of AUTO_HEADER_LIBS) {
+    if (!re.test(allCode)) continue
+    for (const lib of libs) {
+      if (!lowerSet.has(lib.toLowerCase())) {
+        existing.push(lib)
+        lowerSet.add(lib.toLowerCase())
+        added.push(lib)
+      }
+    }
+  }
+  if (added.length) h.setLibs(existing.join(','))
+  return added
+}
+
 async function codeTool(args: Record<string, unknown>, rt: SurfaceRuntime): Promise<Outcome> {
+  if (circuitFailedPendingFix) {
+    return fail(
+      'Cần sửa lỗi Mạch 2D (iot_circuit) trước khi viết code',
+      'Lô iot_circuit vừa gọi bị lỗi nên chưa áp dụng được. Hãy sửa lỗi và gọi lại iot_circuit hoàn tất mạch 2D trước, rồi mới gọi iot_code.',
+    )
+  }
   const rawOps = (Array.isArray(args.ops) ? args.ops : []) as CodeOp[]
   const ops = rawOps.map(op => ({
     ...op,
@@ -931,15 +1697,15 @@ async function codeTool(args: Record<string, unknown>, rt: SurfaceRuntime): Prom
     return fail(`Lô thao tác code có ${errors.length} lỗi — CHƯA áp dụng thao tác nào`, `${errors.join('\n')}\n${filesText(h)}`)
   }
 
-  if (!(await rt.requestConsent(EDIT_CONSENT.key, EDIT_CONSENT.title, EDIT_CONSENT.detail))) {
+  if (!(await ensureEditConsent(rt))) {
     return fail('Người dùng không cho phép Cú sửa code', 'Người dùng đã từ chối. Dừng lại, không thử lại.')
   }
   if (destructive.length && !(await rt.requestConsent('iot-delete-file', `Xóa file ${destructive.join(', ')}?`, 'Nội dung file sẽ bị xóa khỏi sketch (khôi phục được bằng nút "Khôi phục về trước khi Cú thao tác" trong lượt này).', { always: true }))) {
     return fail('Người dùng không cho phép xóa file', 'Người dùng đã từ chối xóa file. Không thử lại.')
   }
 
-  h.showLab()
-  h.ensurePanes()
+  h.setStage('2d-code')
+  await sleep(200, rt.signal)
   await nextFrames(4)
   fitCanvas()
   await nextFrames(2)
@@ -1015,11 +1781,21 @@ async function codeTool(args: Record<string, unknown>, rt: SurfaceRuntime): Prom
   }
 
   highlightRect(null)
-  if (applied) noteChange()
+  if (applied) {
+    codeEditedThisRun = true
+    sim2DVerifiedThisRun = false
+    const autoLibs = autoSyncArduinoLibs(getHandles!())
+    if (autoLibs.length) notes.push(`tự nạp thư viện: ${autoLibs.join(', ')}`)
+    noteChange()
+  }
   await nextFrames(2)
   const stoppedEarly = applied < ops.length
   const summary = stoppedEarly ? `Đã áp dụng ${applied}/${ops.length} thao tác code rồi dừng` : `Đã áp dụng ${applied} thao tác code`
-  return { success: !stoppedEarly, summary, output: `${summary}\n${notes.join('; ')}\n${filesText(getHandles!())}` }
+  return {
+    success: !stoppedEarly,
+    summary,
+    output: `${summary}\n${notes.join('; ')}\n${filesText(getHandles!())}\n👉 Bước tiếp theo: gọi iot_sim với action="run" để biên dịch & chạy kiểm tra ngay trên màn hình 2D TRƯỚC khi chuyển sang Mô hình 3D.`,
+  }
 }
 
 // ------------------------------------------------------------------ mô phỏng
@@ -1036,14 +1812,45 @@ async function waitFor(pred: (h: IotLabHandles) => boolean, timeoutMs: number, s
 
 async function runAndReport(rt: SurfaceRuntime, waitSeconds: number): Promise<Outcome> {
   let h = getHandles!()
+  if (circuitFailedPendingFix) {
+    return fail('Mạch 2D vừa gặp lỗi chưa lắp xong', 'Lô iot_circuit trước đó bị lỗi chưa áp dụng được. Hãy sửa và gọi lại iot_circuit hoàn tất mạch 2D trước khi chạy mô phỏng.')
+  }
   if (h.boardMode === 'real') return fail('Đang ở chế độ board thật', 'IoT Lab đang ở chế độ "Board thật" — Cú không điều khiển board thật. Nhờ người dùng chuyển về chế độ Sim rồi thử lại.')
   if (!boardOf(h.circuit())) return fail('Mạch chưa có board vi điều khiển', 'Thêm board (esp32-devkit hoặc arduino-uno) bằng iot_circuit trước khi chạy.')
   if (!(h.files()['sketch.ino'] ?? '').trim()) return fail('sketch.ino đang trống', 'Viết code vào sketch.ino bằng iot_code trước khi chạy.')
 
+  autoSyncArduinoLibs(h)
   await waitFor(x => !x.busy, 8000, rt.signal)
   h = getHandles!()
-  h.showPanel('build')
-  rt.log('Biên dịch và chạy mô phỏng…')
+
+  // Đang ở Giai đoạn 2D (vừa dựng/sửa mạch 2D hoặc code mà chưa sang bước dựng 3D): BẮT BUỘC giữ trên màn hình 2D, KHÔNG nhảy sang 3D!
+  const in2DPhase = (circuitEditedThisRun || codeEditedThisRun) && !modelEditedThisRun
+  const hasModel = !!h.circuit().model?.items.length
+  if (in2DPhase || !hasModel) {
+    h.setStage('2d-run')
+    await sleep(180, rt.signal)
+    await nextFrames(3)
+    fitCanvas()
+    h = getHandles!()
+    const runBtn = document.querySelector<HTMLElement>('[data-iot-run-btn]')
+    if (runBtn && !prefersReducedMotion()) {
+      const br = runBtn.getBoundingClientRect()
+      if (br.width > 0) {
+        showCursor()
+        highlightRect(br)
+        setCursorLabel('Biên dịch & chạy thử trên Mạch 2D')
+        await moveCursorTo({ x: br.left + br.width / 2, y: br.top + br.height / 2 }, { signal: rt.signal, speed: 0.7 })
+        rippleAt({ x: br.left + br.width / 2, y: br.top + br.height / 2 })
+        highlightRect(null)
+      }
+    }
+  } else {
+    // Giai đoạn 3D: phóng to 3D toàn màn hình + zoom cận cảnh TRƯỚC khi chạy
+    await stageExpanded3D(h, { operate: true, showLog: true, zoom: 0.6 })
+    h = getHandles!()
+  }
+
+  rt.log(in2DPhase ? 'Biên dịch & chạy thử trên Mạch 2D…' : 'Biên dịch & chạy mô phỏng 3D…')
   setCursorLabel('Biên dịch & chạy')
   await h.run()
   // run() xong nghĩa là phiên đã mở; chờ trạng thái cuối
@@ -1061,13 +1868,40 @@ async function runAndReport(rt: SurfaceRuntime, waitSeconds: number): Promise<Ou
       `${errs.length ? `Lỗi biên dịch (file:dòng):\n${errs.join('\n')}\n\n` : ''}Log (cuối):\n${clip(tailLines(log, 25), 2600)}\nSửa đúng dòng lỗi bằng iot_code (replace_text/replace_lines) rồi gọi iot_sim run lại.`,
     )
   }
+  if (in2DPhase) sim2DVerifiedThisRun = true
   // cho firmware chạy một nhịp để có serial/mức chân ban đầu
   await sleep(2200, rt.signal)
   h = getHandles!()
   h.showPanel('serial')
+  if (!in2DPhase && hasModel) {
+    await stageExpanded3D(h, { operate: true, showLog: true, zoom: 0.58 })
+    await sleep(300, rt.signal)
+    h = getHandles!()
+  }
+  const live3d = !in2DPhase && hasModel ? `\n--- 3D live ---\n${describeModelLive(h.circuit(), h.circuit().model, h.partEnv, h.world.live)}` : ''
+  const nextStageNote = (() => {
+    if (in2DPhase) {
+      const pts = h.circuit().parts
+      const clearHint = circuitClearedThisRun && hasModel
+        ? 'xóa mô hình 3D cũ (clear_model / load_template) rồi '
+        : !hasModel
+          ? 'dựng bối cảnh 3D (load_template hoặc add_item) rồi '
+          : ''
+      return `\n✓ GIAI ĐOẠN 1/2 (MẠCH 2D & CODE) ĐÃ CHẠY THÀNH CÔNG TRÊN MÀN HÌNH 2D! Bây giờ hãy chuyển sang GIAI ĐOẠN 2/2 (MÔ HÌNH 3D): gọi iot_model để ${clearHint}đưa toàn bộ ${pts.length} linh kiện mạch 2D (${pts.map(p => `${p.id}:${p.type}`).join(', ')}) sang 3D (mount_all_parts gatherHub=true hoặc mount_part) + nối khe chấp hành (link_slot), sau đó gọi iot_sim action="run" & iot_interact kiểm chứng thật trên 3D!`
+    }
+    if (!hasModel) {
+      const pts = h.circuit().parts
+      return pts.length
+        ? `\n⚠ BÀN MÔ HÌNH 3D ĐANG TRỐNG — CÒN ${pts.length} LINH KIỆN MẠCH 2D CHƯA ĐƯA SANG 3D (${pts.map(p => `${p.id}:${p.type}`).join(', ')}). CHƯA ĐƯỢC DỪNG! Nếu yêu cầu có mô hình/phòng/nhà/cổng/bãi xe/quạt/cửa 3D, hãy gọi NGAY iot_model dựng bối cảnh + mount_all_parts(gatherHub=true) + link_slot, sau đó chạy iot_interact để kiểm chứng thật rồi mới kết thúc!`
+        : ''
+    }
+    const mSet = new Set((h.circuit().model?.items ?? []).filter(i => i.type === 'part' && i.part).map(i => i.part!))
+    const miss = h.circuit().parts.filter(p => SENSES.has(p.type) && !mSet.has(p.id))
+    return miss.length ? `\n⚠ CÒN ${miss.length} CẢM BIẾN CHƯA GẮN LÊN 3D (${miss.map(p => `${p.id}:${p.type}`).join(', ')}) — chỉ cần gắn thêm cảm biến còn thiếu.` : ''
+  })()
   return ok(
     `Mô phỏng đang chạy (engine ${h.engine})`,
-    `${statusText(h)}\n--- serial (đầu) ---\n${h.serial.trim() ? clip(tailLines(h.serial, 15), 1500) : '(chưa có dữ liệu serial)'}\n${pinsText(h)}`,
+    `${statusText(h)}\n--- serial (đầu) ---\n${h.serial.trim() ? clip(tailLines(h.serial, 15), 1500) : '(chưa có dữ liệu serial)'}\n${pinsText(h)}${live3d}${nextStageNote}`,
   )
 }
 
@@ -1086,11 +1920,34 @@ async function simTool(args: Record<string, unknown>, rt: SurfaceRuntime): Promi
       const errs = h.status === 'failed' ? compileErrors(h.buildLog) : []
       return ok(statusText(h), `${errs.length ? `Lỗi biên dịch: ${errs.join(' | ')}\n` : ''}${h.status === 'running' ? `${pinsText(h)}\n--- serial (cuối) ---\n${clip(tailLines(h.serial, 12), 1200)}` : clip(tailLines(h.buildLog, 12), 1500)}`)
     }
-    case 'run':
+    case 'run': {
+      // Nếu mạch 2D hoặc code vừa thay đổi so với bản đang chạy trên QEMU → tự dừng phiên cũ và biên dịch nạp lại!
+      if ((h.status === 'running' || h.status === 'building') && h.needsRecompile()) {
+        await h.stop()
+        await waitFor(x => !x.busy, 6000, rt.signal)
+        return runAndReport(rt, waitSeconds)
+      }
       if (h.status === 'running' || h.status === 'building') {
-        return ok('Mô phỏng đã chạy sẵn', `${statusText(h)}\nMuốn nạp lại code mới thì gọi iot_sim với action="restart".`)
+        const in2DPhase = (circuitEditedThisRun || codeEditedThisRun) && !modelEditedThisRun
+        const hasModel = !!h.circuit().model?.items.length
+        if (!in2DPhase && hasModel) {
+          // Chuyển mượt từ Mạch 2D đã biên dịch sẵn sang Vận hành 3D toàn màn hình mà KHÔNG phải tạo container Docker build lần 2!
+          await stageExpanded3D(h, { operate: true, showLog: true, zoom: 0.58 })
+          h = getHandles!()
+          for (const p of h.circuit().parts) pushPartToSim(h, h.circuit(), p)
+          await sleep(1400, rt.signal)
+          h = getHandles!()
+          const live3d = `\n--- 3D live ---\n${describeModelLive(h.circuit(), h.circuit().model, h.partEnv, h.world.live)}`
+          return ok(
+            `Đang vận hành trực tiếp trên Mô hình 3D (tái sử dụng phiên ${h.engine} đã chạy)`,
+            `${statusText(h)}\n--- serial (mới nhất) ---\n${h.serial.trim() ? clip(tailLines(h.serial, 15), 1500) : '(chưa có dữ liệu serial)'}\n${pinsText(h)}${live3d}\n👉 Tiếp theo: gọi iot_interact để kiểm chứng thật phản ứng trên 3D + Serial!`,
+          )
+        }
+        if (in2DPhase) sim2DVerifiedThisRun = true
+        return ok('Mô phỏng đã chạy sẵn với code & mạch hiện tại', `${statusText(h)}\n--- serial (cuối) ---\n${clip(tailLines(h.serial, 12), 1200)}\n${pinsText(h)}`)
       }
       return runAndReport(rt, waitSeconds)
+    }
     case 'restart':
       if (h.status === 'running' || h.status === 'building') { await h.stop(); await waitFor(x => !x.busy, 6000, rt.signal) }
       return runAndReport(rt, waitSeconds)
@@ -1101,8 +1958,8 @@ async function simTool(args: Record<string, unknown>, rt: SurfaceRuntime): Promi
       return ok('Đã dừng mô phỏng', statusText(getHandles!()))
     case 'grade': {
       const labId = typeof args.labId === 'string' && args.labId.trim() ? args.labId.trim() : h.labId
-      const lab = IOT_LABS.find(l => l.id === labId)
-      if (!lab) return fail('Chưa xác định bài lab để chấm', `Truyền labId. Các bài có tiêu chí: ${IOT_LABS.filter(l => l.checks?.length).map(l => `${l.id} (${l.name})`).join('; ')}`)
+      const lab = ALL_LABS.find(l => l.id === labId)
+      if (!lab) return fail('Chưa xác định bài lab để chấm', `Truyền labId. Các bài có tiêu chí: ${ALL_LABS.filter(l => l.checks?.length).map(l => `${l.id} (${l.name})`).join('; ')}`)
       if (!lab.checks?.length) return fail(`Bài "${lab.name}" không có tiêu chí chấm tự động`)
       if (h.status !== 'running') return fail('Mô phỏng chưa chạy', 'Chấm bài cần mô phỏng đang chạy — gọi iot_sim run trước.')
       const results = gradeChecks(h, lab.checks)
@@ -1119,16 +1976,33 @@ async function simTool(args: Record<string, unknown>, rt: SurfaceRuntime): Promi
       return ok('Đã lưu mạch và code lên máy chủ', statusText(getHandles!()))
     }
     case 'load_lab': {
-      const lab = IOT_LABS.find(l => l.id === String(args.labId ?? '').trim())
-      if (!lab) return fail('Không có bài lab này', `Các bài lab mẫu: ${IOT_LABS.map(l => `${l.id} (${l.name})`).join('; ')}`)
-      const allowed = await rt.requestConsent('iot-load-lab', `Nạp bài mẫu "${lab.name}"?`, 'Thao tác này GHI ĐÈ toàn bộ mạch và code hiện tại của IoT Lab bằng bài mẫu (khôi phục được bằng nút "Khôi phục về trước khi Cú thao tác" trong lượt này).', { always: true })
-      if (!allowed) return fail('Người dùng không cho phép nạp bài mẫu', 'Người dùng đã từ chối. Không thử lại.')
+      const lab = ALL_LABS.find(l => l.id === String(args.labId ?? '').trim())
+      if (!lab) return fail('Không có bài lab này', `Các bài lab mẫu: ${ALL_LABS.map(l => `${l.id} (${l.name})`).join('; ')}`)
+      const hasExisting = h.circuit().parts.length > 0 || (h.circuit().model?.items.length ?? 0) > 0
+      if (hasExisting) {
+        const keepOld = await rt.requestConsent(
+          'iot-load-lab',
+          `Đã có bài hiện tại — làm tiếp hay nạp mẫu "${lab.name}"?`,
+          'Nạp bài mẫu sẽ GHI ĐÈ toàn bộ mạch 2D, mô hình 3D và code hiện tại. Bạn muốn giữ bài cũ để làm tiếp hay nạp bài mẫu làm lại từ đầu?',
+          { always: true, allowLabel: 'Giữ cái cũ, làm tiếp', denyLabel: 'Làm lại (nạp bài mẫu)', abortOnDeny: false },
+        )
+        if (keepOld) {
+          return fail(
+            'Người dùng chọn GIỮ bài cũ để làm tiếp',
+            `KHÔNG nạp bài mẫu ghi đè "${lab.id}". Hãy tận dụng mạch/mô hình/code hiện tại và chỉ chỉnh bổ sung đúng phần người dùng yêu cầu.`,
+          )
+        }
+      } else {
+        const allowed = await rt.requestConsent('iot-load-lab', `Nạp bài mẫu "${lab.name}"?`, 'Bàn đang trống — Cú sẽ nạp mạch, mô hình 3D (nếu có) và code mẫu vào IoT Lab.', { always: true })
+        if (!allowed) return fail('Người dùng không cho phép nạp bài mẫu', 'Người dùng đã từ chối. Không thử lại.')
+      }
       takeRestorePoint(h)
       h.loadLab(lab.id)
       noteChange()
       await nextFrames(4)
       fitCanvas()
-      return ok(`Đã nạp bài mẫu ${lab.id}`, `${circuitText(getHandles!().circuit())}\n${filesText(getHandles!())}`)
+      if (getHandles!().circuit().model?.items.length) await waitForModelStudio(2200)
+      return ok(`Đã nạp bài mẫu ${lab.id}`, `${modelOverviewLine(getHandles!().circuit().model, getHandles!().circuit(), getHandles!().bench, getHandles!().operate)}\n${circuitText(getHandles!().circuit())}\n${filesText(getHandles!())}`)
     }
     case 'undo':
       return h.undo() ? ok('Đã hoàn tác một bước sửa mạch', circuitText(getHandles!().circuit())) : fail('Không còn bước nào để hoàn tác')
@@ -1143,9 +2017,13 @@ async function simTool(args: Record<string, unknown>, rt: SurfaceRuntime): Promi
 
 interface InteractAction {
   type: string
-  part?: string; prop?: string; value?: unknown; key?: string; text?: string
+  part?: string; item?: string; p?: unknown
+  light?: number; rain?: number; temp?: number; hum?: number
+  prop?: string; value?: unknown; key?: string; text?: string
   topic?: string; payload?: string; ms?: number; pin?: string; pin2?: string
 }
+
+const WORLD_ONLY_ACTIONS = new Set(['set_env', 'move_model_item', 'toggle_model_item', 'reset_world', 'wait'])
 
 /** Đẩy giá trị cảm biến hiện tại của một linh kiện vào phiên mô phỏng đang chạy (cùng lệnh mà thanh trượt trên canvas gửi). */
 function pushPartToSim(h: IotLabHandles, doc: CircuitDoc, part: CircuitPart): string | null {
@@ -1224,18 +2102,39 @@ async function interactTool(args: Record<string, unknown>, rt: SurfaceRuntime): 
   if (!actions.length) return fail('iot_interact cần danh sách actions.')
   if (actions.length > 12) return fail('Mỗi lần gọi iot_interact tối đa 12 hành động.')
   let h = getHandles!()
-  if (h.status !== 'running') return fail('Mô phỏng chưa chạy', `Tác động linh kiện cần mô phỏng đang chạy. ${statusText(h)} Gọi iot_sim run trước.`)
+  const needsCircuitRun = actions.some(a => !WORLD_ONLY_ACTIONS.has(a.type))
+  const hasWorldAction = actions.some(a => a.type !== 'wait' && WORLD_ONLY_ACTIONS.has(a.type))
+  if (needsCircuitRun && h.status !== 'running') {
+    return fail('Mô phỏng chưa chạy', `Tác động linh kiện cần mô phỏng đang chạy. ${statusText(h)} Gọi iot_sim run trước.`)
+  }
+  if (hasWorldAction && !h.circuit().model?.items.length) {
+    return fail('Mô hình 3D đang trống', 'Cần có mô hình 3D trước khi tác động môi trường/vật thể 3D — gọi iot_model trước.')
+  }
 
   h.showLab()
-  h.showPanel('serial')
+  const has3DItems = !!(h.circuit().model?.items.length)
+  const in3DStage = hasWorldAction || (has3DItems && (modelEditedThisRun || (!circuitEditedThisRun && !codeEditedThisRun)))
+  if (in3DStage) {
+    await stageExpanded3D(h, { operate: true, showLog: true, zoom: 0.58 })
+    h = getHandles!()
+  }
+  if (h.status === 'running') h.showPanel('serial')
   showCursor()
   const serialBefore = h.serial.length
   const notes: string[] = []
   let failed = 0
+  let touchedWorld = false
 
   const pointAt = async (part: CircuitPart, label: string) => {
-    const at = toScreen(partCenter(part).x, partCenter(part).y)
     setCursorLabel(label)
+    const cur = getHandles!()
+    if (cur.bench === 'model') {
+      const mounted = cur.circuit().model?.items.find(i => i.type === 'part' && i.part === part.id)
+      const at3d = mounted ? projectModelPoint([mounted.p[0], mounted.p[1] + mounted.s[1] * 0.5, mounted.p[2]]) : studioCenter()
+      if (at3d) { await moveCursorTo(at3d, { signal: rt.signal, speed: 0.75 }); rippleAt(at3d) }
+      return
+    }
+    const at = toScreen(partCenter(part).x, partCenter(part).y)
     if (at) { await moveCursorTo(at, { signal: rt.signal }); rippleAt(at) }
   }
 
@@ -1276,6 +2175,14 @@ async function interactTool(args: Record<string, unknown>, rt: SurfaceRuntime): 
         await pointAt(part!, `${part!.id}.${prop} = ${String(value)}`)
         const nextDoc: CircuitDoc = { ...doc, parts: doc.parts.map(p => (p.id === part!.id ? { ...p, props: { ...p.props, [prop]: value } } : p)) }
         h.replaceCircuit(nextDoc)
+        // Nếu cảm biến đang gắn trên mô hình 3D với auto!==false, đồng bộ luôn môi trường 3D để thế giới 3D không ghi đè ngược lại giá trị cũ!
+        if ((doc.model?.items.length ?? 0) > 0 && Number.isFinite(Number(value))) {
+          const num = Number(value)
+          if (prop === 'temp') { h.world.setEnv({ temp: Math.min(60, Math.max(0, num)) }); touchedWorld = true }
+          else if (prop === 'hum') { h.world.setEnv({ hum: Math.min(100, Math.max(0, num)) }); touchedWorld = true }
+          else if (prop === 'lux') { h.world.setEnv({ light: Math.min(100, Math.max(0, Math.round(num / 10))) }); touchedWorld = true }
+          else if (prop === 'rain') { h.world.setEnv({ rain: Math.min(100, Math.max(0, num)) }); touchedWorld = true }
+        }
         await nextFrames(3)
         const warn = pushPartToSim(getHandles!(), nextDoc, nextDoc.parts.find(p => p.id === part!.id)!)
         notes.push(`${part!.id}.${prop} = ${String(value)}${warn ? ` (lưu ý: ${warn})` : ''}`)
@@ -1349,6 +2256,67 @@ async function interactTool(args: Record<string, unknown>, rt: SurfaceRuntime): 
         notes.push(va == null ? `đo ${refStr(a.ref)}: chưa có giá trị điện áp (net chưa được giải)` : `đo ${refStr(a.ref)}${act.pin2 ? ` so với ${act.pin2}` : ''}: ${(va - vb).toFixed(2)} V`)
         break
       }
+      case 'set_env': {
+        const patch: { light?: number; rain?: number; temp?: number; hum?: number } = {}
+        const clampN = (v: unknown, lo: number, hi: number) => Math.min(hi, Math.max(lo, Number(v)))
+        if (act.light != null && Number.isFinite(Number(act.light))) patch.light = clampN(act.light, 0, 100)
+        if (act.rain != null && Number.isFinite(Number(act.rain))) patch.rain = clampN(act.rain, 0, 100)
+        if (act.temp != null && Number.isFinite(Number(act.temp))) patch.temp = clampN(act.temp, 0, 60)
+        if (act.hum != null && Number.isFinite(Number(act.hum))) patch.hum = clampN(act.hum, 0, 100)
+        if (!Object.keys(patch).length) { notes.push('✕ set_env cần ít nhất một trong light, rain, temp, hum'); failed += 1; break }
+        const center = studioCenter()
+        setCursorLabel(`Môi trường 3D: ${Object.entries(patch).map(([k, v]) => `${k}=${v}`).join(', ')}`)
+        if (center) { await moveCursorTo(center, { signal: rt.signal, speed: 0.7 }); rippleAt(center) }
+        h.world.setEnv(patch)
+        touchedWorld = true
+        notes.push(`môi trường 3D ${Object.entries(patch).map(([k, v]) => `${k}=${v}`).join(', ')}`)
+        break
+      }
+      case 'move_model_item': {
+        const m = doc.model
+        const it = m?.items.find(i => i.id === act.item) ?? m?.items.find(i => i.id.toLowerCase() === String(act.item ?? '').toLowerCase())
+        if (!it) { notes.push(`✕ không có vật 3D id "${act.item ?? ''}"`); failed += 1; break }
+        const arr = Array.isArray(act.p) && act.p.length === 3 ? act.p.map(Number) : null
+        if (!arr || arr.some(v => !Number.isFinite(v))) { notes.push('✕ move_model_item cần p=[x,y,z]'); failed += 1; break }
+        const target: V3 = [round(arr[0], 2), round(arr[1], 2), round(arr[2], 2)]
+        const cur = placed(it, h.world.live).p
+        const pFrom = projectModelPoint([cur[0], cur[1] + it.s[1] * 0.5, cur[2]])
+        const pTo = projectModelPoint([target[0], target[1] + it.s[1] * 0.5, target[2]])
+        setCursorLabel(`Kéo ${it.id} → (${target.join(',')})`)
+        if (pFrom) await moveCursorTo(pFrom, { signal: rt.signal, speed: 0.7 })
+        setCursorHolding(true, it.name ?? it.id)
+        h.world.live.pos[it.id] = target
+        h.world.live.moved[it.id] = performance.now()
+        h.world.bump()
+        if (pTo) { await moveCursorTo(pTo, { signal: rt.signal, speed: 0.85 }); rippleAt(pTo) }
+        setCursorHolding(false)
+        touchedWorld = true
+        notes.push(`kéo 3D ${it.id} → [${target.join(', ')}]`)
+        break
+      }
+      case 'toggle_model_item': {
+        const m = doc.model
+        const it = m?.items.find(i => i.id === act.item) ?? m?.items.find(i => i.id.toLowerCase() === String(act.item ?? '').toLowerCase())
+        if (!it) { notes.push(`✕ không có vật 3D id "${act.item ?? ''}"`); failed += 1; break }
+        const cur = placed(it, h.world.live).p
+        const at = projectModelPoint([cur[0], cur[1] + it.s[1] * 0.5, cur[2]])
+        setCursorLabel(`Bật/tắt ${it.name ?? it.id}`)
+        if (at) { await moveCursorTo(at, { signal: rt.signal, speed: 0.75 }); rippleAt(at) }
+        flip(it, h.world.live)
+        h.world.bump()
+        touchedWorld = true
+        notes.push(`bật/tắt ${it.id}`)
+        break
+      }
+      case 'reset_world': {
+        setCursorLabel('Đặt lại thế giới 3D')
+        const center = studioCenter()
+        if (center) { await moveCursorTo(center, { signal: rt.signal, speed: 0.7 }); rippleAt(center) }
+        h.world.reset()
+        touchedWorld = true
+        notes.push('đã đặt lại thế giới 3D')
+        break
+      }
       default:
         notes.push(`✕ hành động "${act.type}" không hợp lệ`)
         failed += 1
@@ -1356,14 +2324,15 @@ async function interactTool(args: Record<string, unknown>, rt: SurfaceRuntime): 
   }
 
   setCursorHolding(false)
-  await sleep(350, rt.signal)
+  await sleep(touchedWorld ? 600 : 350, rt.signal)
   h = getHandles!()
   const fresh = h.serial.length >= serialBefore ? h.serial.slice(serialBefore) : h.serial
-  const summary = failed ? `Đã tác động, ${failed} hành động lỗi` : `Đã thực hiện ${actions.length} hành động trên linh kiện`
+  const summary = failed ? `Đã tác động, ${failed} hành động lỗi` : `Đã thực hiện ${actions.length} hành động`
+  const live3d = h.circuit().model?.items.length ? `\n--- 3D live ---\n${describeModelLive(h.circuit(), h.circuit().model, h.partEnv, h.world.live)}` : ''
   return {
     success: failed === 0,
     summary,
-    output: `${summary}\n${notes.join('; ')}\n--- serial mới ---\n${fresh.trim() ? clip(tailLines(fresh, 25), 2200) : '(không có dòng serial mới)'}\n${pinsText(h)}`,
+    output: `${summary}\n${notes.join('; ')}\n--- serial mới ---\n${fresh.trim() ? clip(tailLines(fresh, 25), 2200) : '(không có dòng serial mới)'}\n${pinsText(h)}${live3d}`,
   }
 }
 
@@ -1382,6 +2351,7 @@ async function execute(call: AiClientToolCall, rt: SurfaceRuntime): Promise<AiCl
         case 'iot_read': outcome = read(args, h); break
         case 'iot_catalog': outcome = catalog(args); break
         case 'iot_circuit': outcome = await circuitTool(args, rt); break
+        case 'iot_model': outcome = await modelTool(args, rt); break
         case 'iot_code': outcome = await codeTool(args, rt); break
         case 'iot_sim': outcome = await simTool(args, rt); break
         case 'iot_interact': outcome = await interactTool(args, rt); break
@@ -1417,9 +2387,20 @@ export function registerIotAgentSurface(handles: () => IotLabHandles, root: () =
     execute,
     describe: () => {
       const h = handles()
-      return `[IoT Lab đang mở: "${h.projectName}" — ${h.circuit().parts.length} linh kiện, ${Object.keys(h.files()).length} file, ${h.status}. Dùng công cụ iot_* để đọc/sửa mạch, code và mô phỏng; không bấm trực tiếp vào canvas mạch hay trình soạn thảo code.]`
+      const mc = h.circuit().model?.items.length ?? 0
+      return `[IoT Lab đang mở: "${h.projectName}" — ${h.circuit().parts.length} linh kiện, ${mc} vật 3D (khung ${h.bench}, ${h.operate ? 'Vận hành' : 'Lắp ghép'}), ${Object.keys(h.files()).length} file, ${h.status}. Dùng bộ công cụ iot_* (gồm iot_model cho Xưởng mô hình 3D) để đọc/dựng/nối/viết code/chạy và kiểm chứng trực tiếp; không bấm trực tiếp vào canvas mạch, khung 3D hay trình soạn thảo code.]`
     },
-    onRunStart: () => { userTouched = false },
+    onRunStart: () => {
+      userTouched = false
+      circuitEditedThisRun = false
+      circuitClearedThisRun = false
+      circuitFailedPendingFix = false
+      codeEditedThisRun = false
+      sim2DVerifiedThisRun = false
+      modelEditedThisRun = false
+      resetApprovedThisRun = false
+      editApprovedThisRun = false
+    },
   })
 
   return () => {

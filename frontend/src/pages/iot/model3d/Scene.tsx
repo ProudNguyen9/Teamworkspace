@@ -36,7 +36,7 @@ export interface SceneProps {
   onSel: (ids: string[]) => void
   onItems: (items: ModelItem[]) => void
   showWires: boolean
-  view: { v: CamView; n: number }
+  view: { v: CamView; n: number; zoom?: number; yawDeg?: number; focusIds?: string[] }
   dev: (part: CircuitPart, kind: string) => unknown
   onPress: (part: CircuitPart, down: boolean, key?: string) => void
   /** mặt cắt đang bật */
@@ -45,6 +45,12 @@ export interface SceneProps {
   walk?: { ctl: WalkCtl; onLink: (a: string, b: string) => void; onBoard: () => void; say: (t: string) => void; onExit: () => void; nameOf: (it: ModelItem) => string } | null
   /** bấm đúp vào mô hình: đứng vào chỗ đó */
   onEnter?: (at: V3) => void
+  /** chiếu điểm 3D (cm) ra toạ độ pixel màn hình để con trỏ Cú bay đúng vị trí vật */
+  onProjectReady?: (fn: ((p: V3) => { x: number; y: number } | null) | null) => void
+  /** chụp ảnh khung 3D mà không cần giữ preserveDrawingBuffer */
+  onShotReady?: (fn: (() => Promise<Blob | null>) | null) => void
+  /** map id vật 3D → mốc thời gian ms để chạy hiệu ứng đặt vật nhẹ 240ms */
+  pulseIds?: Record<string, number>
 }
 /** Cầm trên tay thì khối đang cầm không chặn thao tác khác. */
 const NONE = new Set<string>()
@@ -95,6 +101,49 @@ function Glide({ p, yaw, children }: { p: V3; yaw: number; children: ReactNode }
   return <group ref={ref}>{children}</group>
 }
 const Still = ({ children }: { p: V3; yaw: number; children: ReactNode }) => <>{children}</>
+
+/** Hiệu ứng đặt/gắn/cập nhật vật 3D mượt (240ms ease-out cubic), dừng hẳn khi xong để giữ frameloop="demand" 0% GPU. */
+function PopIn({ bornAt, children }: { bornAt?: number; children: ReactNode }) {
+  const ref = useRef<THREE.Group>(null)
+  const doneRef = useRef<number>(0)
+  const inv = useThree(s => s.invalidate)
+
+  useEffect(() => {
+    if (!bornAt || bornAt === doneRef.current) return
+    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      doneRef.current = bornAt
+      return
+    }
+    if (performance.now() - bornAt < 350) inv()
+  }, [bornAt, inv])
+
+  useFrame(() => {
+    const g = ref.current
+    if (!g) return
+    if (!bornAt || doneRef.current === bornAt) return
+    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      g.scale.set(1, 1, 1)
+      g.position.y = 0
+      doneRef.current = bornAt
+      return
+    }
+    const elapsed = performance.now() - bornAt
+    const t = Math.min(1, Math.max(0, elapsed / 240))
+    const ease = 1 - (1 - t) ** 3
+    const sc = 0.82 + 0.18 * ease
+    g.scale.set(sc, sc, sc)
+    g.position.y = (1 - ease) * 1.8
+    if (t < 1) {
+      inv()
+    } else {
+      g.scale.set(1, 1, 1)
+      g.position.y = 0
+      doneRef.current = bornAt
+    }
+  })
+
+  return <group ref={ref}>{children}</group>
+}
 /** Đưa nồng độ khói/ga vào bộ dựng ảnh; mượt giữa hai nhịp tính. */
 function Smoke({ live, model, L }: { live: ModelWorld; model: ModelDoc; L: number }) {
   const { scene, invalidate } = useThree(), st = useRef<{ tex: THREE.Data3DTexture; buf: Uint8Array<ArrayBuffer>; cur: Float32Array; key: string } | null>(null), t = useRef(0)
@@ -134,45 +183,102 @@ function Rain({ w, d, k }: { w: number; d: number; k: number }) {
   return <instancedMesh ref={ref} args={[undefined, undefined, n]} frustumCulled={false} raycast={() => null}><boxGeometry args={[0.05, 1.5, 0.05]} /><meshBasicMaterial color="#8fb6d6" transparent opacity={0.55} /></instancedMesh>
 }
 
-/** Camera xoay/kéo/thu phóng; vẽ lại đúng lúc có thay đổi. */
+/** Camera xoay/kéo/thu phóng; nội suy mượt 550ms ease-out cubic khi agent đổi góc/zoom cận cảnh. */
 function Camera({ model, view, sel, ctl }: { model: ModelDoc; view: SceneProps['view']; sel: string[]; ctl: React.RefObject<OrbitControls | null> }) {
-  const { camera, gl, invalidate } = useThree()
+  const { camera, gl, scene, invalidate } = useThree()
+  const anim = useRef<{ t0: number; p0: THREE.Vector3; p1: THREE.Vector3; t0v: THREE.Vector3; t1v: THREE.Vector3 } | null>(null)
   useEffect(() => {
     const c = new OrbitControls(camera, gl.domElement)
     c.maxPolarAngle = 88 * RAD; c.minDistance = 4; c.maxDistance = 320; c.zoomSpeed = 0.9; c.screenSpacePanning = true
     const f = () => invalidate()
+    const cancel = () => { anim.current = null; scene.userData.animating = false }
     c.addEventListener('change', f)
+    c.addEventListener('start', cancel)
     ctl.current = c
-    return () => { c.removeEventListener('change', f); c.dispose(); ctl.current = null }
-  }, [camera, gl, invalidate, ctl])
+    return () => { c.removeEventListener('change', f); c.removeEventListener('start', cancel); scene.userData.animating = false; c.dispose(); ctl.current = null }
+  }, [camera, gl, scene, invalidate, ctl])
   const st = useRef({ model, sel })
   st.current = { model, sel }
+  const firstRef = useRef(true)
   useEffect(() => {
     const c = ctl.current
     if (!c) return
-    const { model: m, sel: s } = st.current, vis = m.items.filter(i => !i.hidden), pick = view.v === 'focus' && s.length ? vis.filter(i => s.includes(i.id)) : vis
+    const { model: m, sel: s } = st.current, vis = m.items.filter(i => !i.hidden), fids = view.focusIds?.length ? view.focusIds : s, pick = view.v === 'focus' && fids.length ? vis.filter(i => fids.includes(i.id)) : vis
     const box = pick.length ? unionAabb(pick) : { min: [-m.base.w / 2, 0, -m.base.d / 2], max: [m.base.w / 2, 0, m.base.d / 2] } as const
     const t = new THREE.Vector3((box.min[0] + box.max[0]) / 2, Math.max(0, (box.min[1] + box.max[1]) / 2), (box.min[2] + box.max[2]) / 2)
-    const r = Math.max(6, Math.hypot(box.max[0] - box.min[0], box.max[1] - box.min[1], box.max[2] - box.min[2]) / 2)
+    const r = Math.max(5, Math.hypot(box.max[0] - box.min[0], box.max[1] - box.min[1], box.max[2] - box.min[2]) / 2)
     const cam = camera as THREE.PerspectiveCamera, asp = Math.min(1, cam.aspect || 1)
-    const dist = r / Math.sin(cam.fov * RAD / 2) / asp * 0.92
-    const dir = { iso: [0.55, 0.62, 0.9], top: [0, 1, 0.001], front: [0, 0.12, 1], side: [1, 0.12, 0], focus: [0.55, 0.62, 0.9] }[view.v]
-    cam.position.copy(t).addScaledVector(new THREE.Vector3(...dir as V3).normalize(), dist)
-    c.target.copy(t); c.update(); invalidate()
-  }, [view, camera, ctl, invalidate])
+    const zoomK = view.zoom != null && Number.isFinite(view.zoom) ? Math.min(2, Math.max(0.3, view.zoom)) : 1
+    const dist = r / Math.sin(cam.fov * RAD / 2) / asp * 0.92 * zoomK
+    const baseDir = { iso: [0.55, 0.62, 0.9], top: [0, 1, 0.001], front: [0, 0.12, 1], side: [1, 0.12, 0], focus: [0.55, 0.52, 0.92] }[view.v] as V3
+    const dVec = new THREE.Vector3(...baseDir).normalize()
+    if (view.yawDeg && Number.isFinite(view.yawDeg)) {
+      dVec.applyAxisAngle(new THREE.Vector3(0, 1, 0), view.yawDeg * RAD)
+    }
+    const targetPos = t.clone().addScaledVector(dVec, dist)
+    if (firstRef.current || view.n === 0 || (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)) {
+      firstRef.current = false
+      anim.current = null
+      cam.position.copy(targetPos)
+      c.target.copy(t); c.update(); invalidate()
+    } else {
+      anim.current = {
+        t0: performance.now(),
+        p0: cam.position.clone(),
+        p1: targetPos,
+        t0v: c.target.clone(),
+        t1v: t,
+      }
+      scene.userData.animating = true
+      invalidate()
+    }
+  }, [view, camera, scene, ctl, invalidate])
+  useFrame(() => {
+    const a = anim.current, c = ctl.current
+    if (!a || !c) return
+    const p = Math.min(1, (performance.now() - a.t0) / 550)
+    const ease = 1 - (1 - p) ** 3
+    camera.position.lerpVectors(a.p0, a.p1, ease)
+    c.target.lerpVectors(a.t0v, a.t1v, ease)
+    c.update()
+    if (p < 1) invalidate()
+    else { anim.current = null; scene.userData.animating = false }
+  })
   return null
 }
 
 export function Scene(p: SceneProps) {
   const { model, circuit, env, world, operate, readOnly, sel } = p
   useSyncExternalStore(world.subscribe, world.version)
-  const { camera, gl, invalidate } = useThree()
+  const { camera, gl, invalidate, scene } = useThree()
+  useEffect(() => { scene.userData.operate = operate }, [scene, operate])
   const ctl = useRef<OrbitControls>(null), root = useRef<THREE.Group>(null)
   const draft = useRef<Map<string, ModelItem> | null>(null), groups = useRef(new Map<string, THREE.Group>())
   const [held, setHeld] = useState(NONE), walk = p.walk, cut = walk ? null : p.cut ?? null
   const live = world.live, L = operate ? live.env.light / 100 : 0.85
   const ref = useRef(p)
   ref.current = p
+
+  // Đăng ký hàm chiếu 3D → toạ độ pixel màn hình cho Cú Trí Tuệ.
+  useEffect(() => {
+    const cb = p.onProjectReady
+    if (!cb) return
+    const v = new THREE.Vector3()
+    const fn = (pt: V3): { x: number; y: number } | null => {
+      const rect = gl.domElement.getBoundingClientRect()
+      if (!rect.width || !rect.height) return null
+      v.set(pt[0], pt[1], pt[2]).project(camera)
+      const sx = rect.left + (v.x * 0.5 + 0.5) * rect.width
+      const sy = rect.top + (-v.y * 0.5 + 0.5) * rect.height
+      const pad = 18
+      return {
+        x: Math.round(Math.min(rect.right - pad, Math.max(rect.left + pad, sx))),
+        y: Math.round(Math.min(rect.bottom - pad, Math.max(rect.top + pad, sy))),
+      }
+    }
+    cb(fn)
+    return () => cb(null)
+  }, [camera, gl, p.onProjectReady])
 
   const ray = useMemo(() => new THREE.Raycaster(), [])
   const aim = useCallback((e: PointerEvent) => {
@@ -292,7 +398,7 @@ export function Scene(p: SceneProps) {
     {cut && <SectionPlane cut={cut} />}
     <Backdrop L={L} dark={p.dark} span={span} />
     <Lights span={span} L={L} />
-    <Photo focus={() => walk ? ahead.set(0, 0, -10).applyQuaternion(camera.quaternion).add(camera.position) : ctl.current?.target ?? ORIGIN} />
+    <Photo active={operate || !!walk} onShotReady={p.onShotReady} focus={() => walk ? ahead.set(0, 0, -10).applyQuaternion(camera.quaternion).add(camera.position) : ctl.current?.target ?? ORIGIN} />
     {walk ? <Walker ctl={walk.ctl} model={model} circuit={circuit} env={env} world={world} readOnly={readOnly} groups={groups} toggle={toggle} verb={it => verbOf(it, world.live)} stands={partStands}
       show={list => { draft.current ??= new Map(); show(list) }} onHeld={ids => setHeld(ids.length ? new Set(ids) : NONE)} onLink={walk.onLink} onBoard={walk.onBoard} say={walk.say} onExit={walk.onExit} nameOf={walk.nameOf}
       drop={list => {
@@ -320,15 +426,15 @@ export function Scene(p: SceneProps) {
           onPointerDown={e => down(e, raw)}
           onPointerOver={e => { e.stopPropagation(); gl.domElement.style.cursor = operate ? (defOf(it)?.mobile ? 'grab' : part || manualSlot(it) ? 'pointer' : '') : readOnly ? '' : 'move' }}
           onPointerOut={() => { gl.domElement.style.cursor = '' }}>
-          <Slide p={it.p} yaw={it.r[1]}>{part
+          <Slide p={it.p} yaw={it.r[1]}><PopIn bornAt={p.pulseIds?.[raw.id]}>{part
             ? <group scale={partK(it)}><PartShape part={part} s={it.s.map(v => v / partK(it)) as V3} act={actuatorOf(env, part, live.steps[part.id]?.deg)} running={env.running} dev={k => p.dev(part, k)} pinLevel={g => env.pinStates[g] ?? 0}
                 press={operate && !readOnly && !held.size ? (d, k) => p.onPress(part, d, k) : undefined} /></group>
-            : <ItemView it={raw} frac={fracOf(it, live)} level={it.type === 'fire' ? burnOf(it, live) * 100 : levelOf(it, live)} moist={moistOf(it, live)} acts={acts} />}</Slide>
+            : <ItemView it={raw} frac={fracOf(it, live)} level={it.type === 'fire' ? burnOf(it, live) * 100 : levelOf(it, live)} moist={moistOf(it, live)} acts={acts} />}</PopIn></Slide>
           {!operate && sel.includes(it.id) && <SelBox it={it} lead={sel[sel.length - 1] === it.id} />}
         </group>
       })}
     </group></Covers.Provider>
-    {p.showWires && <Wires model={model} items={operate ? model.items.map(i => placed(i, live)) : model.items} circuit={circuit} skip={held} />}
+    {p.showWires && <Wires model={model} items={operate && model.items.some(i => i.part && live.pos[i.id]) ? model.items.map(i => placed(i, live)) : model.items} circuit={circuit} skip={held} />}
     {operate && <Smoke live={world} model={model} L={L} />}
     {operate && live.env.rain > 0 && <Rain w={model.base.w} d={model.base.d} k={live.env.rain / 100} />}
   </CutCtx.Provider>

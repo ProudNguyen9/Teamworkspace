@@ -100,6 +100,30 @@ export function gatherHub(model: ModelDoc, circuit: CircuitDoc, mid: () => strin
   const field = rest.map(i => { const t = i.type === 'part' ? circuit.parts.find(p => p.id === i.part)?.type : undefined; return t && house && partK(i) === 1 && !/^(soil|soil-cap|water)$/.test(t) ? scalePart(i, SENSOR_K) : i })
   return { ...model, items: [...field, ...makeHub(mid(), mid(), parts, spot.p, spot.r)] }
 }
+/** Gom mới hoặc XẾP LẠI hộp điều khiển iot-hub sẵn có để cập nhật đủ board/relay/điện trở/nguồn theo mạch 2D mới,
+ *  giữ nguyên đúng vị trí & góc xoay gắn tường đẹp như cũ (tự thu nhỏ cảm biến mới nếu còn đang ở cỡ 100%). */
+export function repackHub(model: ModelDoc, circuit: CircuitDoc, mid: () => string): ModelDoc | null {
+  const inner = circuit.parts.filter(p => isInner(p.type))
+  if (!inner.some(p => isBoardPart(p.type))) return null
+  const oldHub = hubOf(model)
+  if (!oldHub) return gatherHub(model, circuit, mid)
+  const house = model.items.some(i => /^wall|^floor$|^person$/.test(i.type)), size = bodySize(model.items)
+  const prevInside = insideOf(model.items, oldHub)
+  const k = prevInside.length ? partK(prevInside[0]) : (house ? HUB_K * size.h / 9 : 1)
+  const innerIds = new Set(inner.map(p => p.id))
+  const group = oldHub.group ?? mid()
+  const rest = model.items.filter(i => i.id !== oldHub.id && !(i.type === 'part' && (i.group === oldHub.group || innerIds.has(i.part ?? ''))))
+  const parts = inner.map(p => {
+    const old = model.items.find(i => i.part === p.id)
+    const it = partItem(old?.id ?? mid(), p)
+    return { it: scalePart({ ...it, s: [...partSize(p.type)] }, k) }
+  })
+  const field = rest.map(i => {
+    const t = i.type === 'part' ? circuit.parts.find(p => p.id === i.part)?.type : undefined
+    return t && house && partK(i) === 1 && !/^(soil|soil-cap|water)$/.test(t) ? scalePart(i, SENSOR_K) : i
+  })
+  return { ...model, items: [...field, ...makeHub(oldHub.id, group, parts, oldHub.p, oldHub.r)] }
+}
 
 // ---------- đi dây ----------
 export interface Cable { part: string; hub: string; pts: V3[]; cm: number; cores: { color: string; from: V3; to: V3 }[] }

@@ -26,6 +26,8 @@ export interface AgentPrompt {
   detail: string
   /** cho phép chọn "không hỏi lại trong lượt này" */
   allowAlways: boolean
+  allowLabel?: string
+  denyLabel?: string
 }
 
 export interface PendingServerAction {
@@ -117,12 +119,18 @@ function normalizeMood(raw: unknown): MascotMood {
 }
 
 export const useAssistantRun = create<AssistantRunState>((set, get) => {
-  function ask(kind: AgentPrompt['kind'], title: string, detail: string, allowAlways: boolean): Promise<PromptChoice> {
+  function ask(
+    kind: AgentPrompt['kind'],
+    title: string,
+    detail: string,
+    allowAlways: boolean,
+    labels?: { allowLabel?: string; denyLabel?: string },
+  ): Promise<PromptChoice> {
     // một lúc chỉ có một hộp xác nhận; hộp cũ (nếu còn) coi như bị từ chối
     promptResolver?.('deny')
     promptSeq += 1
     const id = promptSeq
-    set({ prompt: { id, kind, title, detail, allowAlways } })
+    set({ prompt: { id, kind, title, detail, allowAlways, allowLabel: labels?.allowLabel, denyLabel: labels?.denyLabel } })
     return new Promise<PromptChoice>(resolve => {
       promptResolver = choice => {
         promptResolver = null
@@ -132,11 +140,16 @@ export const useAssistantRun = create<AssistantRunState>((set, get) => {
     })
   }
 
-  async function requestConsent(key: string, title: string, detail: string, opts?: { always?: boolean }): Promise<boolean> {
+  async function requestConsent(
+    key: string,
+    title: string,
+    detail: string,
+    opts?: { always?: boolean; allowLabel?: string; denyLabel?: string; abortOnDeny?: boolean },
+  ): Promise<boolean> {
     if (!opts?.always && grants.has(key)) return true
-    const choice = await ask('consent', title, detail, false)
+    const choice = await ask('consent', title, detail, false, { allowLabel: opts?.allowLabel, denyLabel: opts?.denyLabel })
     if (choice === 'deny') {
-      if (!abortCtrl?.signal.aborted) get().stop('Bạn đã từ chối. Cú đã dừng thao tác.')
+      if (opts?.abortOnDeny !== false && !abortCtrl?.signal.aborted) get().stop('Bạn đã từ chối. Cú đã dừng thao tác.')
       return false
     }
     if (!opts?.always) grants.add(key)

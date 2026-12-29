@@ -40,6 +40,7 @@ const TOOL_LABEL: Record<string, string> = {
   iot_read: 'Đọc trạng thái IoT Lab',
   iot_catalog: 'Tra danh mục linh kiện',
   iot_circuit: 'Lắp mạch',
+  iot_model: 'Lắp mô hình 3D',
   iot_code: 'Viết code',
   iot_sim: 'Điều khiển mô phỏng',
   iot_interact: 'Tác động linh kiện',
@@ -91,6 +92,10 @@ async function uiClick(args: Record<string, unknown>, rt: ExecRuntime, reason: s
   if (href && href.startsWith('/') && isForbiddenUiRoute(href)) {
     const msg = `Đường dẫn "${href}" thuộc vùng cấm — người dùng cần tự thực hiện.`
     return { success: false, status: 'blocked', output: withSnapshot(msg), summary: msg }
+  }
+  if (element.closest('[data-iot-palette], [data-iot-model-palette], [data-iot-model-loose], [data-iot-model-sync2d]')) {
+    const msg = 'Không bấm lẻ nút linh kiện/mô hình bằng ui_click. Hãy dùng bộ công cụ iot_* (iot_read, iot_circuit, iot_model, iot_code, iot_sim) để lắp mạch, nối dây, giữ/làm lại an toàn và gắn 3D.'
+    return { success: false, status: 'blocked', output: withSnapshot(msg), summary: 'Cần dùng công cụ iot_*' }
   }
 
   element.scrollIntoView({ block: 'nearest', inline: 'nearest' })
@@ -266,6 +271,14 @@ async function uiNavigate(args: Record<string, unknown>, rt: ExecRuntime, reason
   if (current !== path) rt.navigate(path)
   await sleep(180, rt.signal)
   await settle(rt, 320, 5000)
+  // Khi mở IoT Lab, chờ bề mặt iot-lab tải tài liệu & đăng ký xong để bước sau có đủ công cụ iot_*.
+  if (/\/iot(?:[?#]|$)/i.test(path)) {
+    const t0 = performance.now()
+    while (performance.now() - t0 < 3000 && !rt.signal?.aborted) {
+      if (findSurfaceForTool('iot_read')) break
+      await sleep(120, rt.signal)
+    }
+  }
   const snap = capturePageSnapshot()
   return { success: true, output: `Đã mở trang ${snap.url}.\n\n${snap.text}`, summary: `Mở trang ${snap.url}` }
 }
