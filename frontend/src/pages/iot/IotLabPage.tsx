@@ -33,7 +33,7 @@ import { useModelWorld, type Sensed } from './model3d/useModelWorld'
 import { newLive } from './model3d/world'
 import { PagesTab } from '../PagesTab'
 import { useAssistantRun } from '../../features/assistant/agent/run-store'
-import { registerIotAgentSurface, setIotPaletteNames, useIotAgentState, type IotLabHandles, type IotRestorePoint } from './agentBridge'
+import { registerIotAgentSurface, setIotPaletteNames, useIotAgentState, type IotAgentStage, type IotLabHandles, type IotRestorePoint } from './agentBridge'
 
 // Three.js nặng → chỉ tải khi mở khung mô hình
 const ModelStudio = lazy(() => import('./model3d/ModelStudio'))
@@ -47,7 +47,7 @@ const CircuitPane = memo(function CircuitPane({ active: _, ...p }: ComponentProp
 /** Linh kiện do CircuitCanvas giả lập theo từng cạnh xung: khung mạch đang ẩn vẫn phải chạy. */
 const EDGE_PARTS = new Set(['a4988', 'stepper', 'hc165', 'clock-gen'])
 /** Tín hiệu mô phỏng dồn lại và vẽ tối đa một lần mỗi chừng này ms. */
-const FLUSH_MS = 40
+const FLUSH_MS = 75
 const LABS = [...IOT_LABS, ...MODEL_LABS]
 type BenchView = 'circuit' | 'model' | 'both'
 
@@ -213,6 +213,21 @@ const STATUS_LABEL: Record<SimStatus, { text: string; cls: string }> = {
   running: { text: 'QEMU đang chạy', cls: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300' },
   failed: { text: 'Lỗi', cls: 'bg-dntu-100 text-dntu-700 dark:bg-dntu-950 dark:text-dntu-300' },
   stopped: { text: 'Đã dừng', cls: 'bg-ink-100 text-2 dark:bg-ink-800' },
+}
+
+const AGENT_STAGE_LABEL: Record<Exclude<IotAgentStage, null>, string> = {
+  '2d-circuit': '1/2 · Zoom Mạch 2D: Xóa & Lắp ghép',
+  '2d-code': '1/2 · Mạch 2D: Lập trình Arduino',
+  '2d-run': '1/2 · Mạch 2D: Biên dịch & Chạy thử',
+  '3d-build': '2/2 · Mô hình 3D: Dựng cảnh & Gắn thiết bị',
+  '3d-run': '2/2 · Mô hình 3D: Vận hành & Kiểm thử',
+}
+
+function compute2DSignature(doc: CircuitDoc, filesMap: Record<string, string>, libsText: string): string {
+  const parts = doc.parts.map(p => `${p.id}:${p.type}`).join('|')
+  const wires = doc.wires.map(w => `${w.a.part}.${w.a.pin}-${w.b.part}.${w.b.pin}`).join('|')
+  const code = Object.keys(filesMap).sort().map(k => `${k}===${filesMap[k] ?? ''}`).join('\0')
+  return `${parts}#${wires}#${libsText.trim()}#${code}`
 }
 
 const BOARD_GPIOS = [0, 1, 2, 3, 4, 5, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 25, 26, 27, 32, 33, 34, 35, 36, 39]
@@ -456,6 +471,8 @@ export function IotLabPage() {
     try { return { ...LAYOUT_DEFAULT, ...JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? '{}') } } catch { return LAYOUT_DEFAULT }
   })
   const [zen, setZen] = useState(false), [zenLog, setZenLog] = useState(true)   // phóng to khu test: chỉ còn mô hình/mạch + serial nổi
+  const [agentStage, setAgentStage] = useState<IotAgentStage>(null)
+  const compiled2DSigRef = useRef<string | null>(null)
   const dragStart = useRef<Layout>(layout)
   useEffect(() => { localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout)) }, [layout])
   const rowW = () => rowRef.current?.clientWidth ?? 1000
@@ -606,11 +623,16 @@ export function IotLabPage() {
     ready: () => boardMode === 'sim' && (engine === 'avr' ? !!avrDevsRef.current : !!sidRef.current),
     onSensed,
   })
+  const lastSensedUiRef = useRef(0)
   function onSensed(list: Sensed[]) {
     const map = new Map(list.map(x => [x.part.id, x.props])), cur = circuitRef.current
     const next = { ...cur, parts: cur.parts.map(q => map.has(q.id) ? { ...q, props: { ...q.props, ...map.get(q.id) } } : q) }
     circuitRef.current = next
-    setCircuit(next)   // số đo tức thời: không tính là sửa mạch nên không đánh dấu chưa lưu
+    const now = performance.now()
+    if (now - lastSensedUiRef.current >= 400) {
+      lastSensedUiRef.current = now
+      setCircuit(next)   // throttle UI re-render; pinCommand/injectPin vẫn chạy tức thì bên dưới
+    }
     for (const q of next.parts) {
       const v = map.get(q.id)
       if (!v) continue
@@ -633,22 +655,63 @@ export function IotLabPage() {
     setOperateRaw(v)
     if (!v) world.reset()
   }
+  function setStage(s: IotAgentStage) {
+    setAgentStage(s)
+    if (!s) {
+      setZen(false)
+      return
+    }
+    if (view !== 'lab') setSp(p => { const n = new URLSearchParams(p); n.delete('view'); return n }, { replace: true })
+    if (s === '2d-circuit') {
+      setZen(false)
+      setBenchRaw('circuit'); localStorage.setItem('tw.iot.bench', 'circuit')
+      setPalTab('part')
+      setLayout(l => ({ ...l, palC: false, edC: true, circC: false, botC: true }))
+    } else if (s === '2d-code') {
+      setZen(false)
+      setBenchRaw('circuit'); localStorage.setItem('tw.iot.bench', 'circuit')
+      setPalTab('part')
+      setLayout(l => ({ ...l, palC: true, edC: false, circC: false, botC: true, circ: 0.48 }))
+    } else if (s === '2d-run') {
+      setZen(false)
+      setBenchRaw('circuit'); localStorage.setItem('tw.iot.bench', 'circuit')
+      setPalTab('part')
+      setPanel(status === 'running' ? 'serial' : 'build')
+      setLayout(l => ({ ...l, palC: true, edC: false, circC: false, botC: false, circ: 0.5 }))
+    } else if (s === '3d-build') {
+      setZen(false)
+      setBenchRaw('model'); localStorage.setItem('tw.iot.bench', 'model')
+      setPalTab('model')
+      if (status !== 'running') setOperateRaw(false)
+      setLayout(l => ({ ...l, palC: false, edC: true, circC: false, botC: true }))
+    } else if (s === '3d-run') {
+      setBenchRaw('model'); localStorage.setItem('tw.iot.bench', 'model')
+      setPalTab('model')
+      setOperateRaw(true)
+      setZenLog(true)
+      setZen(true)
+    }
+  }
   // chạy mạch thì chuyển sang vận hành để thấy mô hình hoạt động ngay
   // và mở Serial — nơi firmware báo trạng thái (đang xem bảng khác ngoài Build log thì giữ nguyên)
   useEffect(() => { if (status === 'running') { setOperateRaw(true); setPanel(k => k === 'build' ? 'serial' : k) } }, [status])
   useEffect(() => { if (bench === 'model') setPalTab('model') }, []) // eslint-disable-line react-hooks/exhaustive-deps
-  const devOf = (part: CircuitPart, kind: string) => {
-    const t = (engine === 'avr' ? avrDevsRef.current?.devMap : specRef.current?.devMap)?.get(part.id)
-    return t?.kind === kind ? dev[`${kind}:${t.idx}`] : undefined
-  }
+  const devStateRef = useRef({ engine, dev })
+  devStateRef.current = { engine, dev }
+  const devOf = useCallback((part: CircuitPart, kind: string) => {
+    const { engine: eng, dev: d } = devStateRef.current
+    const t = (eng === 'avr' ? avrDevsRef.current?.devMap : specRef.current?.devMap)?.get(part.id)
+    return t?.kind === kind ? d[`${kind}:${t.idx}`] : undefined
+  }, [])
   function onModel(m: ModelDoc) { commitCircuit({ ...circuitRef.current, model: m }) }
   // hàm cố định cho cột thư viện: trang vẽ lại theo tín hiệu mạch thì cột này không phải vẽ theo
   const palRef = useRef({ onModel, onSel: (_: string[]) => {} })
   palRef.current = { onModel, onSel: ids => { setModelSel(ids); if (operate && status !== 'running') setOperate(false) } }
   const palModel = useCallback((m: ModelDoc) => palRef.current.onModel(m), [])
   const palSel = useCallback((ids: string[]) => palRef.current.onSel(ids), [])
+  const openGallery = useCallback(() => setGallery(true), [])
   /** Bấm linh kiện ngay trên mô hình — cùng đường với bấm trên sơ đồ mạch. */
-  function onPartPress(part: CircuitPart, down: boolean, key?: string) {
+  const onPartPressImpl = (part: CircuitPart, down: boolean, key?: string) => {
     if (part.type === 'rfid-card') { if (down) onRfidTap(part.id, String(part.props.uid ?? 'DEADBEEF')); return }
     if (status !== 'running') { if (down) toast.err('Mạch chưa chạy — bấm “Biên dịch & chạy” trước.'); return }
     if (key) {
@@ -658,6 +721,9 @@ export function IotLabPage() {
     const g = boardGpioFor(nets, { part: part.id, pin: part.type === 'touch' ? 'OUT' : '1' })
     if (g != null) injectPin(g, part.type === 'touch' ? (down ? 1 : 0) : down ? 0 : null)
   }
+  const pressRef = useRef(onPartPressImpl)
+  pressRef.current = onPartPressImpl
+  const onPartPress = useCallback((part: CircuitPart, down: boolean, key?: string) => pressRef.current(part, down, key), [])
 
   // ---------- tải tài liệu IoT ----------
   const { data: doc, isLoading } = useQuery({
@@ -670,10 +736,12 @@ export function IotLabPage() {
     let f: Record<string, string> | null = null
     try { if (d.sketchFilesJson) f = JSON.parse(d.sketchFilesJson) } catch { /* ignore */ }
     if (!f || typeof f['sketch.ino'] !== 'string') f = { 'sketch.ino': d.sketchSource ?? '' }
+    const parsedCircuit = parseCircuit(d.circuitJson ?? '')
     setFiles(f)
     setSketch(f['sketch.ino'])
     setActiveFile('sketch.ino')
-    setCircuit(parseCircuit(d.circuitJson ?? ''))
+    setCircuit(parsedCircuit)
+    compiled2DSigRef.current = compute2DSignature(parsedCircuit, f, libsRef.current)
     setShareToken(d.shareToken ?? null)
     baseAtRef.current = d.updatedAt
     setDirty(false); setConflict(null)
@@ -713,14 +781,16 @@ export function IotLabPage() {
 
   // chế độ toàn trang: Esc để thoát (bỏ qua khi đang ở trong Monaco để không phá Esc của editor)
   useEffect(() => {
-    if (!full && !zen) return
+    if (!full && !zen && !agentStage) return
     const h = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || (e.target as HTMLElement | null)?.closest?.('.monaco-editor, [role=dialog], [data-floating]')) return
-      if (zen) setZen(false); else setFull(false)
+      if (zen) setZen(false)
+      else if (agentStage) setStage(null)
+      else setFull(false)
     }
     window.addEventListener('keydown', h)
     return () => window.removeEventListener('keydown', h)
-  }, [full, zen]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [full, zen, agentStage]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // đồng bộ làm việc nhóm: thành viên khác vừa lưu → tự tải bản mới nếu mình chưa sửa, ngược lại hỏi người dùng
   useEffect(() => {
@@ -1192,6 +1262,7 @@ export function IotLabPage() {
       })
       filesRef.current = f
       setFiles(f)
+      compiled2DSigRef.current = compute2DSignature(curCircuit, f, libsRef.current)
       if (!preview) {
         setDirty(false)
         void tw.getApiV1WorkspacesSlugProjectsPidIot(slug, pid).then(d => { baseAtRef.current = d.updatedAt }).catch(() => {})
@@ -1217,6 +1288,7 @@ export function IotLabPage() {
     try { await tw.deleteApiV1IotSimSid(sid) } catch { /* phiên có thể đã đóng */ }
     await sim.current.leave(sid)
     sidRef.current = null; setSessionId(null)
+    compiled2DSigRef.current = null
     setStatus('stopped')
     setBusy(false)
   }
@@ -1253,6 +1325,7 @@ export function IotLabPage() {
   }
   /** Đổi mạch trong cùng bước hoàn tác hiện tại (Cú áp một lô thao tác = một bước Ctrl+Z). */
   function replaceCircuit(d: CircuitDoc) {
+    if (d.model) { const m = pruneModel(d.model, new Set(d.parts.map(q => q.id))); if (m !== d.model) d = { ...d, model: m } }
     circuitRef.current = d
     setCircuit(d); setDirty(true)
   }
@@ -1648,6 +1721,20 @@ export function IotLabPage() {
     keypad: onKeypad,
     irRemote: onIrRemote,
     rfidTap: onRfidTap,
+    bench,
+    setBench,
+    zen,
+    setZen,
+    setZenLog,
+    stage: agentStage,
+    setStage,
+    needsRecompile: () => (status !== 'running' && status !== 'building') || compiled2DSigRef.current !== compute2DSignature(circuitRef.current, allFiles(), libsRef.current),
+    operate,
+    setOperate,
+    modelSel,
+    setModelSel,
+    world,
+    partEnv,
   }
   const isIotProject = project?.kind === 'Iot'
   useEffect(() => {
@@ -1665,9 +1752,10 @@ export function IotLabPage() {
     : STATUS_LABEL[status]
   const running = status === 'running' || status === 'building'
   const zenOn = zen && view === 'lab'
+  const fullOn = full || (agentStage !== null && view === 'lab')
 
   return (
-    <div ref={wrapRef} className={cx('flex flex-col overflow-hidden bg-surface', full || zenOn ? 'fixed inset-0 z-[55]' : 'h-full')}>
+    <div ref={wrapRef} data-iot-zen={zenOn ? 'true' : undefined} data-iot-stage={agentStage ?? undefined} className={cx('flex flex-col overflow-hidden bg-surface', fullOn || zenOn ? 'fixed inset-0 z-[55]' : 'h-full')}>
       <IotPartThumbDefs />
       {/* ---- thanh công cụ ---- */}
       <div className={cx('flex items-start gap-3 border-b border-app px-4 py-2.5 max-lg:flex-wrap max-lg:gap-y-0', zenOn && 'hidden')}>
@@ -1688,9 +1776,9 @@ export function IotLabPage() {
         </div>
         <div className={cx('ml-auto flex flex-wrap items-center justify-end gap-2 max-lg:basis-full max-lg:justify-start', view !== 'lab' && '[&>:not(:first-child):not([data-keep])]:hidden')}>
           {me && <PresenceStack users={[{ userId: me.id, displayName: me.displayName, avatarUrl: me.avatarUrl, color: board.myColor }, ...board.users]} me={me.id} />}
-          <button data-keep className={cx('btn btn-sm', full ? 'btn-primary' : 'btn-outline')} onClick={() => setFull(!full)}
-            title={full ? 'Thoát chế độ toàn trang (Esc)' : 'Thực hành toàn trang — ẩn sidebar để có nhiều chỗ hơn'} aria-pressed={full}>
-            {full ? <Minimize2 size={14} /> : <Maximize2 size={14} />}{full && <span className="max-xl:hidden">Thoát</span>}
+          <button data-keep className={cx('btn btn-sm', fullOn ? 'btn-primary' : 'btn-outline')} onClick={() => { if (agentStage) setStage(null); if (full) setFull(false); else if (!agentStage) setFull(true) }}
+            title={fullOn ? 'Thoát chế độ toàn trang (Esc)' : 'Thực hành toàn trang — ẩn sidebar để có nhiều chỗ hơn'} aria-pressed={fullOn}>
+            {fullOn ? <Minimize2 size={14} /> : <Maximize2 size={14} />}{fullOn && <span className="max-xl:hidden">Thoát</span>}
           </button>
           <Dropdown align="right" width={330} maxHeight={460} trigger={<button type="button" className="btn btn-outline btn-sm" title="Phím tắt" aria-label="Phím tắt"><Keyboard size={14} /></button>}>
             {() => (
@@ -1885,12 +1973,12 @@ export function IotLabPage() {
                   className={cx('h-6 whitespace-nowrap rounded px-2 text-[11.5px] font-medium', bench === k ? 'bg-ink-100 text-1 dark:bg-ink-800' : 'text-3 hover:text-1')}>{n}</button>))}
             </div>
             {boardMode === 'sim' && (!running ? (
-              <button onClick={run} disabled={busy} title="Biên dịch & chạy (F5)"
+              <button data-iot-run-btn="true" onClick={run} disabled={busy} title="Biên dịch & chạy (F5)"
                 className="flex h-7 w-7 items-center justify-center rounded-full bg-emerald-500 text-white shadow-sm hover:bg-emerald-600 disabled:opacity-50">
                 {busy ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} className="ml-0.5" fill="currentColor" />}
               </button>
             ) : (
-              <button onClick={stop} disabled={busy} title="Dừng mô phỏng (Shift+F5)"
+              <button data-iot-stop-btn="true" onClick={stop} disabled={busy} title="Dừng mô phỏng (Shift+F5)"
                 className="flex h-7 w-7 items-center justify-center rounded-full bg-dntu-600 text-white shadow-sm hover:bg-dntu-700 disabled:opacity-50">
                 <Square size={11} fill="currentColor" />
               </button>
@@ -1946,6 +2034,12 @@ export function IotLabPage() {
               )}
             </span>
             {zenOn && <span className={cx('ml-1 whitespace-nowrap rounded-md px-2 py-0.5 text-[11.5px] font-medium', st.cls)}>{st.text}</span>}
+            {agentStage && (
+              <span className="ml-1 inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-dntu-200 bg-dntu-50 px-2.5 py-0.5 text-[11px] font-semibold text-dntu-700 dark:border-dntu-800 dark:bg-dntu-950/70 dark:text-dntu-300">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-dntu-600" />
+                {AGENT_STAGE_LABEL[agentStage]}
+              </span>
+            )}
             <button type="button" className={cx('btn btn-sm ml-auto whitespace-nowrap', zenOn ? 'btn-primary' : 'btn-outline')} aria-pressed={zenOn} onClick={() => setZen(z => !z)}
               title={zenOn ? 'Trở về màn hình đầy đủ (Esc hoặc Alt+Z)' : 'Khu test chiếm cả màn hình, Serial nổi ở góc (Alt+Z)'}>
               {zenOn ? <Minimize2 size={13} /> : <Maximize2 size={13} />}{zenOn ? 'Thu nhỏ' : 'Phóng to khu test'}
@@ -1963,7 +2057,7 @@ export function IotLabPage() {
           {bench !== 'circuit' && <div className={cx('min-h-0', bench === 'both' ? 'h-[56%] shrink-0 border-b border-app' : 'flex-1')}>
             <Suspense fallback={<div className="flex h-full items-center justify-center"><Spinner size={22} /></div>}>
               <ModelStudio circuit={circuit} env={partEnv} world={world} operate={operate} onOperate={setOperate} sel={modelSel} onSel={setModelSel} onModel={onModel} onCircuit={onCircuit} dev={devOf} onPress={onPartPress}
-                onGallery={() => setGallery(true)} />
+                onGallery={openGallery} />
             </Suspense>
             {/* Suspense riêng: lần đầu mở thư viện không làm khung 3D biến mất */}
             <Suspense fallback={null}>

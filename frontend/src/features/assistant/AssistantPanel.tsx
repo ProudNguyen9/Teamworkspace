@@ -91,6 +91,36 @@ export function AgentStepLog({ steps, max = 6 }: { steps: AgentStep[]; max?: num
 }
 
 /** Hộp xin phép trước thao tác ghi / thao tác nhạy cảm của agent + xác nhận công cụ phía máy chủ. */
+function asksKeepOrResetChoice(text: string): boolean {
+  if (!text) return false
+  const asksReset = /làm lại từ đầu|xóa hết làm lại|xoá hết làm lại|xóa sạch mô hình cũ|xoá sạch mô hình cũ|dựng lại từ đầu|xóa hết.*mới|xoá hết.*mới/i.test(text)
+  const asksKeep = /hiện tại|giữ cái cũ|giữ nguyên|làm tiếp|cập nhật.*hệ thống|tận dụng/i.test(text)
+  return asksReset && asksKeep
+}
+
+function KeepOrResetQuickButtons({ disabled, onPick }: { disabled?: boolean; onPick: (prompt: string) => void }) {
+  return (
+    <div data-ai-keep-reset-choices className="mt-2.5 flex flex-wrap gap-1.5 border-t border-slate-100 pt-2.5 dark:border-slate-800">
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() => onPick('Giữ cái cũ, làm tiếp trên mạch và mô hình hiện tại nhé. Chỉ thêm/chỉnh đúng phần còn thiếu, không xóa cái cũ.')}
+        className="inline-flex items-center gap-1.5 rounded-lg bg-[#AB1F24] px-3 py-1.5 text-[11.5px] font-semibold text-white shadow-xs transition hover:bg-[#8E191E] disabled:opacity-50"
+      >
+        <Check className="h-3.5 w-3.5" /> Giữ cái cũ, làm tiếp
+      </button>
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() => onPick('Làm lại từ đầu (xóa cũ) nhé. Hãy dựng mạch 2D trước, viết code, rồi đưa vào 3D gọn gàng.')}
+        className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-3 py-1.5 text-[11.5px] font-medium text-[#AB1F24] transition hover:bg-rose-50 disabled:opacity-50 dark:border-rose-500/40 dark:bg-slate-800 dark:text-rose-300 dark:hover:bg-rose-950/40"
+      >
+        Làm lại từ đầu (xóa cũ)
+      </button>
+    </div>
+  )
+}
+
 export function AgentPrompts() {
   const { prompt, serverAction, answerPrompt, answerServerAction } = useAssistantRun()
   if (!prompt && !serverAction) return null
@@ -153,7 +183,7 @@ export function AgentPrompts() {
               onClick={() => answerPrompt('allow')}
               className="inline-flex items-center gap-1.5 rounded-lg bg-[#AB1F24] px-3 py-1.5 text-[11.5px] font-semibold text-white transition hover:bg-[#8E191E]"
             >
-              Cho phép
+              {prompt.allowLabel ?? 'Cho phép'}
             </button>
             {prompt.allowAlways && (
               <button
@@ -169,7 +199,7 @@ export function AgentPrompts() {
               onClick={() => answerPrompt('deny')}
               className="inline-flex items-center rounded-lg border border-[#e4e7ec] bg-white px-3 py-1.5 text-[11.5px] font-medium text-[#5D6779] transition hover:bg-[#F1F3F5] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
             >
-              Từ chối
+              {prompt.denyLabel ?? 'Từ chối'}
             </button>
           </div>
         </div>
@@ -1488,6 +1518,9 @@ export function AssistantPanel({
                               if (sessionId) void run.openSession(sessionId)
                             }}
                           />
+                          {isLastMessage && !streaming && asksKeepOrResetChoice(msg.content) && (
+                            <KeepOrResetQuickButtons disabled={streaming} onPick={prompt => void handleSend(prompt)} />
+                          )}
                           {msg.uiActions && <ActionLinks actions={msg.uiActions} />}
                         </>
                       )}
@@ -2296,6 +2329,9 @@ export function AssistantPanel({
                             if (sessionId) void run.openSession(sessionId)
                           }}
                         />
+                        {isLatestAssistant && !streaming && asksKeepOrResetChoice(msg.content) && (
+                          <KeepOrResetQuickButtons disabled={streaming} onPick={prompt => void handleSend(prompt)} />
+                        )}
                         {msg.uiActions && <ActionLinks actions={msg.uiActions} />}
 
                         <div

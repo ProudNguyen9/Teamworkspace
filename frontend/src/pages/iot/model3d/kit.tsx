@@ -13,15 +13,15 @@ const noHit = () => null, plainMat = () => {}
 type Sh = { vertexShader: string; fragmentShader: string }
 const NOISE = `float hs(vec3 p){ p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 float ns(vec3 x){ vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f); return mix(mix(mix(hs(i), hs(i + vec3(1,0,0)), f.x), mix(hs(i + vec3(0,1,0)), hs(i + vec3(1,1,0)), f.x), f.y), mix(mix(hs(i + vec3(0,0,1)), hs(i + vec3(1,0,1)), f.x), mix(hs(i + vec3(0,1,1)), hs(i + vec3(1,1,1)), f.x), f.y), f.z); }`
-/** Bề mặt đã dùng qua: loang màu nhẹ theo mảng lớn, ố bụi gần mặt đất — phá vẻ đều tăm tắp của hoa văn lặp. */
+/** Bề mặt đã dùng qua: loang màu nhẹ một lớp nhiễu để nhẹ GPU mà vẫn giữ độ tự nhiên. */
 function worn(s: Sh) {
   s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vW;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvW = (modelMatrix * vec4(position, 1.0)).xyz;')
   s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vW;\n${NOISE}\nfloat wn;`)
     .replace('#include <map_fragment>', `#include <map_fragment>
-      wn = ns(vW * 0.16) * 0.55 + ns(vW * 0.7 + 9.0) * 0.3 + ns(vW * 3.1) * 0.15;
-      float grime = smoothstep(2.6, 0.2, vW.y + wn * 2.4 - 0.6) * smoothstep(-0.1, 0.5, vW.y);
-      diffuseColor.rgb *= (0.84 + wn * 0.3) * mix(vec3(1.0), vec3(0.8, 0.74, 0.64), grime * 0.55);`)
-    .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp(roughnessFactor * (0.78 + wn * 0.4), 0.03, 1.0);')
+      wn = ns(vW * 0.22);
+      float grime = smoothstep(2.4, 0.2, vW.y + wn * 2.0 - 0.5) * smoothstep(-0.1, 0.5, vW.y);
+      diffuseColor.rgb *= (0.88 + wn * 0.22) * mix(vec3(1.0), vec3(0.84, 0.78, 0.68), grime * 0.45);`)
+    .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp(roughnessFactor * (0.84 + wn * 0.28), 0.03, 1.0);')
 }
 /** Kính thật: nhìn thẳng thì trong, nhìn xiên hoặc chỗ bắt sáng thì đục vì phản chiếu. */
 export function glassy(s: Sh) {
@@ -100,7 +100,7 @@ export function Contact({ w, d, y = 0.04, k = 1, x = 0, z = 0 }: { w: number; d:
 export const pr = (i: number) => { const x = Math.sin(i * 127.1 + 11.7) * 43758.5453; return x - Math.floor(x) }
 export interface Tuft { at: V3; sc: V3; n: number }
 /** Tán lá: hàng trăm cụm lá phủ quanh các khối bầu dục; lá trong và dưới tối hơn, ngọn sáng hơn. */
-export function Foliage({ tufts, size, c, kind = 'leaf', seed = 1, tips, shadow = true }: { tufts: Tuft[]; size: number; c: string; kind?: LeafKind; seed?: number; tips?: string; shadow?: boolean }) {
+export function Foliage({ tufts, size, c, kind = 'leaf', seed = 1, tips, shadow = false }: { tufts: Tuft[]; size: number; c: string; kind?: LeafKind; seed?: number; tips?: string; shadow?: boolean }) {
   const ref = useRef<THREE.InstancedMesh>(null), n = tufts.reduce((s, t) => s + t.n, 0), key = JSON.stringify([tufts, size, c, seed, tips])
   useLayoutEffect(() => {
     const m = ref.current
@@ -144,7 +144,7 @@ const DRY = new THREE.Color('#c2b26a')
 export function Lawn({ w, d, y, c, x = 0, z = 0, yaw = 0 }: { w: number; d: number; y: number; c: string; x?: number; z?: number; yaw?: number }) {
   const covers = useContext(Covers), ref = useRef<THREE.InstancedMesh>(null), key = JSON.stringify([w, d, c, x, z, yaw, covers])
   const spots = useMemo(() => {
-    const n = Math.min(9000, Math.round(w * d * 2.3)), nx = Math.max(1, Math.round(Math.sqrt(n * w / d))), nz = Math.max(1, Math.round(n / nx)), out: [number, number, number][] = []
+    const n = Math.min(1800, Math.round(w * d * 0.55)), nx = Math.max(1, Math.round(Math.sqrt(n * w / d))), nz = Math.max(1, Math.round(n / nx)), out: [number, number, number][] = []
     const R = Math.PI / 180, cy = Math.cos(yaw * R), sy = Math.sin(yaw * R), cv = covers.map(q => ({ ...q, c: Math.cos(q.yaw * R), s: Math.sin(q.yaw * R) }))
     for (let i = 0; i < nx * nz; i++) {
       const lx = ((i % nx) + pr(i) * 1.1) / nx * w - w / 2, lz = (Math.floor(i / nx) + pr(i + 7000) * 1.1) / nz * d - d / 2
@@ -170,7 +170,7 @@ export function Lawn({ w, d, y, c, x = 0, z = 0, yaw = 0 }: { w: number; d: numb
   }, [spots, y, c])
   const g = geoOf('blade', () => { const q = new THREE.PlaneGeometry(1, 1), n = q.attributes.normal; for (let i = 0; i < n.count; i++) n.setXYZ(i, 0, 1, 0.12); return q })
   if (!spots.length) return null
-  return <instancedMesh key={spots.length} ref={ref} args={[undefined, undefined, spots.length]} geometry={g} castShadow receiveShadow raycast={noHit}>
+  return <instancedMesh key={spots.length} ref={ref} args={[undefined, undefined, spots.length]} geometry={g} castShadow={false} receiveShadow raycast={noHit}>
     <meshLambertMaterial map={leafTexture('blade')} alphaTest={0.4} side={THREE.DoubleSide} onBeforeCompile={upNormal} /></instancedMesh>
 }
 /** Hai mặt lá cỏ cùng nhận sáng từ trên xuống — thảm cỏ đều màu, không lốm đốm. */
@@ -178,7 +178,7 @@ function upNormal(s: { fragmentShader: string }) { s.fragmentShader = s.fragment
 
 /** Ánh sáng: nắng, trời và phản chiếu môi trường. `L` = độ sáng 0..1. */
 const SUN = new THREE.Vector3(0.62, 0.7, 0.42).normalize()
-export function Lights({ span, L = 0.85, shadow = 2048 }: { span: number; L?: number; shadow?: number }) {
+export function Lights({ span, L = 0.85, shadow = 1024 }: { span: number; L?: number; shadow?: number }) {
   const { gl, scene, invalidate } = useThree(), sun = useRef<THREE.DirectionalLight>(null), sky = useRef<THREE.DirectionalLight>(null), hemi = useRef<THREE.HemisphereLight>(null)
   useEffect(() => {
     const e = skyEnv(gl, SUN)
@@ -196,21 +196,84 @@ export function Lights({ span, L = 0.85, shadow = 2048 }: { span: number; L?: nu
   return <>
     <hemisphereLight ref={hemi} args={day ? ['#dbe8ff', '#b3a184', 0] : ['#8296c4', '#33363f', 0]} />
     <directionalLight ref={sun} key={`${span}${shadow}`} position={SUN.clone().multiplyScalar(110)} color={day ? '#ffe6c2' : '#b4c6ee'} castShadow shadow-mapSize={[shadow, shadow]} shadow-bias={-0.0004} shadow-normalBias={0.045} shadow-radius={2.4} {...cam} />
-    <directionalLight ref={sky} key={`k${span}`} intensity={0} position={[0, 110, 0]} castShadow shadow-mapSize={[1024, 1024]} shadow-bias={-0.0008} shadow-normalBias={0.09} shadow-radius={2} {...cam} />
+    <directionalLight ref={sky} key={`k${span}`} intensity={0} position={[0, 110, 0]} castShadow={false} shadow-mapSize={[1024, 1024]} shadow-bias={-0.0008} shadow-normalBias={0.09} shadow-radius={2} {...cam} />
   </>
 }
-/** Thay lượt vẽ mặc định: thao tác thì vẽ nhanh, đứng yên thì phơi sáng dần thành ảnh. */
-export function Photo({ focus, shots = 56 }: { focus: () => THREE.Vector3; shots?: number }) {
-  const { gl, scene, camera, invalidate } = useThree(), st = useRef<Studio>(null), wait = useRef(0), raf = useRef(0), f = useRef(focus)
+/** Vẽ thẳng một lượt mượt mà (AgX + shadow map cache); chỉ dùng hậu kỳ Studio khi có khói/ga thể tích. */
+export function Photo({ focus, onShotReady }: { focus: () => THREE.Vector3; shots?: number; active?: boolean; onShotReady?: (fn: (() => Promise<Blob | null>) | null) => void }) {
+  const { gl, scene, camera, invalidate } = useThree()
+  const st = useRef<Studio | null>(null)
+  const shadeRef = useRef(0)
+  const f = useRef(focus)
   f.current = focus
-  useEffect(() => { const s = st.current = new Studio(gl); invalidate(); return () => { clearTimeout(wait.current); cancelAnimationFrame(raf.current); st.current = null; s.dispose() } }, [gl, invalidate])
+
+  useEffect(() => {
+    gl.toneMapping = THREE.AgXToneMapping
+    gl.outputColorSpace = THREE.SRGBColorSpace
+    invalidate()
+    return () => {
+      st.current?.dispose()
+      st.current = null
+    }
+  }, [gl, invalidate])
+
+  useEffect(() => {
+    if (!onShotReady) return
+    const capture = () => new Promise<Blob | null>(resolve => {
+      const cam = camera as THREE.PerspectiveCamera
+      if (scene.userData.haze) {
+        st.current ??= new Studio(gl)
+        st.current.draw(scene, cam)
+      } else {
+        gl.toneMapping = THREE.AgXToneMapping
+        gl.toneMappingExposure = 1.05 * (scene.userData.expo ?? 1)
+        gl.setRenderTarget(null)
+        gl.render(scene, cam)
+      }
+      gl.domElement.toBlob(b => resolve(b))
+    })
+    onShotReady(capture)
+    return () => onShotReady(null)
+  }, [gl, scene, camera, onShotReady])
+
   useFrame(() => {
-    const s = st.current, cam = camera as THREE.PerspectiveCamera
-    if (!s) return
-    clearTimeout(wait.current); cancelAnimationFrame(raf.current)
-    s.draw(scene, cam)
-    const go = () => { s.expose(scene, cam, f.current(), shots); if (s.count < shots) raf.current = requestAnimationFrame(go) }
-    wait.current = window.setTimeout(() => { raf.current = requestAnimationFrame(go) }, 220)
+    const cam = camera as THREE.PerspectiveCamera
+    const t0 = performance.now()
+    const rig = scene.userData.rig as Rig | undefined
+    if (rig) {
+      rig.sun.position.copy(rig.dir).multiplyScalar(110)
+      rig.sun.intensity = rig.sunI
+      rig.sky.intensity = 0
+      rig.sky.shadow.autoUpdate = false
+      const busy = Boolean(scene.userData.walk || scene.userData.operate || scene.userData.animating)
+      const fresh = !busy || t0 - shadeRef.current > 220
+      rig.sun.shadow.autoUpdate = fresh
+      if (fresh) shadeRef.current = t0
+      rig.hemi.intensity = rig.skyI
+      scene.environmentIntensity = rig.envI
+    }
+    if (scene.userData.haze) {
+      st.current ??= new Studio(gl)
+      st.current.draw(scene, cam)
+    } else {
+      if (st.current) {
+        st.current.dispose()
+        st.current = null
+      }
+      gl.toneMapping = THREE.AgXToneMapping
+      gl.toneMappingExposure = 1.05 * (scene.userData.expo ?? 1)
+      gl.setRenderTarget(null)
+      gl.render(scene, cam)
+    }
+    const drawMs = performance.now() - t0
+    const w = window as unknown as { __IOT3D_PERF__?: { frames: number; lastDrawMs: number; totalDrawMs: number; maxDrawMs: number; lastAt: number; mode: string } }
+    const perf = (w.__IOT3D_PERF__ ??= { frames: 0, lastDrawMs: 0, totalDrawMs: 0, maxDrawMs: 0, lastAt: 0, mode: 'direct' })
+    perf.frames += 1
+    perf.lastDrawMs = drawMs
+    perf.totalDrawMs += drawMs
+    if (drawMs > perf.maxDrawMs) perf.maxDrawMs = drawMs
+    perf.lastAt = performance.now()
+    perf.mode = scene.userData.haze ? 'studio-haze' : 'direct'
   }, 1)
   return null
 }

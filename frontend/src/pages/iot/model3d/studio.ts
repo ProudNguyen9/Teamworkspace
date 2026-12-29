@@ -100,7 +100,7 @@ export class Studio {
     this.gl = gl
     this.quad.frustumCulled = false; this.stage.add(this.quad)
     const rt = (o: THREE.RenderTargetOptions = {}) => new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false, ...o })
-    this.live = rt({ depthBuffer: true, samples: 4, depthTexture: new THREE.DepthTexture(1, 1, THREE.UnsignedIntType) }); this.one = rt({ depthBuffer: true }); this.sum = rt()
+    this.live = rt({ depthBuffer: true, samples: 2, depthTexture: new THREE.DepthTexture(1, 1, THREE.UnsignedIntType) }); this.one = rt({ depthBuffer: true }); this.sum = rt()
     this.half = [rt(), rt()]; this.glow = [rt(), rt()]
   }
   private fit() {
@@ -131,8 +131,8 @@ export class Studio {
     if (rig) {
       rig.sun.position.copy(rig.dir).multiplyScalar(FAR); rig.sun.intensity = rig.sunI
       rig.sky.intensity = 0; rig.sky.shadow.autoUpdate = false
-      // đi bộ: camera chạy liên tục mà nhà đứng yên → bóng nắng chỉ cần vẽ lại vài lần mỗi giây
-      const t = performance.now(), fresh = !scene.userData.walk || t - this.shade > 240
+      // vận hành / đi bộ: bóng nắng chỉ vẽ lại vài lần mỗi giây để giữ khung hình mượt
+      const t = performance.now(), fresh = !(scene.userData.walk || scene.userData.operate) || t - this.shade > 180
       rig.sun.shadow.autoUpdate = fresh
       if (fresh) this.shade = t
       rig.hemi.intensity = rig.skyI; scene.environmentIntensity = rig.envI
@@ -163,7 +163,7 @@ export class Studio {
     const y = 0.05 + 0.95 * hal(i, 5), q = Math.sqrt(1 - y * y), b = hal(i, 7) * Math.PI * 2
     rig.sky.position.set(Math.cos(b) * q, y, Math.sin(b) * q).multiplyScalar(FAR)
     // một nửa ánh sáng môi trường chuyển thành ánh trời có bóng, phần còn lại là sáng dội
-    rig.sky.color.copy(rig.skyC); rig.sky.intensity = rig.skyI * 1.3 + rig.envI * 1.5; rig.sky.shadow.autoUpdate = true
+    rig.sky.color.copy(rig.skyC); rig.sky.intensity = rig.skyI * 1.3 + rig.envI * 1.5; rig.sky.castShadow = true; rig.sky.shadow.autoUpdate = true
     rig.hemi.intensity = rig.skyI * 0.3; scene.environmentIntensity = rig.envI * 0.5
     const c = camera.clone(), dist = camera.position.distanceTo(focus), lens = Math.sqrt(hal(i, 11)) * dist * 0.0026, t = hal(i, 13) * Math.PI * 2
     c.position.add(new THREE.Vector3(Math.cos(t) * lens, Math.sin(t) * lens, 0).applyQuaternion(camera.quaternion)); c.lookAt(focus)
@@ -173,7 +173,7 @@ export class Studio {
     if (show) { const k = Math.min(1, this.n / Math.min(total, 14)); this.show(this.sum, k * k * (3 - 2 * k)) }
     gl.setRenderTarget(null)
     // trả đèn về trạng thái thường để lượt vẽ khác không bị ảnh hưởng
-    rig.sky.intensity = 0; rig.hemi.intensity = rig.skyI; scene.environmentIntensity = rig.envI; rig.sun.position.copy(rig.dir).multiplyScalar(FAR)
+    rig.sky.intensity = 0; rig.sky.castShadow = false; rig.hemi.intensity = rig.skyI; scene.environmentIntensity = rig.envI; rig.sun.position.copy(rig.dir).multiplyScalar(FAR)
   }
   /** Ảnh tĩnh phơi đủ `total` lượt trong một lần gọi. */
   still(scene: THREE.Scene, camera: THREE.PerspectiveCamera, focus: THREE.Vector3, total: number) {

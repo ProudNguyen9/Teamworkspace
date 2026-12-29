@@ -26,7 +26,8 @@ export function FloatingAiAssistantHost() {
   const queryClient = useQueryClient()
   const [open, setOpen] = useState(false)
   const [autoMinimizedForAgent, setAutoMinimizedForAgent] = useState(false)
-  const wasExecutingRef = useRef(false)
+  const [zenDoneNotice, setZenDoneNotice] = useState(false)
+  const userOpenedDuringRunRef = useRef(false)
   const [isExpandedPanel, setIsExpandedPanel] = useState(false)
   const [isMutedDnd, setIsMutedDnd] = useState(false)
   const [selection, setSelection] = useState<{ text: string; x: number; y: number; placeBelow: boolean } | null>(null)
@@ -93,20 +94,33 @@ export function FloatingAiAssistantHost() {
   const selectionEnabled = bootstrap?.preferences?.enableSelectionPopover !== false
   const avatarSkin = bootstrap?.preferences?.avatarSkin ?? 'CLASSIC_OWL'
   const assistantName = bootstrap?.preferences?.assistantName ?? 'Cú Trí Tuệ'
+  const cursorVisible = useAgentCursor(s => s.visible)
 
-  // Tự thu gọn khung chat thành HUD nhỏ 1 lần khi Cú bắt đầu thao tác trực tiếp trên màn hình
-  // để người dùng nhìn toàn bộ canvas (ví dụ kéo thả linh kiện / gõ code IoT), rồi tự mở lại khi hoàn tất.
   useEffect(() => {
-    const justStarted = executing && !wasExecutingRef.current
-    wasExecutingRef.current = executing
-    if (justStarted && !hasPrompt && open) {
+    if (streaming) {
+      userOpenedDuringRunRef.current = false
+      setZenDoneNotice(false)
+    }
+  }, [streaming])
+
+  // Tự thu gọn khung chat thành HUD nhỏ khi Cú bắt đầu thao tác trực tiếp trên màn hình
+  // (kể cả ngay sau khi bấm Cho phép ở hộp xác nhận), để người dùng thấy toàn bộ 3D/canvas.
+  useEffect(() => {
+    if ((executing || cursorVisible) && !hasPrompt && open && !userOpenedDuringRunRef.current) {
       setOpen(false)
       setAutoMinimizedForAgent(true)
-    } else if (!streaming && autoMinimizedForAgent) {
-      setAutoMinimizedForAgent(false)
-      setOpen(true)
+      return
     }
-  }, [executing, hasPrompt, open, streaming, autoMinimizedForAgent])
+    if (!streaming && autoMinimizedForAgent) {
+      setAutoMinimizedForAgent(false)
+      const inIotZen = Boolean(document.querySelector('[data-iot-zen="true"]'))
+      if (inIotZen) {
+        setZenDoneNotice(true)
+      } else {
+        setOpen(true)
+      }
+    }
+  }, [executing, cursorVisible, hasPrompt, open, streaming, autoMinimizedForAgent])
 
   // Phím tắt toàn cục Ctrl+J / Cmd+J để bật/tắt khung chat nhanh giống SkillBridge
   useEffect(() => {
@@ -178,12 +192,17 @@ export function FloatingAiAssistantHost() {
     }
   }
 
-  const cursorVisible = useAgentCursor(s => s.visible)
   const runActive = streaming && (!!runId || steps.length > 0)
   const showBubble = !hiddenRoute && !open && !runActive
   const showDrawer = !hiddenRoute && open
   // Khi Bé Cú bay (AgentCursorOverlay) đang hiện thì nó đã tích hợp sẵn HUD — chỉ hiện HUD tĩnh lúc chưa có cursor hoặc đang chờ bấm xác nhận
   const showHud = !onAssistantPage && !open && runActive && (!cursorVisible || hasPrompt)
+  const openChatFromAgent = () => {
+    userOpenedDuringRunRef.current = true
+    setAutoMinimizedForAgent(false)
+    setZenDoneNotice(false)
+    setOpen(true)
+  }
 
   return (
     <>
@@ -191,7 +210,7 @@ export function FloatingAiAssistantHost() {
         avatarSkin={avatarSkin}
         assistantName={assistantName}
         chatOpen={open}
-        onOpenChat={() => { setAutoMinimizedForAgent(false); setOpen(true) }}
+        onOpenChat={openChatFromAgent}
       />
       <div data-ai-assistant-root>
         {selection && !hiddenRoute && (
@@ -295,11 +314,35 @@ export function FloatingAiAssistantHost() {
           </div>
         )}
 
+        {zenDoneNotice && !open && !runActive && !hiddenRoute && (
+          <div
+            data-ai-zen-done="true"
+            className="fixed bottom-7 right-24 z-[76] flex items-center gap-1.5 rounded-full border border-rose-200/90 bg-white/95 py-1.5 pl-3.5 pr-1.5 text-[12px] font-semibold text-slate-800 shadow-xl backdrop-blur-md dark:border-rose-500/35 dark:bg-[#131926]/95 dark:text-slate-100 anim-pop"
+          >
+            <button
+              type="button"
+              onClick={() => { setZenDoneNotice(false); setOpen(true) }}
+              className="whitespace-nowrap text-[#AB1F24] hover:underline dark:text-rose-300"
+            >
+              Cú đã hoàn tất · Xem tóm tắt
+            </button>
+            <button
+              type="button"
+              aria-label="Ẩn thông báo hoàn tất"
+              onClick={() => setZenDoneNotice(false)}
+              className="flex h-6 w-6 items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
         {showBubble && (
           <button
             type="button"
             onClick={() => {
               preloadActiveChatClips(avatarSkin)
+              setZenDoneNotice(false)
               setOpen(true)
             }}
             aria-label={`Mở ${assistantName} AI`}
@@ -332,7 +375,7 @@ export function FloatingAiAssistantHost() {
               </div>
               <button
                 type="button"
-                onClick={() => { setAutoMinimizedForAgent(false); setOpen(true) }}
+                onClick={openChatFromAgent}
                 className="rounded-lg p-1.5 text-[#5D6779] transition hover:bg-[#F1F3F5] dark:text-slate-300 dark:hover:bg-slate-800"
                 aria-label="Mở khung chat"
                 title="Mở khung chat"

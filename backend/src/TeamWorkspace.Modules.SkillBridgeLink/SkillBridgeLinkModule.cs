@@ -44,6 +44,9 @@ public sealed record InternalAssignTaskRequest(
     IReadOnlyList<Guid>? StudentIds,
     Guid ExpectedVersion);
 
+public sealed record InternalIotShareRequest(bool Enable);
+public sealed record InternalIotShareResponse(string? ShareToken, bool Has3DModel);
+
 public sealed record InternalDeleteTaskRequest(Guid ActorUserId, Guid ExpectedVersion);
 public sealed record InternalCreateCommentRequest(Guid ActorUserId, string Content);
 public sealed record InternalCreateChecklistRequest(Guid ActorUserId, string Title, Guid ExpectedVersion);
@@ -520,6 +523,75 @@ public sealed class SkillBridgeLinkModule : IModule
             child.DeletedAt = DateTimeOffset.UtcNow;
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
+        });
+
+        internalApi.MapPost("/projects/{sbProjectId:guid}/iot-share", async (Guid sbProjectId, InternalIotShareRequest r, TwDbContext db, CancellationToken ct) =>
+        {
+            var proj = await db.Set<Project>().IgnoreQueryFilters()
+                .FirstOrDefaultAsync(p => p.SbProjectId == sbProjectId && p.DeletedAt == null, ct)
+                ?? throw ApiException.NotFound("Đề tài chưa liên kết với TeamWorkspace.");
+
+            var conn = db.Database.GetDbConnection();
+            var shouldClose = conn.State != System.Data.ConnectionState.Open;
+            if (shouldClose) await conn.OpenAsync(ct);
+            try
+            {
+                Guid? existingId = null;
+                Guid? existingToken = null;
+                string circuitJson = string.Empty;
+
+                using (var sel = conn.CreateCommand())
+                {
+                    sel.CommandText = "SELECT TOP(1) [Id], [ShareToken], [CircuitJson] FROM [tw].[IotProjects] WHERE [ProjectId] = @pid;";
+                    var p = sel.CreateParameter(); p.ParameterName = "@pid"; p.Value = proj.Id;
+                    sel.Parameters.Add(p);
+                    using var reader = await sel.ExecuteReaderAsync(ct);
+                    if (await reader.ReadAsync(ct))
+                    {
+                        existingId = reader.GetGuid(0);
+                        existingToken = reader.IsDBNull(1) ? null : reader.GetGuid(1);
+                        circuitJson = reader.IsDBNull(2) ? string.Empty : reader.GetString(2);
+                    }
+                }
+
+                Guid? finalToken = r.Enable ? (existingToken ?? Guid.CreateVersion7()) : null;
+                var now = DateTimeOffset.UtcNow;
+
+                if (existingId is null)
+                {
+                    var newId = Guid.CreateVersion7();
+                    using var ins = conn.CreateCommand();
+                    ins.CommandText = """
+                        INSERT INTO [tw].[IotProjects] ([Id], [ProjectId], [WorkspaceId], [SketchSource], [SketchFilesJson], [CircuitJson], [ShareToken], [CreatedAt], [UpdatedAt])
+                        VALUES (@id, @pid, @wid, N'', N'{"sketch.ino":""}', N'{"version":1,"parts":[],"wires":[]}', @tok, @now, @now);
+                        """;
+                    var p1 = ins.CreateParameter(); p1.ParameterName = "@id"; p1.Value = newId; ins.Parameters.Add(p1);
+                    var p2 = ins.CreateParameter(); p2.ParameterName = "@pid"; p2.Value = proj.Id; ins.Parameters.Add(p2);
+                    var p3 = ins.CreateParameter(); p3.ParameterName = "@wid"; p3.Value = proj.WorkspaceId; ins.Parameters.Add(p3);
+                    var p4 = ins.CreateParameter(); p4.ParameterName = "@tok"; p4.Value = finalToken.HasValue ? finalToken.Value : DBNull.Value; ins.Parameters.Add(p4);
+                    var p5 = ins.CreateParameter(); p5.ParameterName = "@now"; p5.Value = now; ins.Parameters.Add(p5);
+                    await ins.ExecuteNonQueryAsync(ct);
+                }
+                else
+                {
+                    using var upd = conn.CreateCommand();
+                    upd.CommandText = "UPDATE [tw].[IotProjects] SET [ShareToken] = @tok, [UpdatedAt] = @now WHERE [Id] = @id;";
+                    var p1 = upd.CreateParameter(); p1.ParameterName = "@tok"; p1.Value = finalToken.HasValue ? finalToken.Value : DBNull.Value; upd.Parameters.Add(p1);
+                    var p2 = upd.CreateParameter(); p2.ParameterName = "@now"; p2.Value = now; upd.Parameters.Add(p2);
+                    var p3 = upd.CreateParameter(); p3.ParameterName = "@id"; p3.Value = existingId.Value; upd.Parameters.Add(p3);
+                    await upd.ExecuteNonQueryAsync(ct);
+                }
+
+                var has3DModel = !string.IsNullOrWhiteSpace(circuitJson)
+                    && circuitJson.Contains("\"model\"", StringComparison.OrdinalIgnoreCase)
+                    && circuitJson.Contains("\"items\"", StringComparison.OrdinalIgnoreCase);
+
+                return Results.Ok(new InternalIotShareResponse(finalToken?.ToString("N"), has3DModel));
+            }
+            finally
+            {
+                if (shouldClose) await conn.CloseAsync();
+            }
         });
     }
 

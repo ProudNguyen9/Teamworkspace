@@ -8,7 +8,7 @@ import { isBoardPart, type CircuitDoc, type CircuitPart } from '../iotModel'
 import type { PartEnv } from '../partIO'
 import { defOf } from './catalog'
 import { IconBtn } from './fields'
-import { gatherHub, hubOf, isInner, rewire } from './hub'
+import { hubOf, isInner, repackHub, rewire } from './hub'
 import { Inspector, nameOf } from './Inspector'
 import type { Cut, CutAxis } from './Section'
 import { spanOf } from './walk'
@@ -20,6 +20,7 @@ import { cloneItems, emptyModel, MAX_ITEMS, normalizeModel, restOn, round, snap,
 import { isRoof, Scene, type CamView } from './Scene'
 import { useAlarmSound } from './sound'
 import type { ModelWorld } from './useModelWorld'
+import { setModelStudioHandle } from '../agentBridge'
 
 /** Tách riêng để nhịp 10 lần/giây chỉ vẽ lại nút này. */
 function SoundBtn({ circuit, model, env, world }: { circuit: CircuitDoc; model: ModelDoc; env: PartEnv; world: ModelWorld }) {
@@ -69,8 +70,27 @@ const VIEWS: [CamView, string][] = [['iso', 'Phối cảnh'], ['top', 'Từ trê
 export function ModelStudio(p: StudioProps) {
   const { circuit, world, operate, readOnly, sel, onSel } = p, model = circuit.model ?? emptyModel()
   const dark = useDark(), box = useRef<HTMLDivElement>(null), file = useRef<HTMLInputElement>(null)
-  const [narrow, setNarrow] = useState(false), [side, setSide] = useState(true), [wires, setWires] = useState(true), [lift, setLift] = useState(false)
-  const [view, setView] = useState<{ v: CamView; n: number }>({ v: 'iso', n: 0 })
+  const [narrow, setNarrow] = useState(false), [side, setSide] = useState(!readOnly), [wires, setWires] = useState(true), [lift, setLift] = useState(false)
+  const [view, setView] = useState<{ v: CamView; n: number; zoom?: number; yawDeg?: number; focusIds?: string[] }>({ v: 'iso', n: 0 })
+  const [pulseIds, setPulseIds] = useState<Record<string, number>>({})
+  const projectRef = useRef<((pt: V3) => { x: number; y: number } | null) | null>(null)
+  const shotRef = useRef<(() => Promise<Blob | null>) | null>(null)
+  const onProjectReady = useCallback((fn: ((pt: V3) => { x: number; y: number } | null) | null) => {
+    projectRef.current = fn
+  }, [])
+  const onShotReady = useCallback((fn: (() => Promise<Blob | null>) | null) => {
+    shotRef.current = fn
+  }, [])
+  const pulseItems = useCallback((ids: string[]) => {
+    if (!ids.length) return
+    const now = performance.now()
+    setPulseIds(prev => {
+      const next: Record<string, number> = {}
+      for (const [k, v] of Object.entries(prev)) if (now - v < 500) next[k] = v
+      for (const id of ids) next[id] = now
+      return next
+    })
+  }, [])
   useEffect(() => {
     if (!box.current) return
     const o = new ResizeObserver(([e]) => setNarrow(e.contentRect.width < 480))
@@ -133,14 +153,17 @@ export function ModelStudio(p: StudioProps) {
   const closeBench = () => { setBench(false); box.current?.focus({ preventScroll: true }) }
   const linked = link && { part: circuit.parts.find(q => q.id === link.part), board: circuit.parts.find(q => q.id === link.board) }
   const closeLink = () => { setLink(null); box.current?.focus({ preventScroll: true }) }
-  const canGather = !readOnly && !operate && !hubOf(model) && circuit.parts.some(q => isBoardPart(q.type))
+  const hasHub = !!hubOf(model)
+  const canGather = !readOnly && !operate && circuit.parts.some(q => isBoardPart(q.type))
   function gather() {
-    const m = gatherHub(model, circuit, mid)
+    const m = repackHub(model, circuit, mid)
     if (!m) return
     if (m.items.length > MAX_ITEMS) { toast.err(`Mô hình tối đa ${MAX_ITEMS} vật.`); return }
     p.onModel(m); const h = hubOf(m)
     if (h) { onSel(m.items.filter(i => i.group === h.group).map(i => i.id)); setView(v => ({ v: 'focus', n: v.n + 1 })) }
-    toast.ok(`Đã gom ${circuit.parts.filter(q => isInner(q.type)).length} linh kiện vào hộp. Dây ra cảm biến tự đi men tường.`)
+    toast.ok(hasHub
+      ? `Đã xếp lại ${circuit.parts.filter(q => isInner(q.type)).length} linh kiện mạch gọn đẹp trong hộp IoT.`
+      : `Đã gom ${circuit.parts.filter(q => isInner(q.type)).length} linh kiện vào hộp. Dây ra cảm biến tự đi men tường.`)
   }
 
   const items = (list: ModelItem[]) => p.onModel({ ...model, items: list })
@@ -200,7 +223,8 @@ export function ModelStudio(p: StudioProps) {
     setTimeout(() => URL.revokeObjectURL(a.href), 1000)
   }
   function shot() {
-    box.current?.querySelector('canvas')?.toBlob(b => b ? save('mo-hinh.png', b) : toast.err('Không chụp được ảnh mô hình.'))
+    if (!shotRef.current) { toast.err('Không chụp được ảnh mô hình.'); return }
+    void shotRef.current().then(b => b ? save('mo-hinh.png', b) : toast.err('Không chụp được ảnh mô hình.'))
   }
   async function load(f?: File) {
     if (!f) return
@@ -215,6 +239,32 @@ export function ModelStudio(p: StudioProps) {
 
   const dev = useCallback((part: CircuitPart, k: string) => p.dev?.(part, k), [p.dev]) // eslint-disable-line react-hooks/exhaustive-deps
   const night = world.live.env.light < 40
+
+  // Đăng ký imperative handle cho Cú Trí Tuệ điều khiển camera/mặt cắt/đèn dây/đi bộ/chiếu 3D→2D/pulse mượt.
+  const studioCtlRef = useRef({ cutBy, enter, leave })
+  studioCtlRef.current = { cutBy, enter, leave }
+  useEffect(() => {
+    if (readOnly) return
+    setModelStudioHandle({
+      setCamera: (v, opts) => setView(x => ({ v, n: x.n + 1, zoom: opts?.zoom, yawDeg: opts?.yawDeg, focusIds: opts?.focusIds })),
+      setLiftRoof: v => setLift(v),
+      setShowWires: v => setWires(v),
+      setInspector: v => setSide(v),
+      setCut: c => {
+        if (!c) { setCut(null); return }
+        if (c.at != null && Number.isFinite(c.at)) setCut({ axis: c.axis, at: round(c.at, 1), flip: c.flip })
+        else {
+          studioCtlRef.current.cutBy(c.axis)
+          if (c.flip != null) setCut(prev => prev ? { ...prev, flip: c.flip } : prev)
+        }
+      },
+      setWalk: (on, at) => { if (on) studioCtlRef.current.enter(at ?? null); else studioCtlRef.current.leave() },
+      project3D: pt => projectRef.current?.(pt) ?? null,
+      pulseItems,
+      dom: () => box.current,
+    })
+    return () => setModelStudioHandle(null)
+  }, [readOnly, pulseItems])
   return (
     <div ref={box} tabIndex={0} onKeyDown={onKey} aria-label="Xưởng mô hình 3D" className="flex h-full min-h-0 flex-col overflow-hidden bg-app outline-none">
       <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-app bg-surface px-2 py-1">
@@ -231,7 +281,7 @@ export function ModelStudio(p: StudioProps) {
         </>}
         <IconBtn title={cut ? 'Tắt mặt cắt' : 'Mặt cắt: xem bên trong nhà'} on={!!cut && !walk} disabled={!!walk || !model.items.length} onClick={() => cut ? setCut(null) : cutBy('y')}><Scissors size={14} />{!narrow && 'Mặt cắt'}</IconBtn>
         <IconBtn title={walk ? 'Ra ngoài, xem toàn mô hình' : 'Đi trong nhà bằng góc nhìn thứ nhất (hoặc bấm đúp vào chỗ muốn đứng)'} on={!!walk} disabled={!model.items.length} onClick={() => walk ? leave() : enter()}><Footprints size={14} />{!narrow && 'Đi trong nhà'}</IconBtn>
-        {canGather && <IconBtn title="Gom board, relay, nguồn vào một hộp treo tường có thể bê đi khắp nhà" onClick={gather}><PackageOpen size={14} />{!narrow && 'Gom mạch vào hộp'}</IconBtn>}
+        {canGather && <IconBtn title={hasHub ? 'Xếp lại board, relay, điện trở, nguồn gọn đẹp trong hộp IoT theo mạch 2D mới' : 'Gom board, relay, nguồn vào một hộp treo tường có thể bê đi khắp nhà'} onClick={gather}><PackageOpen size={14} />{!narrow && (hasHub ? 'Xếp lại hộp IoT' : 'Gom mạch vào hộp')}</IconBtn>}
         <span className="ml-auto flex items-center gap-0.5">
           {model.items.some(i => isRoof(i.type)) && <IconBtn title={lift ? 'Đậy mái lại' : 'Nhấc mái để nhìn vào trong (khói vẫn bị mái chặn)'} on={lift} onClick={() => setLift(v => !v)}><House size={14} /></IconBtn>}
           <IconBtn title={wires ? 'Ẩn dây nối' : 'Hiện dây nối'} on={wires} onClick={() => setWires(w => !w)}><Cable size={14} /></IconBtn>
@@ -254,10 +304,10 @@ export function ModelStudio(p: StudioProps) {
           {/* nằm dưới khung vẽ: chỉ thấy cho tới khi cảnh hiện ra */}
           <p className="absolute inset-0 flex items-center justify-center gap-2 text-[13px] text-3" aria-hidden><Spinner size={16} /> Đang dựng mô hình…</p>
           <Guard>
-            <Canvas shadows={{ type: THREE.PCFShadowMap }} frameloop="demand" dpr={walk ? [1, 1.1] : [1, 1.75]} camera={{ fov: 38, near: 0.5, far: 900, position: [40, 45, 65] }} gl={{ antialias: true, preserveDrawingBuffer: true }}
+            <Canvas shadows={{ type: THREE.PCFShadowMap }} frameloop="demand" dpr={[1, 1.25]} camera={{ fov: 38, near: 0.5, far: 900, position: [40, 45, 65] }} gl={{ antialias: true, powerPreference: 'high-performance' }}
               onPointerMissed={() => { if (!operate) onSel([]) }}>
               <Scene cut={cut} onEnter={cut ? enter : undefined} walk={walk ? { ctl: walk, onLink, onBoard, say: t => toast.err(t), onExit: leave, nameOf: it => nameOf(it, circuit) } : null} lift={lift} model={model} circuit={circuit} env={p.env} world={world} operate={operate} readOnly={readOnly} dark={dark} sel={sel} onSel={onSel} onItems={items} showWires={wires} view={view}
-                dev={dev} onPress={(q, d, k) => p.onPress?.(q, d, k)} />
+                dev={dev} onPress={(q, d, k) => p.onPress?.(q, d, k)} onProjectReady={onProjectReady} onShotReady={onShotReady} pulseIds={pulseIds} />
             </Canvas>
           </Guard>
           {!model.items.length && <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-3">
