@@ -84,6 +84,7 @@ public sealed class SbProject
     public string Slug { get; set; } = "";
     public string? Summary { get; set; }
     public string Status { get; set; } = "";
+    public string Kind { get; set; } = "SOFTWARE";
     public bool IsActive { get; set; }
 }
 

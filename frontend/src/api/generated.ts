@@ -1321,6 +1321,94 @@ export interface MqttPublishRequest {
   retain?: boolean;
 }
 
+export type NetDocDtoConfigsJson = null | string;
+
+export type NetDocDtoPhysical3dJson = null | string;
+
+export type NetDocDtoShareToken = null | string;
+
+export interface NetDocDto {
+  projectId: string;
+  topologyJson: string;
+  configsJson: NetDocDtoConfigsJson;
+  physical3dJson: NetDocDtoPhysical3dJson;
+  shareToken: NetDocDtoShareToken;
+  updatedAt: string;
+}
+
+export type NetDocSaveRequestTopologyJson = null | string;
+
+export type NetDocSaveRequestConfigsJson = null | string;
+
+export type NetDocSaveRequestPhysical3dJson = null | string;
+
+export type NetDocSaveRequestBaseUpdatedAt = null | string;
+
+export interface NetDocSaveRequest {
+  topologyJson?: NetDocSaveRequestTopologyJson;
+  configsJson?: NetDocSaveRequestConfigsJson;
+  physical3dJson?: NetDocSaveRequestPhysical3dJson;
+  baseUpdatedAt?: NetDocSaveRequestBaseUpdatedAt;
+}
+
+export type NetSharedDocDtoConfigsJson = null | string;
+
+export type NetSharedDocDtoPhysical3dJson = null | string;
+
+export interface NetSharedDocDto {
+  projectName: string;
+  topologyJson: string;
+  configsJson: NetSharedDocDtoConfigsJson;
+  physical3dJson: NetSharedDocDtoPhysical3dJson;
+}
+
+export type NetShareDtoToken = null | string;
+
+export interface NetShareDto {
+  token: NetShareDtoToken;
+}
+
+export interface NetShareToggleRequest {
+  enable: boolean;
+}
+
+export interface NetSimExecRequest {
+  deviceId: string;
+  command: string;
+}
+
+export interface NetSimExecResponse {
+  output: string;
+}
+
+export interface NetSimLinkRequest {
+  linkId: string;
+  up: boolean;
+}
+
+export type NetSimStartRequestTopologyJson = null | string;
+
+export type NetSimStartRequestConfigsJson = null | string;
+
+export interface NetSimStartRequest {
+  topologyJson?: NetSimStartRequestTopologyJson;
+  configsJson?: NetSimStartRequestConfigsJson;
+}
+
+export interface NetSimStartResponse {
+  sessionId: string;
+  status: string;
+}
+
+export type NetSimStatusResponseError = null | string;
+
+export interface NetSimStatusResponse {
+  sessionId: string;
+  status: string;
+  error: NetSimStatusResponseError;
+  createdAt: string;
+}
+
 export type NotificationItemResponseBody = null | string;
 
 export type NotificationItemResponseUrl = null | string;
@@ -2650,6 +2738,12 @@ page?: number;
 
 export type PostApiV1WorkspacesSlugProjectsPidIotSimBody = null | SimStartRequest;
 
+export type PostApiV1WorkspacesSlugProjectsPidNetworkSimBody = null | NetSimStartRequest;
+
+export type GetApiV1NetSimSidPcapParams = {
+linkId: string;
+};
+
 export const getTeamWorkspaceApiV1 = () => {
 const getHealth = (
     
@@ -2855,14 +2949,14 @@ const postApiV1AuthMagicLinkVerify = (
     }
   
 const getApiV1AuthMe = (
-
+    
  ) => {
       return apiInstance<ApiEnvelopeOfMeResponse>(
       {url: `/api/v1/auth/me`, method: 'GET'
     },
       );
     }
-
+  
 const patchApiV1MeProfile = (
     updateProfileRequest: UpdateProfileRequest,
  ) => {
@@ -5673,7 +5767,7 @@ const getApiV1WorkspacesSlugProjectsPidIotBlynk = (
     },
       );
     }
-
+  
 const postApiV1WorkspacesSlugProjectsPidIotSim = (
     slug: string,
     pid: string,
@@ -5781,6 +5875,117 @@ const getApiV1IotSharedToken = (
       );
     }
   
+const getApiV1WorkspacesSlugProjectsPidNetwork = (
+    slug: string,
+    pid: string,
+ ) => {
+      return apiInstance<NetDocDto>(
+      {url: `/api/v1/workspaces/${slug}/projects/${pid}/network`, method: 'GET'
+    },
+      );
+    }
+  
+const putApiV1WorkspacesSlugProjectsPidNetwork = (
+    slug: string,
+    pid: string,
+    netDocSaveRequest: NetDocSaveRequest,
+ ) => {
+      return apiInstance<NetDocDto>(
+      {url: `/api/v1/workspaces/${slug}/projects/${pid}/network`, method: 'PUT',
+      headers: {'Content-Type': 'application/json', },
+      data: netDocSaveRequest
+    },
+      );
+    }
+  
+const postApiV1WorkspacesSlugProjectsPidNetworkShare = (
+    slug: string,
+    pid: string,
+    netShareToggleRequest: NetShareToggleRequest,
+ ) => {
+      return apiInstance<NetShareDto>(
+      {url: `/api/v1/workspaces/${slug}/projects/${pid}/network/share`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: netShareToggleRequest
+    },
+      );
+    }
+  
+const postApiV1WorkspacesSlugProjectsPidNetworkSim = (
+    slug: string,
+    pid: string,
+    postApiV1WorkspacesSlugProjectsPidNetworkSimBody: PostApiV1WorkspacesSlugProjectsPidNetworkSimBody,
+ ) => {
+      return apiInstance<NetSimStartResponse>(
+      {url: `/api/v1/workspaces/${slug}/projects/${pid}/network/sim`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: postApiV1WorkspacesSlugProjectsPidNetworkSimBody
+    },
+      );
+    }
+  
+const getApiV1NetSimSid = (
+    sid: string,
+ ) => {
+      return apiInstance<NetSimStatusResponse>(
+      {url: `/api/v1/net/sim/${sid}`, method: 'GET'
+    },
+      );
+    }
+  
+const deleteApiV1NetSimSid = (
+    sid: string,
+ ) => {
+      return apiInstance<void>(
+      {url: `/api/v1/net/sim/${sid}`, method: 'DELETE'
+    },
+      );
+    }
+  
+const postApiV1NetSimSidExec = (
+    sid: string,
+    netSimExecRequest: NetSimExecRequest,
+ ) => {
+      return apiInstance<NetSimExecResponse>(
+      {url: `/api/v1/net/sim/${sid}/exec`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: netSimExecRequest
+    },
+      );
+    }
+  
+const postApiV1NetSimSidLink = (
+    sid: string,
+    netSimLinkRequest: NetSimLinkRequest,
+ ) => {
+      return apiInstance<void>(
+      {url: `/api/v1/net/sim/${sid}/link`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: netSimLinkRequest
+    },
+      );
+    }
+  
+const getApiV1NetSimSidPcap = (
+    sid: string,
+    params: GetApiV1NetSimSidPcapParams,
+ ) => {
+      return apiInstance<void>(
+      {url: `/api/v1/net/sim/${sid}/pcap`, method: 'GET',
+        params
+    },
+      );
+    }
+  
+const getApiV1NetSharedToken = (
+    token: string,
+ ) => {
+      return apiInstance<NetSharedDocDto>(
+      {url: `/api/v1/net/shared/${token}`, method: 'GET'
+    },
+      );
+    }
+  
 const getDevMailboxEmail = (
     email: string,
  ) => {
@@ -5799,7 +6004,7 @@ const postDevReset = (
       );
     }
   
-return {getHealth,getApiV1PublicPagesShareId,getApiV1FilesId,getApiV1AuthProviders,postApiV1AuthRegister,postApiV1AuthLogin,postApiV1AuthGoogle,postApiV1AuthRefresh,postApiV1AuthLogout,postApiV1AuthLogoutAll,getApiV1AuthMe,getApiV1AuthSessions,postApiV1AuthLogoutOthers,deleteApiV1AuthSessionsId,postApiV1AuthVerifyEmail,postApiV1AuthResendVerification,postApiV1AuthForgotPassword,postApiV1AuthResetPassword,postApiV1AuthChangePassword,postApiV1AuthMagicLink,postApiV1AuthMagicLinkVerify,patchApiV1MeProfile,patchApiV1MePreferences,postApiV1MeOnboarding,postApiV1MeTourCompleted,postApiV1Workspaces,getApiV1Workspaces,getApiV1WorkspacesSlugCheck,getApiV1WorkspacesSlug,patchApiV1WorkspacesSlug,deleteApiV1WorkspacesSlug,getApiV1WorkspacesSlugMembers,patchApiV1WorkspacesSlugMembersMemberId,deleteApiV1WorkspacesSlugMembersMemberId,postApiV1WorkspacesSlugLeave,getApiV1WorkspacesSlugTeams,postApiV1WorkspacesSlugTeams,getApiV1WorkspacesSlugTeamsTid,patchApiV1WorkspacesSlugTeamsTid,deleteApiV1WorkspacesSlugTeamsTid,postApiV1WorkspacesSlugTeamsTidMembers,deleteApiV1WorkspacesSlugTeamsTidMembersMid,postApiV1WorkspacesSlugInvites,getApiV1WorkspacesSlugInvites,deleteApiV1WorkspacesSlugInvitesInviteId,getApiV1Invites,postApiV1InvitesRespond,postApiV1WorkspacesSlugProjects,getApiV1WorkspacesSlugProjects,getApiV1WorkspacesSlugProjectsPid,patchApiV1WorkspacesSlugProjectsPid,deleteApiV1WorkspacesSlugProjectsPid,postApiV1WorkspacesSlugProjectsPidArchive,postApiV1WorkspacesSlugProjectsPidDuplicate,getApiV1WorkspacesSlugProjectsPidMembers,postApiV1WorkspacesSlugProjectsPidMembers,patchApiV1WorkspacesSlugProjectsPidMembersUserId,deleteApiV1WorkspacesSlugProjectsPidMembersUserId,postApiV1WorkspacesSlugProjectsPidLeave,postApiV1WorkspacesSlugProjectsPidJoin,getApiV1WorkspacesSlugProjectsPidStates,postApiV1WorkspacesSlugProjectsPidStates,patchApiV1WorkspacesSlugProjectsPidStatesSid,deleteApiV1WorkspacesSlugProjectsPidStatesSid,postApiV1WorkspacesSlugProjectsPidStatesReorder,postApiV1WorkspacesSlugProjectsPidStatesSidDefault,getApiV1WorkspacesSlugProjectsPidLabels,postApiV1WorkspacesSlugProjectsPidLabels,patchApiV1WorkspacesSlugProjectsPidLabelsLid,deleteApiV1WorkspacesSlugProjectsPidLabelsLid,getApiV1WorkspacesSlugProjectsPidKinds,postApiV1WorkspacesSlugProjectsPidKinds,patchApiV1WorkspacesSlugProjectsPidKindsKid,deleteApiV1WorkspacesSlugProjectsPidKindsKid,getApiV1WorkspacesSlugProjectsPidSprints,postApiV1WorkspacesSlugProjectsPidSprints,patchApiV1WorkspacesSlugProjectsPidSprintsSid,deleteApiV1WorkspacesSlugProjectsPidSprintsSid,postApiV1WorkspacesSlugProjectsPidSprintsSidArchive,postApiV1WorkspacesSlugProjectsPidSprintsSidItems,postApiV1WorkspacesSlugProjectsPidSprintsSidTransfer,getApiV1WorkspacesSlugProjectsPidSprintsSidBurndown,getApiV1WorkspacesSlugProjectsPidModules,postApiV1WorkspacesSlugProjectsPidModules,patchApiV1WorkspacesSlugProjectsPidModulesMid,deleteApiV1WorkspacesSlugProjectsPidModulesMid,postApiV1WorkspacesSlugProjectsPidModulesMidArchive,getApiV1WorkspacesSlugProjectsPidModulesMidItems,postApiV1WorkspacesSlugProjectsPidModulesMidItems,postApiV1WorkspacesSlugProjectsPidModulesMidLinks,deleteApiV1WorkspacesSlugProjectsPidModulesMidLinksLid,getApiV1WorkspacesSlugProjectsPidRelations,getApiV1WorkspacesSlugProjectsPidViews,postApiV1WorkspacesSlugProjectsPidViews,patchApiV1WorkspacesSlugProjectsPidViewsVid,deleteApiV1WorkspacesSlugProjectsPidViewsVid,getApiV1WorkspacesSlugProjectsPidItems,postApiV1WorkspacesSlugProjectsPidItems,getApiV1WorkspacesSlugProjectsPidItemsIid,patchApiV1WorkspacesSlugProjectsPidItemsIid,deleteApiV1WorkspacesSlugProjectsPidItemsIid,postApiV1WorkspacesSlugProjectsPidItemsIidArchive,postApiV1WorkspacesSlugProjectsPidItemsIidMove,postApiV1WorkspacesSlugProjectsPidItemsBulk,getApiV1WorkspacesSlugProjectsPidItemsIidComments,postApiV1WorkspacesSlugProjectsPidItemsIidComments,patchApiV1WorkspacesSlugProjectsPidItemsIidCommentsCid,deleteApiV1WorkspacesSlugProjectsPidItemsIidCommentsCid,postApiV1WorkspacesSlugProjectsPidItemsIidReactions,postApiV1WorkspacesSlugProjectsPidItemsIidCommentsCidReactions,getApiV1WorkspacesSlugProjectsPidItemsIidLinks,postApiV1WorkspacesSlugProjectsPidItemsIidLinks,deleteApiV1WorkspacesSlugProjectsPidItemsIidLinksLid,getApiV1WorkspacesSlugProjectsPidItemsIidRelations,postApiV1WorkspacesSlugProjectsPidItemsIidRelations,deleteApiV1WorkspacesSlugProjectsPidItemsIidRelationsRid,postApiV1WorkspacesSlugProjectsPidItemsIidSubscribe,getApiV1WorkspacesSlugProjectsPidItemsIidActivity,getApiV1WorkspacesSlugProjectsPidItemsIidDescriptionVersions,getApiV1WorkspacesSlugActivity,getApiV1WorkspacesSlugDrafts,getApiV1WorkspacesSlugSearch,getApiV1WorkspacesSlugProjectsPidAnalytics,getApiV1WorkspacesSlugAnalytics,getApiV1WorkspacesSlugProjectsPidTransitionRules,postApiV1WorkspacesSlugProjectsPidTransitionRules,patchApiV1WorkspacesSlugProjectsPidTransitionRulesRid,deleteApiV1WorkspacesSlugProjectsPidTransitionRulesRid,getApiV1WorkspacesSlugProjectsPidItemsIidApprovals,postApiV1WorkspacesSlugProjectsPidItemsIidApprovals,postApiV1WorkspacesSlugProjectsPidItemsIidApprovalsAidDecide,deleteApiV1WorkspacesSlugProjectsPidItemsIidApprovalsAid,getApiV1WorkspacesSlugProjectsPidAutomationRules,postApiV1WorkspacesSlugProjectsPidAutomationRules,patchApiV1WorkspacesSlugProjectsPidAutomationRulesRid,deleteApiV1WorkspacesSlugProjectsPidAutomationRulesRid,getApiV1WorkspacesSlugProjectsPidRecurring,postApiV1WorkspacesSlugProjectsPidRecurring,patchApiV1WorkspacesSlugProjectsPidRecurringRid,deleteApiV1WorkspacesSlugProjectsPidRecurringRid,getApiV1WorkspacesSlugProjectsPidCustomFields,postApiV1WorkspacesSlugProjectsPidCustomFields,patchApiV1WorkspacesSlugProjectsPidCustomFieldsFid,deleteApiV1WorkspacesSlugProjectsPidCustomFieldsFid,getApiV1WorkspacesSlugProjectsPidItemsIidCustomValues,getApiV1WorkspacesSlugProjectsPidItemsIidWorklogs,postApiV1WorkspacesSlugProjectsPidItemsIidWorklogs,deleteApiV1WorkspacesSlugProjectsPidItemsIidWorklogsWid,getApiV1WorkspacesSlugProjectsPidMilestones,postApiV1WorkspacesSlugProjectsPidMilestones,patchApiV1WorkspacesSlugProjectsPidMilestonesMid,deleteApiV1WorkspacesSlugProjectsPidMilestonesMid,getApiV1WorkspacesSlugProjectsPidReleases,postApiV1WorkspacesSlugProjectsPidReleases,patchApiV1WorkspacesSlugProjectsPidReleasesRid,deleteApiV1WorkspacesSlugProjectsPidReleasesRid,getApiV1WorkspacesSlugProjectsPidRepos,postApiV1WorkspacesSlugProjectsPidRepos,getApiV1WorkspacesSlugProjectsPidReposRidWebhook,postApiV1WorkspacesSlugProjectsPidReposRidWebhookRegenerate,deleteApiV1WorkspacesSlugProjectsPidReposRid,postApiV1WorkspacesSlugProjectsPidReposRidImport,getApiV1WorkspacesSlugProjectsPidIntakeShare,postApiV1WorkspacesSlugProjectsPidIntakeShare,postApiV1WorkspacesSlugProjectsPidIntakeShareRegenerate,getApiV1WorkspacesSlugTemplates,postApiV1WorkspacesSlugTemplates,patchApiV1WorkspacesSlugTemplatesTid,deleteApiV1WorkspacesSlugTemplatesTid,getApiV1WorkspacesSlugProjectsPidItemsIidExternalRefs,postApiV1WorkspacesSlugProjectsPidItemsIidExternalRefs,deleteApiV1WorkspacesSlugProjectsPidItemsIidExternalRefsRid,getApiV1WorkspacesSlugItems,getApiV1WorkspacesSlugItemsExport,getApiV1WorkspacesSlugViews,postApiV1WorkspacesSlugViews,patchApiV1WorkspacesSlugViewsVid,deleteApiV1WorkspacesSlugViewsVid,getApiV1WorkspacesSlugInitiatives,postApiV1WorkspacesSlugInitiatives,getApiV1WorkspacesSlugInitiativesIid,patchApiV1WorkspacesSlugInitiativesIid,deleteApiV1WorkspacesSlugInitiativesIid,putApiV1WorkspacesSlugInitiativesIidProjects,getApiV1WorkspacesSlugTeamspaces,postApiV1WorkspacesSlugTeamspaces,getApiV1WorkspacesSlugTeamspacesTid,patchApiV1WorkspacesSlugTeamspacesTid,deleteApiV1WorkspacesSlugTeamspacesTid,getApiV1WorkspacesSlugDashboards,postApiV1WorkspacesSlugDashboards,patchApiV1WorkspacesSlugDashboardsDid,deleteApiV1WorkspacesSlugDashboardsDid,getApiV1WorkspacesSlugIntakeInbox,getApiV1WorkspacesSlugSearchPages,getApiV1WorkspacesSlugFavorites,postApiV1WorkspacesSlugFavorites,deleteApiV1WorkspacesSlugFavorites,patchApiV1WorkspacesSlugFavoritesFid,patchApiV1WorkspacesSlugFavoriteFoldersFid,deleteApiV1WorkspacesSlugFavoriteFoldersFid,postApiV1WorkspacesSlugFavoriteFolders,getApiV1WorkspacesSlugFavoriteFolders,postApiV1WorkspacesSlugRecents,getApiV1WorkspacesSlugRecents,getApiV1WorkspacesSlugQuickLinks,postApiV1WorkspacesSlugQuickLinks,deleteApiV1WorkspacesSlugQuickLinksLid,getApiV1WorkspacesSlugStickies,postApiV1WorkspacesSlugStickies,patchApiV1WorkspacesSlugStickiesSid,deleteApiV1WorkspacesSlugStickiesSid,getApiV1WorkspacesSlugHome,getApiV1WorkspacesSlugPreferencesKey,putApiV1WorkspacesSlugPreferencesKey,getApiV1Notifications,getApiV1NotificationsUnreadCount,postApiV1NotificationsNidRead,postApiV1NotificationsNidArchive,postApiV1NotificationsMarkAllRead,getApiV1NotificationsPreferences,putApiV1NotificationsPreferences,getApiV1WorkspacesSlugProjectsPidPages,postApiV1WorkspacesSlugProjectsPidPages,getApiV1WorkspacesSlugProjectsPidPagesPgid,patchApiV1WorkspacesSlugProjectsPidPagesPgid,deleteApiV1WorkspacesSlugProjectsPidPagesPgid,putApiV1WorkspacesSlugProjectsPidPagesPgidCollabState,postApiV1WorkspacesSlugProjectsPidPagesPgidShare,getApiV1WorkspacesSlugProjectsPidPagesPgidVersions,getApiV1WorkspacesSlugProjectsPidIntake,postApiV1WorkspacesSlugProjectsPidIntake,patchApiV1WorkspacesSlugProjectsPidIntakeIid,postApiV1WorkspacesSlugProjectsPidIntakeIidAccept,getApiPublicIntakeToken,postApiPublicIntakeToken,postApiV1WorkspacesSlugFiles,postApiV1WorkspacesSlugProjectsPidItemsIidAttachments,getApiV1WorkspacesSlugProjectsPidItemsIidAttachments,deleteApiV1WorkspacesSlugAttachmentsAid,getApiV1WorkspacesSlugProjectsPidExport,getApiV1WorkspacesSlugExport,postApiV1WorkspacesSlugProjectsPidImport,getApiV1WorkspacesSlugWebhooks,postApiV1WorkspacesSlugWebhooks,patchApiV1WorkspacesSlugWebhooksWid,deleteApiV1WorkspacesSlugWebhooksWid,postApiV1WorkspacesSlugWebhooksWidRegenerateSecret,postApiV1WorkspacesSlugWebhooksWidToggle,getApiV1WorkspacesSlugWebhooksWidDeliveries,postApiV1WorkspacesSlugWebhooksWidDeliveriesDidRetry,getApiV1WorkspacesSlugApiTokens,postApiV1WorkspacesSlugApiTokens,deleteApiV1WorkspacesSlugApiTokensTid,getOpenapiV1WorkspacesSlugWorkItems,postOpenapiV1WorkspacesSlugWorkItems,getOpenapiV1WorkspacesSlugStates,getOpenapiV1WorkspacesSlugLabels,getApiV1AdminOverview,postApiV1AdminUsersIdToggleActive,getApiV1AdminUsers,postApiV1AdminTestEmail,getApiV1WorkspacesSlugProjectsPidIot,putApiV1WorkspacesSlugProjectsPidIot,postApiV1WorkspacesSlugProjectsPidIotShare,getApiV1WorkspacesSlugProjectsPidIotBlynk,postApiV1WorkspacesSlugProjectsPidIotSim,getApiV1WorkspacesSlugProjectsPidIotSim,getApiV1IotSimSid,deleteApiV1IotSimSid,getApiV1IotSimSidFirmware,postApiV1IotSimSidPin,postApiV1IotSimSidCmd,postApiV1IotSimSidMqtt,postApiV1IotSimSidSerial,getApiV1IotSharedToken,getDevMailboxEmail,postDevReset}};
+return {getHealth,getApiV1PublicPagesShareId,getApiV1FilesId,getApiV1AuthProviders,postApiV1AuthRegister,postApiV1AuthLogin,postApiV1AuthGoogle,postApiV1AuthRefresh,postApiV1AuthLogout,postApiV1AuthLogoutAll,getApiV1AuthSessions,postApiV1AuthLogoutOthers,deleteApiV1AuthSessionsId,postApiV1AuthVerifyEmail,postApiV1AuthResendVerification,postApiV1AuthForgotPassword,postApiV1AuthResetPassword,postApiV1AuthChangePassword,postApiV1AuthMagicLink,postApiV1AuthMagicLinkVerify,getApiV1AuthMe,patchApiV1MeProfile,patchApiV1MePreferences,postApiV1MeOnboarding,postApiV1MeTourCompleted,postApiV1Workspaces,getApiV1Workspaces,getApiV1WorkspacesSlugCheck,getApiV1WorkspacesSlug,patchApiV1WorkspacesSlug,deleteApiV1WorkspacesSlug,getApiV1WorkspacesSlugMembers,patchApiV1WorkspacesSlugMembersMemberId,deleteApiV1WorkspacesSlugMembersMemberId,postApiV1WorkspacesSlugLeave,getApiV1WorkspacesSlugTeams,postApiV1WorkspacesSlugTeams,getApiV1WorkspacesSlugTeamsTid,patchApiV1WorkspacesSlugTeamsTid,deleteApiV1WorkspacesSlugTeamsTid,postApiV1WorkspacesSlugTeamsTidMembers,deleteApiV1WorkspacesSlugTeamsTidMembersMid,postApiV1WorkspacesSlugInvites,getApiV1WorkspacesSlugInvites,deleteApiV1WorkspacesSlugInvitesInviteId,getApiV1Invites,postApiV1InvitesRespond,postApiV1WorkspacesSlugProjects,getApiV1WorkspacesSlugProjects,getApiV1WorkspacesSlugProjectsPid,patchApiV1WorkspacesSlugProjectsPid,deleteApiV1WorkspacesSlugProjectsPid,postApiV1WorkspacesSlugProjectsPidArchive,postApiV1WorkspacesSlugProjectsPidDuplicate,getApiV1WorkspacesSlugProjectsPidMembers,postApiV1WorkspacesSlugProjectsPidMembers,patchApiV1WorkspacesSlugProjectsPidMembersUserId,deleteApiV1WorkspacesSlugProjectsPidMembersUserId,postApiV1WorkspacesSlugProjectsPidLeave,postApiV1WorkspacesSlugProjectsPidJoin,getApiV1WorkspacesSlugProjectsPidStates,postApiV1WorkspacesSlugProjectsPidStates,patchApiV1WorkspacesSlugProjectsPidStatesSid,deleteApiV1WorkspacesSlugProjectsPidStatesSid,postApiV1WorkspacesSlugProjectsPidStatesReorder,postApiV1WorkspacesSlugProjectsPidStatesSidDefault,getApiV1WorkspacesSlugProjectsPidLabels,postApiV1WorkspacesSlugProjectsPidLabels,patchApiV1WorkspacesSlugProjectsPidLabelsLid,deleteApiV1WorkspacesSlugProjectsPidLabelsLid,getApiV1WorkspacesSlugProjectsPidKinds,postApiV1WorkspacesSlugProjectsPidKinds,patchApiV1WorkspacesSlugProjectsPidKindsKid,deleteApiV1WorkspacesSlugProjectsPidKindsKid,getApiV1WorkspacesSlugProjectsPidSprints,postApiV1WorkspacesSlugProjectsPidSprints,patchApiV1WorkspacesSlugProjectsPidSprintsSid,deleteApiV1WorkspacesSlugProjectsPidSprintsSid,postApiV1WorkspacesSlugProjectsPidSprintsSidArchive,postApiV1WorkspacesSlugProjectsPidSprintsSidItems,postApiV1WorkspacesSlugProjectsPidSprintsSidTransfer,getApiV1WorkspacesSlugProjectsPidSprintsSidBurndown,getApiV1WorkspacesSlugProjectsPidModules,postApiV1WorkspacesSlugProjectsPidModules,patchApiV1WorkspacesSlugProjectsPidModulesMid,deleteApiV1WorkspacesSlugProjectsPidModulesMid,postApiV1WorkspacesSlugProjectsPidModulesMidArchive,getApiV1WorkspacesSlugProjectsPidModulesMidItems,postApiV1WorkspacesSlugProjectsPidModulesMidItems,postApiV1WorkspacesSlugProjectsPidModulesMidLinks,deleteApiV1WorkspacesSlugProjectsPidModulesMidLinksLid,getApiV1WorkspacesSlugProjectsPidRelations,getApiV1WorkspacesSlugProjectsPidViews,postApiV1WorkspacesSlugProjectsPidViews,patchApiV1WorkspacesSlugProjectsPidViewsVid,deleteApiV1WorkspacesSlugProjectsPidViewsVid,getApiV1WorkspacesSlugProjectsPidItems,postApiV1WorkspacesSlugProjectsPidItems,getApiV1WorkspacesSlugProjectsPidItemsIid,patchApiV1WorkspacesSlugProjectsPidItemsIid,deleteApiV1WorkspacesSlugProjectsPidItemsIid,postApiV1WorkspacesSlugProjectsPidItemsIidArchive,postApiV1WorkspacesSlugProjectsPidItemsIidMove,postApiV1WorkspacesSlugProjectsPidItemsBulk,getApiV1WorkspacesSlugProjectsPidItemsIidComments,postApiV1WorkspacesSlugProjectsPidItemsIidComments,patchApiV1WorkspacesSlugProjectsPidItemsIidCommentsCid,deleteApiV1WorkspacesSlugProjectsPidItemsIidCommentsCid,postApiV1WorkspacesSlugProjectsPidItemsIidReactions,postApiV1WorkspacesSlugProjectsPidItemsIidCommentsCidReactions,getApiV1WorkspacesSlugProjectsPidItemsIidLinks,postApiV1WorkspacesSlugProjectsPidItemsIidLinks,deleteApiV1WorkspacesSlugProjectsPidItemsIidLinksLid,getApiV1WorkspacesSlugProjectsPidItemsIidRelations,postApiV1WorkspacesSlugProjectsPidItemsIidRelations,deleteApiV1WorkspacesSlugProjectsPidItemsIidRelationsRid,postApiV1WorkspacesSlugProjectsPidItemsIidSubscribe,getApiV1WorkspacesSlugProjectsPidItemsIidActivity,getApiV1WorkspacesSlugProjectsPidItemsIidDescriptionVersions,getApiV1WorkspacesSlugActivity,getApiV1WorkspacesSlugDrafts,getApiV1WorkspacesSlugSearch,getApiV1WorkspacesSlugProjectsPidAnalytics,getApiV1WorkspacesSlugAnalytics,getApiV1WorkspacesSlugProjectsPidTransitionRules,postApiV1WorkspacesSlugProjectsPidTransitionRules,patchApiV1WorkspacesSlugProjectsPidTransitionRulesRid,deleteApiV1WorkspacesSlugProjectsPidTransitionRulesRid,getApiV1WorkspacesSlugProjectsPidItemsIidApprovals,postApiV1WorkspacesSlugProjectsPidItemsIidApprovals,postApiV1WorkspacesSlugProjectsPidItemsIidApprovalsAidDecide,deleteApiV1WorkspacesSlugProjectsPidItemsIidApprovalsAid,getApiV1WorkspacesSlugProjectsPidAutomationRules,postApiV1WorkspacesSlugProjectsPidAutomationRules,patchApiV1WorkspacesSlugProjectsPidAutomationRulesRid,deleteApiV1WorkspacesSlugProjectsPidAutomationRulesRid,getApiV1WorkspacesSlugProjectsPidRecurring,postApiV1WorkspacesSlugProjectsPidRecurring,patchApiV1WorkspacesSlugProjectsPidRecurringRid,deleteApiV1WorkspacesSlugProjectsPidRecurringRid,getApiV1WorkspacesSlugProjectsPidCustomFields,postApiV1WorkspacesSlugProjectsPidCustomFields,patchApiV1WorkspacesSlugProjectsPidCustomFieldsFid,deleteApiV1WorkspacesSlugProjectsPidCustomFieldsFid,getApiV1WorkspacesSlugProjectsPidItemsIidCustomValues,getApiV1WorkspacesSlugProjectsPidItemsIidWorklogs,postApiV1WorkspacesSlugProjectsPidItemsIidWorklogs,deleteApiV1WorkspacesSlugProjectsPidItemsIidWorklogsWid,getApiV1WorkspacesSlugProjectsPidMilestones,postApiV1WorkspacesSlugProjectsPidMilestones,patchApiV1WorkspacesSlugProjectsPidMilestonesMid,deleteApiV1WorkspacesSlugProjectsPidMilestonesMid,getApiV1WorkspacesSlugProjectsPidReleases,postApiV1WorkspacesSlugProjectsPidReleases,patchApiV1WorkspacesSlugProjectsPidReleasesRid,deleteApiV1WorkspacesSlugProjectsPidReleasesRid,getApiV1WorkspacesSlugProjectsPidRepos,postApiV1WorkspacesSlugProjectsPidRepos,getApiV1WorkspacesSlugProjectsPidReposRidWebhook,postApiV1WorkspacesSlugProjectsPidReposRidWebhookRegenerate,deleteApiV1WorkspacesSlugProjectsPidReposRid,postApiV1WorkspacesSlugProjectsPidReposRidImport,getApiV1WorkspacesSlugProjectsPidIntakeShare,postApiV1WorkspacesSlugProjectsPidIntakeShare,postApiV1WorkspacesSlugProjectsPidIntakeShareRegenerate,getApiV1WorkspacesSlugTemplates,postApiV1WorkspacesSlugTemplates,patchApiV1WorkspacesSlugTemplatesTid,deleteApiV1WorkspacesSlugTemplatesTid,getApiV1WorkspacesSlugProjectsPidItemsIidExternalRefs,postApiV1WorkspacesSlugProjectsPidItemsIidExternalRefs,deleteApiV1WorkspacesSlugProjectsPidItemsIidExternalRefsRid,getApiV1WorkspacesSlugItems,getApiV1WorkspacesSlugItemsExport,getApiV1WorkspacesSlugViews,postApiV1WorkspacesSlugViews,patchApiV1WorkspacesSlugViewsVid,deleteApiV1WorkspacesSlugViewsVid,getApiV1WorkspacesSlugInitiatives,postApiV1WorkspacesSlugInitiatives,getApiV1WorkspacesSlugInitiativesIid,patchApiV1WorkspacesSlugInitiativesIid,deleteApiV1WorkspacesSlugInitiativesIid,putApiV1WorkspacesSlugInitiativesIidProjects,getApiV1WorkspacesSlugTeamspaces,postApiV1WorkspacesSlugTeamspaces,getApiV1WorkspacesSlugTeamspacesTid,patchApiV1WorkspacesSlugTeamspacesTid,deleteApiV1WorkspacesSlugTeamspacesTid,getApiV1WorkspacesSlugDashboards,postApiV1WorkspacesSlugDashboards,patchApiV1WorkspacesSlugDashboardsDid,deleteApiV1WorkspacesSlugDashboardsDid,getApiV1WorkspacesSlugIntakeInbox,getApiV1WorkspacesSlugSearchPages,getApiV1WorkspacesSlugFavorites,postApiV1WorkspacesSlugFavorites,deleteApiV1WorkspacesSlugFavorites,patchApiV1WorkspacesSlugFavoritesFid,patchApiV1WorkspacesSlugFavoriteFoldersFid,deleteApiV1WorkspacesSlugFavoriteFoldersFid,postApiV1WorkspacesSlugFavoriteFolders,getApiV1WorkspacesSlugFavoriteFolders,postApiV1WorkspacesSlugRecents,getApiV1WorkspacesSlugRecents,getApiV1WorkspacesSlugQuickLinks,postApiV1WorkspacesSlugQuickLinks,deleteApiV1WorkspacesSlugQuickLinksLid,getApiV1WorkspacesSlugStickies,postApiV1WorkspacesSlugStickies,patchApiV1WorkspacesSlugStickiesSid,deleteApiV1WorkspacesSlugStickiesSid,getApiV1WorkspacesSlugHome,getApiV1WorkspacesSlugPreferencesKey,putApiV1WorkspacesSlugPreferencesKey,getApiV1Notifications,getApiV1NotificationsUnreadCount,postApiV1NotificationsNidRead,postApiV1NotificationsNidArchive,postApiV1NotificationsMarkAllRead,getApiV1NotificationsPreferences,putApiV1NotificationsPreferences,getApiV1WorkspacesSlugProjectsPidPages,postApiV1WorkspacesSlugProjectsPidPages,getApiV1WorkspacesSlugProjectsPidPagesPgid,patchApiV1WorkspacesSlugProjectsPidPagesPgid,deleteApiV1WorkspacesSlugProjectsPidPagesPgid,putApiV1WorkspacesSlugProjectsPidPagesPgidCollabState,postApiV1WorkspacesSlugProjectsPidPagesPgidShare,getApiV1WorkspacesSlugProjectsPidPagesPgidVersions,getApiV1WorkspacesSlugProjectsPidIntake,postApiV1WorkspacesSlugProjectsPidIntake,patchApiV1WorkspacesSlugProjectsPidIntakeIid,postApiV1WorkspacesSlugProjectsPidIntakeIidAccept,getApiPublicIntakeToken,postApiPublicIntakeToken,postApiV1WorkspacesSlugFiles,postApiV1WorkspacesSlugProjectsPidItemsIidAttachments,getApiV1WorkspacesSlugProjectsPidItemsIidAttachments,deleteApiV1WorkspacesSlugAttachmentsAid,getApiV1WorkspacesSlugProjectsPidExport,getApiV1WorkspacesSlugExport,postApiV1WorkspacesSlugProjectsPidImport,getApiV1WorkspacesSlugWebhooks,postApiV1WorkspacesSlugWebhooks,patchApiV1WorkspacesSlugWebhooksWid,deleteApiV1WorkspacesSlugWebhooksWid,postApiV1WorkspacesSlugWebhooksWidRegenerateSecret,postApiV1WorkspacesSlugWebhooksWidToggle,getApiV1WorkspacesSlugWebhooksWidDeliveries,postApiV1WorkspacesSlugWebhooksWidDeliveriesDidRetry,getApiV1WorkspacesSlugApiTokens,postApiV1WorkspacesSlugApiTokens,deleteApiV1WorkspacesSlugApiTokensTid,getOpenapiV1WorkspacesSlugWorkItems,postOpenapiV1WorkspacesSlugWorkItems,getOpenapiV1WorkspacesSlugStates,getOpenapiV1WorkspacesSlugLabels,getApiV1AdminOverview,postApiV1AdminUsersIdToggleActive,getApiV1AdminUsers,postApiV1AdminTestEmail,getApiV1WorkspacesSlugProjectsPidIot,putApiV1WorkspacesSlugProjectsPidIot,postApiV1WorkspacesSlugProjectsPidIotShare,getApiV1WorkspacesSlugProjectsPidIotBlynk,postApiV1WorkspacesSlugProjectsPidIotSim,getApiV1WorkspacesSlugProjectsPidIotSim,getApiV1IotSimSid,deleteApiV1IotSimSid,getApiV1IotSimSidFirmware,postApiV1IotSimSidPin,postApiV1IotSimSidCmd,postApiV1IotSimSidMqtt,postApiV1IotSimSidSerial,getApiV1IotSharedToken,getApiV1WorkspacesSlugProjectsPidNetwork,putApiV1WorkspacesSlugProjectsPidNetwork,postApiV1WorkspacesSlugProjectsPidNetworkShare,postApiV1WorkspacesSlugProjectsPidNetworkSim,getApiV1NetSimSid,deleteApiV1NetSimSid,postApiV1NetSimSidExec,postApiV1NetSimSidLink,getApiV1NetSimSidPcap,getApiV1NetSharedToken,getDevMailboxEmail,postDevReset}};
 export type GetHealthResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getHealth']>>>
 export type GetApiV1PublicPagesShareIdResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getApiV1PublicPagesShareId']>>>
 export type GetApiV1FilesIdResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getApiV1FilesId']>>>
@@ -6076,5 +6281,15 @@ export type PostApiV1IotSimSidCmdResult = NonNullable<Awaited<ReturnType<ReturnT
 export type PostApiV1IotSimSidMqttResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['postApiV1IotSimSidMqtt']>>>
 export type PostApiV1IotSimSidSerialResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['postApiV1IotSimSidSerial']>>>
 export type GetApiV1IotSharedTokenResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getApiV1IotSharedToken']>>>
+export type GetApiV1WorkspacesSlugProjectsPidNetworkResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getApiV1WorkspacesSlugProjectsPidNetwork']>>>
+export type PutApiV1WorkspacesSlugProjectsPidNetworkResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['putApiV1WorkspacesSlugProjectsPidNetwork']>>>
+export type PostApiV1WorkspacesSlugProjectsPidNetworkShareResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['postApiV1WorkspacesSlugProjectsPidNetworkShare']>>>
+export type PostApiV1WorkspacesSlugProjectsPidNetworkSimResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['postApiV1WorkspacesSlugProjectsPidNetworkSim']>>>
+export type GetApiV1NetSimSidResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getApiV1NetSimSid']>>>
+export type DeleteApiV1NetSimSidResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['deleteApiV1NetSimSid']>>>
+export type PostApiV1NetSimSidExecResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['postApiV1NetSimSidExec']>>>
+export type PostApiV1NetSimSidLinkResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['postApiV1NetSimSidLink']>>>
+export type GetApiV1NetSimSidPcapResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getApiV1NetSimSidPcap']>>>
+export type GetApiV1NetSharedTokenResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getApiV1NetSharedToken']>>>
 export type GetDevMailboxEmailResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['getDevMailboxEmail']>>>
 export type PostDevResetResult = NonNullable<Awaited<ReturnType<ReturnType<typeof getTeamWorkspaceApiV1>['postDevReset']>>>

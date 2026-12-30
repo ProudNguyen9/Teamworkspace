@@ -75,6 +75,9 @@ const AUTO_APPROVE_RULES: { method: string; pattern: RegExp }[] = [
   { method: 'POST', pattern: /^\/api\/v1\/workspaces\/[^/]+\/projects\/[^/]+\/iot\/sim$/ },
   { method: 'DELETE', pattern: /^\/api\/v1\/iot\/sim\/[^/]+$/ },
   { method: 'POST', pattern: /^\/api\/v1\/iot\/sim\/[^/]+\/(pin|cmd|mqtt|serial)$/ },
+  { method: 'POST', pattern: /^\/api\/v1\/workspaces\/[^/]+\/projects\/[^/]+\/network\/sim$/ },
+  { method: 'DELETE', pattern: /^\/api\/v1\/net\/sim\/[^/]+$/ },
+  { method: 'POST', pattern: /^\/api\/v1\/net\/sim\/[^/]+\/(exec|link)$/ },
 ]
 
 export function isAutoApprovedRequest(method: string, rawPath: string): boolean {

@@ -1,12 +1,12 @@
 import {
   Bot, BookOpen, Briefcase, CalendarDays, Camera, ChartColumn, CodeXml, Cpu, Database, FlaskConical, FolderOpen, Globe,
-  GraduationCap, Heart, Leaf, Lightbulb, Megaphone, Network, Palette, Rocket, ShieldCheck, Smartphone, Users, Wifi, Wrench,
+  GraduationCap, Heart, Leaf, Lightbulb, Megaphone, Network, Palette, Rocket, Server, ShieldCheck, Smartphone, Users, Wifi, Wrench,
   type LucideIcon,
 } from 'lucide-react'
 
 /** Icon project: Project.icon là key chuỗi lưu ở backend → icon nét mảnh (Lucide, ISC). */
 const ICONS: Record<string, LucideIcon> = {
-  folder: FolderOpen, code: CodeXml, chip: Cpu, cpu: Cpu, wifi: Wifi, book: BookOpen,
+  folder: FolderOpen, code: CodeXml, chip: Cpu, cpu: Cpu, server: Server, wifi: Wifi, book: BookOpen,
   flask: FlaskConical, users: Users, briefcase: Briefcase, rocket: Rocket, graduation: GraduationCap,
   globe: Globe, bulb: Lightbulb, heart: Heart,
   database: Database, mobile: Smartphone, design: Palette, chart: ChartColumn, shield: ShieldCheck, tool: Wrench,
@@ -22,7 +22,7 @@ export const PROJECT_ICON_CHOICES: { key: string; label: string }[] = [
   { key: 'database', label: 'Cơ sở dữ liệu' }, { key: 'mobile', label: 'Ứng dụng di động' }, { key: 'design', label: 'Thiết kế' },
   { key: 'chart', label: 'Dữ liệu & phân tích' }, { key: 'shield', label: 'An toàn thông tin' }, { key: 'tool', label: 'Kỹ thuật' },
   { key: 'calendar', label: 'Sự kiện' }, { key: 'megaphone', label: 'Truyền thông' }, { key: 'ai', label: 'Trí tuệ nhân tạo' },
-  { key: 'network', label: 'Mạng máy tính' }, { key: 'camera', label: 'Đa phương tiện' }, { key: 'leaf', label: 'Môi trường' },
+  { key: 'network', label: 'Mạng máy tính' }, { key: 'server', label: 'Máy chủ & Data Center' }, { key: 'camera', label: 'Đa phương tiện' }, { key: 'leaf', label: 'Môi trường' },
 ]
 
 export const PROJECT_COLORS: { value: string; name: string }[] = [

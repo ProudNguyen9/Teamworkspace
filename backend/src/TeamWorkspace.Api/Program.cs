@@ -22,6 +22,7 @@ var modules = new IModule[]
     new TeamWorkspace.Modules.Collab.CollabModule(),
     new TeamWorkspace.Modules.Platform.PlatformModule(),
     new TeamWorkspace.Modules.IotLab.IotLabModule(),
+    new TeamWorkspace.Modules.NetLab.NetLabModule(),
     new TeamWorkspace.Modules.SkillBridgeLink.SkillBridgeLinkModule(),
 };
 foreach (var m in modules) builder.Services.AddSingleton<IModule>(m);

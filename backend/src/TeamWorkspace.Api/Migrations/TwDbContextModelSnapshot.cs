@@ -779,6 +779,49 @@ namespace TeamWorkspace.Api.Migrations
                     b.ToTable("IotProjects", "tw");
                 });
 
+            modelBuilder.Entity("TeamWorkspace.Modules.NetLab.NetProject", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("ConfigsJson")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("Physical3dJson")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("ShareToken")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("TopologyJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProjectId")
+                        .IsUnique();
+
+                    b.HasIndex("ShareToken")
+                        .IsUnique()
+                        .HasFilter("[ShareToken] IS NOT NULL");
+
+                    b.ToTable("NetProjects", "tw");
+                });
+
             modelBuilder.Entity("TeamWorkspace.Modules.Platform.ApiToken", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1121,6 +1164,10 @@ namespace TeamWorkspace.Api.Migrations
                     b.Property<bool>("IsActive")
                         .HasColumnType("bit");
 
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<string>("Slug")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
@@ -1166,7 +1213,7 @@ namespace TeamWorkspace.Api.Migrations
                     b.Property<Guid>("ProjectId")
                         .HasColumnType("uniqueidentifier");
 
-                    b.Property<DateTimeOffset>("UpdatedAt")
+                    b.Property<DateTimeOffset?>("UpdatedAt")
                         .HasColumnType("datetimeoffset");
 
                     b.HasKey("Id");
@@ -1280,7 +1327,7 @@ namespace TeamWorkspace.Api.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
-                    b.Property<DateTimeOffset>("UpdatedAt")
+                    b.Property<DateTimeOffset?>("UpdatedAt")
                         .HasColumnType("datetimeoffset");
 
                     b.Property<Guid>("Version")
@@ -1387,10 +1434,12 @@ namespace TeamWorkspace.Api.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
-                    b.Property<DateTimeOffset>("UpdatedAt")
+                    b.Property<DateTimeOffset?>("UpdatedAt")
                         .HasColumnType("datetimeoffset");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("ProjectTaskId");
 
                     b.ToTable("task_checklist_items", "dbo", t =>
                         {
@@ -1417,10 +1466,12 @@ namespace TeamWorkspace.Api.Migrations
                     b.Property<Guid>("ProjectTaskId")
                         .HasColumnType("uniqueidentifier");
 
-                    b.Property<DateTimeOffset>("UpdatedAt")
+                    b.Property<DateTimeOffset?>("UpdatedAt")
                         .HasColumnType("datetimeoffset");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("ProjectTaskId");
 
                     b.ToTable("task_comments", "dbo", t =>
                         {
@@ -3313,6 +3364,33 @@ namespace TeamWorkspace.Api.Migrations
                         .HasFilter("[DeletedAt] IS NULL");
 
                     b.ToTable("WorkspaceMembers", "tw");
+                });
+
+            modelBuilder.Entity("TeamWorkspace.Modules.SkillBridgeLink.SbProjectTaskAssignee", b =>
+                {
+                    b.HasOne("TeamWorkspace.Modules.SkillBridgeLink.SbProjectTask", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectTaskId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("TeamWorkspace.Modules.SkillBridgeLink.SbTaskChecklistItem", b =>
+                {
+                    b.HasOne("TeamWorkspace.Modules.SkillBridgeLink.SbProjectTask", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectTaskId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("TeamWorkspace.Modules.SkillBridgeLink.SbTaskComment", b =>
+                {
+                    b.HasOne("TeamWorkspace.Modules.SkillBridgeLink.SbProjectTask", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectTaskId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 #pragma warning restore 612, 618
         }
