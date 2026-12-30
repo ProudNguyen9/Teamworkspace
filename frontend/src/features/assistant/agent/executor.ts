@@ -44,6 +44,14 @@ const TOOL_LABEL: Record<string, string> = {
   iot_code: 'Viết code',
   iot_sim: 'Điều khiển mô phỏng',
   iot_interact: 'Tác động linh kiện',
+  net_read: 'Đọc trạng thái Hạ tầng Mạng & Server',
+  net_catalog: 'Tra danh mục thiết bị mạng & Server',
+  net_hardware: 'Lắp ráp Server & Module Cisco',
+  net_topology: 'Dựng sơ đồ mạng & bấm cáp',
+  net_cli: 'Cấu hình Cisco IOS CLI',
+  net_desktop: 'Cấu hình dịch vụ Server / PC',
+  net_physical3d: 'Điều khiển khung nhìn 2D/3D Data Center',
+  net_sim: 'Điều khiển mô phỏng mạng',
   tw_read_project_context: 'Đọc thông tin dự án',
   tw_commit_plan: 'Gắn kế hoạch vào dự án',
   tw_schedule_meeting: 'Đặt lịch họp dự án',
@@ -92,6 +100,10 @@ async function uiClick(args: Record<string, unknown>, rt: ExecRuntime, reason: s
   if (href && href.startsWith('/') && isForbiddenUiRoute(href)) {
     const msg = `Đường dẫn "${href}" thuộc vùng cấm — người dùng cần tự thực hiện.`
     return { success: false, status: 'blocked', output: withSnapshot(msg), summary: msg }
+  }
+  if (element.closest('[data-net-palette]')) {
+    const msg = 'Không bấm lẻ nút thiết bị mạng bằng ui_click. Hãy dùng bộ công cụ net_* (net_read, net_topology, net_hardware, net_cli, net_desktop, net_physical3d, net_sim) để thiết kế sơ đồ, nối cáp và kiểm thử.'
+    return { success: false, status: 'blocked', output: withSnapshot(msg), summary: 'Cần dùng công cụ net_*' }
   }
   if (element.closest('[data-iot-palette], [data-iot-model-palette], [data-iot-model-loose], [data-iot-model-sync2d]')) {
     const msg = 'Không bấm lẻ nút linh kiện/mô hình bằng ui_click. Hãy dùng bộ công cụ iot_* (iot_read, iot_circuit, iot_model, iot_code, iot_sim) để lắp mạch, nối dây, giữ/làm lại an toàn và gắn 3D.'

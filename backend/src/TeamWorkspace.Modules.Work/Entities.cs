@@ -3,7 +3,7 @@ using TeamWorkspace.SharedKernel;
 namespace TeamWorkspace.Modules.Work;
 
 public enum ProjectNetwork { Workspace, Private }
-public enum ProjectKind { Software, Iot }
+public enum ProjectKind { Software, Iot, Network }
 public enum StateGroup { Backlog, Unstarted, Started, Completed, Cancelled }
 public enum Priority { None, Low, Medium, High, Urgent }
 public enum ModuleStatus { Backlog, Planned, InProgress, Paused, Completed, Cancelled }

@@ -40,6 +40,8 @@ const InitiativesPage = lazy(() => import('./pages/InitiativesPage').then(m => (
 const DashboardsPage = lazy(() => import('./pages/DashboardsPage').then(m => ({ default: m.DashboardsPage })))
 const IotLabPage = lazy(() => import('./pages/iot/IotLabPage').then(m => ({ default: m.IotLabPage })))
 const IotSharedPage = lazy(() => import('./pages/iot/IotSharedPage').then(m => ({ default: m.IotSharedPage })))
+const NetLabPage = lazy(() => import('./pages/network/NetLabPage').then(m => ({ default: m.NetLabPage })))
+const NetSharedPage = lazy(() => import('./pages/network/NetSharedPage').then(m => ({ default: m.NetSharedPage })))
 const MessagesPage = lazy(() => import('./features/chat/MessagesPage').then(m => ({ default: m.MessagesPage })))
 const AssistantPage = lazy(() => import('./features/assistant/AssistantPage').then(m => ({ default: m.AssistantPage })))
 import { ChatDockProvider } from './features/chat/ChatDockProvider'
@@ -119,6 +121,7 @@ export default function App() {
           <Route path="/share/pages/:shareId" element={<PublicSharePage />} />
           <Route path="/intake/:token" element={<PublicIntakePage />} />
           <Route path="/iot/shared/:token" element={<IotSharedPage />} />
+          <Route path="/network/shared/:token" element={<NetSharedPage />} />
 
           <Route element={<Guard />}>
             <Route path="/welcome" element={<WelcomePage />} />
@@ -128,6 +131,7 @@ export default function App() {
             {/* IoT Lab mở full-page — không sidebar/shell, tự quản lý toolbar riêng */}
             <Route element={<ChatDockProvider><AppShell /><FloatingAiAssistantHost /></ChatDockProvider>}>
               <Route path="/:slug/projects/:pid/iot" element={<IotLabPage />} />
+              <Route path="/:slug/projects/:pid/network" element={<NetLabPage />} />
               <Route path="/:slug" element={<WorkspaceHome />} />
               <Route path="/:slug/messages" element={<MessagesPage />} />
               <Route path="/:slug/assistant" element={<AssistantPage />} />

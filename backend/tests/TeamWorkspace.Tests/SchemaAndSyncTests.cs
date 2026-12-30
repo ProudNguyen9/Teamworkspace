@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using TeamWorkspace.Modules.Collab;
 using TeamWorkspace.Modules.Identity;
 using TeamWorkspace.Modules.IotLab;
+using TeamWorkspace.Modules.NetLab;
 using TeamWorkspace.Modules.Platform;
 using TeamWorkspace.Modules.SkillBridgeLink;
 using TeamWorkspace.Modules.Work;
@@ -21,6 +22,7 @@ public sealed class SchemaAndSyncTests
         new CollabModule(),
         new PlatformModule(),
         new IotLabModule(),
+        new NetLabModule(),
         new SkillBridgeLinkModule(),
     ];
 
@@ -82,7 +84,7 @@ public sealed class SchemaAndSyncTests
                 CREATE TABLE [dbo].[lecturer_profiles] ([Id] uniqueidentifier NOT NULL PRIMARY KEY, [UserId] uniqueidentifier NOT NULL, [LecturerCode] nvarchar(32) NULL, [AvatarUrl] nvarchar(500) NULL, [PhoneNumber] nvarchar(20) NULL);
                 CREATE TABLE [dbo].[companies] ([Id] uniqueidentifier NOT NULL PRIMARY KEY, [Name] nvarchar(200) NOT NULL, [Slug] nvarchar(220) NOT NULL, [TaxCode] nvarchar(20) NULL, [Description] nvarchar(2000) NULL, [LogoUrl] nvarchar(500) NULL, [IsActive] bit NOT NULL);
                 CREATE TABLE [dbo].[company_members] ([CompanyId] uniqueidentifier NOT NULL, [UserId] uniqueidentifier NOT NULL, [Role] nvarchar(20) NOT NULL, [Title] nvarchar(100) NULL, PRIMARY KEY ([CompanyId], [UserId]));
-                CREATE TABLE [dbo].[projects] ([Id] uniqueidentifier NOT NULL PRIMARY KEY, [CompanyId] uniqueidentifier NOT NULL, [Code] nvarchar(20) NOT NULL, [Title] nvarchar(200) NOT NULL, [Slug] nvarchar(220) NOT NULL, [Summary] nvarchar(500) NULL, [Status] nvarchar(20) NOT NULL, [IsActive] bit NOT NULL);
+                CREATE TABLE [dbo].[projects] ([Id] uniqueidentifier NOT NULL PRIMARY KEY, [CompanyId] uniqueidentifier NOT NULL, [Code] nvarchar(20) NOT NULL, [Title] nvarchar(200) NOT NULL, [Slug] nvarchar(220) NOT NULL, [Summary] nvarchar(500) NULL, [Status] nvarchar(20) NOT NULL, [Kind] nvarchar(20) NOT NULL DEFAULT 'SOFTWARE', [IsActive] bit NOT NULL);
                 CREATE TABLE [dbo].[project_members] ([Id] uniqueidentifier NOT NULL PRIMARY KEY, [ProjectId] uniqueidentifier NOT NULL, [StudentId] uniqueidentifier NOT NULL, [Role] nvarchar(16) NOT NULL, [IsActive] bit NOT NULL, [CreatedAt] datetimeoffset NOT NULL);
                 CREATE TABLE [dbo].[lecturer_assignments] ([Id] uniqueidentifier NOT NULL PRIMARY KEY, [LecturerId] uniqueidentifier NOT NULL, [ProjectId] uniqueidentifier NOT NULL, [Role] nvarchar(20) NOT NULL, [Status] nvarchar(20) NOT NULL, [AssignedAt] datetimeoffset NOT NULL, [AcceptedAt] datetimeoffset NULL, [EndedAt] datetimeoffset NULL);
                 CREATE TABLE [dbo].[project_milestones] ([Id] uniqueidentifier NOT NULL PRIMARY KEY, [ProjectId] uniqueidentifier NOT NULL, [Title] nvarchar(300) NOT NULL, [Description] nvarchar(4000) NULL, [Sequence] int NOT NULL, [DueAt] datetimeoffset NOT NULL, [Status] nvarchar(20) NOT NULL);
@@ -117,7 +119,7 @@ public sealed class SchemaAndSyncTests
             db.Set<SbLecturerProfile>().Add(new SbLecturerProfile { Id = lecturerProfileId, UserId = lecturerUserId, LecturerCode = "GV001" });
             db.Set<SbCompany>().Add(new SbCompany { Id = companyId, Name = "DNTU Lab", Slug = "dntu-lab", IsActive = true });
             db.Set<SbCompanyMember>().Add(new SbCompanyMember { CompanyId = companyId, UserId = companyUserId, Role = "OWNER" });
-            db.Set<SbProject>().Add(new SbProject { Id = sbProjectId, CompanyId = companyId, Code = "PRJ01", Title = "Đồ án Sync", Slug = "do-an-sync", Status = "IN_PROGRESS", IsActive = true });
+            db.Set<SbProject>().Add(new SbProject { Id = sbProjectId, CompanyId = companyId, Code = "PRJ01", Title = "Đồ án Sync", Slug = "do-an-sync", Status = "IN_PROGRESS", Kind = "NETWORK", IsActive = true });
             db.Set<SbProjectMember>().AddRange(
                 new SbProjectMember { Id = Guid.NewGuid(), ProjectId = sbProjectId, StudentId = leaderStudentId, Role = "LEADER", IsActive = true, CreatedAt = now },
                 new SbProjectMember { Id = Guid.NewGuid(), ProjectId = sbProjectId, StudentId = memberStudentId, Role = "STUDENT", IsActive = true, CreatedAt = now });
@@ -148,6 +150,8 @@ public sealed class SchemaAndSyncTests
 
             // 2. Create a WorkItem with TWO student assignees + child checklist + comment
             var twProj = await db.Set<Project>().AsNoTracking().FirstAsync(p => p.Id == link.TwProjectId);
+            Assert.Equal(ProjectKind.Network, twProj.Kind);
+            Assert.Equal("server", twProj.Icon);
             var states = await db.Set<WorkflowState>().AsNoTracking().Where(s => s.ProjectId == twProj.Id).ToListAsync();
             var inProg = states.First(s => s.SbStatus == "IN_PROGRESS");
             var done = states.First(s => s.SbStatus == "DONE");

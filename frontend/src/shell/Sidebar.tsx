@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { create } from 'zustand'
 import {
   Archive, ArrowLeft, Briefcase, ChevronDown, Cpu, ListChecks, ChevronRight, Ellipsis, FileText, Folder, FolderInput, FolderOpen, FolderOutput, FolderPlus, FolderX, GripVertical, Home,
-  Layers, Link2, LogOut, MessageSquare, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, Settings, SlidersHorizontal, Sparkles, SquarePen, Star, StarOff, Target, Trash2, X,
+  Layers, Link2, LogOut, MessageSquare, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, Server, Settings, SlidersHorizontal, Sparkles, SquarePen, Star, StarOff, Target, Trash2, X,
 } from 'lucide-react'
 import { isSkillBridgeMode } from '../api/sb-mode'
 import { getSkillBridgePortalUrl } from '../lib/nav'
@@ -522,11 +522,17 @@ function ProjectRows({ slug, projects, navMode, favoriteIds, onReorder }: {
         const here = activeId === p.id
         const toggleOpen = () => setExpanded(x => ({ ...x, [p.id]: !x[p.id] }))
         const isIot = p.kind === 'Iot'
+        const isNet = p.kind === 'Network'
         const onIot = here && loc.pathname.endsWith('/iot')
+        const onNet = here && loc.pathname.endsWith('/network')
         const iotView = params.get('view') ?? 'lab'
         const iotSub = (view: 'lab' | 'wiki' | 'tasks', label: string, icon: ReactNode) => (
           <Link key={view} to={view === 'lab' ? `${pbase}/iot` : `${pbase}/iot?view=${view}`} aria-current={onIot && iotView === view ? 'page' : undefined}
             className={cx('nav-item !py-[5px] text-[12.5px]', onIot && iotView === view && 'active')}>{icon} {label}</Link>
+        )
+        const netSub = (view: 'lab' | 'wiki' | 'tasks', label: string, icon: ReactNode) => (
+          <Link key={view} to={view === 'lab' ? `${pbase}/network` : `${pbase}/network?view=${view}`} aria-current={onNet && iotView === view ? 'page' : undefined}
+            className={cx('nav-item !py-[5px] text-[12.5px]', onNet && iotView === view && 'active')}>{icon} {label}</Link>
         )
         const sub = (key: string, label: string, icon: ReactNode, activeWhen: (t: string) => boolean) => (
           <Link key={key} to={`${pbase}?tab=${key}`} aria-current={here && activeWhen(tab) ? 'page' : undefined} className={cx('nav-item !py-[5px] text-[12.5px]', here && activeWhen(tab) && 'active')}>{icon} {label}</Link>
@@ -575,6 +581,10 @@ function ProjectRows({ slug, projects, navMode, favoriteIds, onReorder }: {
                   {iotSub('lab', 'Thực hành', <Cpu size={14} />)}
                   {iotSub('wiki', 'Trang wiki', <FileText size={14} />)}
                   {iotSub('tasks', 'Phân công', <ListChecks size={14} />)}
+                </>) : isNet ? (<>
+                  {netSub('lab', 'Hạ tầng mạng', <Server size={14} />)}
+                  {netSub('wiki', 'Trang wiki', <FileText size={14} />)}
+                  {netSub('tasks', 'Phân công', <ListChecks size={14} />)}
                 </>) : (<>
                   {sub('kanban', 'Công việc', <Layers size={14} />, t => WORK_TABS.includes(t) || /\/items\//.test(loc.pathname))}
                   {p.cyclesEnabled && sub('sprints', 'Sprint', <Target size={14} />, t => t === 'sprints')}

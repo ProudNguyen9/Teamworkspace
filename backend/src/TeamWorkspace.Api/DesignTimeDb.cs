@@ -17,6 +17,7 @@ public sealed class DesignTimeDbFactory : IDesignTimeDbContextFactory<TwDbContex
             new Modules.Collab.CollabModule(),
             new Modules.Platform.PlatformModule(),
             new Modules.IotLab.IotLabModule(),
+            new Modules.NetLab.NetLabModule(),
             new Modules.SkillBridgeLink.SkillBridgeLinkModule(),
         };
         var options = new DbContextOptionsBuilder<TwDbContext>()

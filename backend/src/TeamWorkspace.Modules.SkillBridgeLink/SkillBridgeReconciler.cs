@@ -21,6 +21,13 @@ public sealed class SkillBridgeReconciler(TwDbContext db, ILogger<SkillBridgeRec
     private const string LockResource = "TeamWorkspace_SkillBridge_Reconcile";
     private static readonly string[] EligibleStatuses = ["IN_PROGRESS", "COMPLETED", "CANCELLED", "SUSPENDED"];
 
+    private static ProjectKind MapSbProjectKind(string? raw) => (raw ?? "").Trim().ToUpperInvariant() switch
+    {
+        "IOT" => ProjectKind.Iot,
+        "NETWORK" => ProjectKind.Network,
+        _ => ProjectKind.Software,
+    };
+
     public Task EnsureForUserAsync(Guid userId, CancellationToken ct) =>
         ReconcileAsync(onlyUserId: userId, ct);
 
@@ -212,6 +219,7 @@ public sealed class SkillBridgeReconciler(TwDbContext db, ILogger<SkillBridgeRec
                 try
                 {
                     var key = await UniqueProjectKeyAsync(ws.Id, sbProj.Code, ct);
+                    var mappedKind = MapSbProjectKind(sbProj.Kind);
                     var proj = new Project
                     {
                         Id = Guid.CreateVersion7(),
@@ -219,6 +227,8 @@ public sealed class SkillBridgeReconciler(TwDbContext db, ILogger<SkillBridgeRec
                         Name = sbProj.Title.Length > 200 ? sbProj.Title[..200] : sbProj.Title,
                         Key = key,
                         Description = sbProj.Summary ?? "",
+                        Icon = mappedKind switch { ProjectKind.Network => "server", ProjectKind.Iot => "chip", _ => "folder" },
+                        Kind = mappedKind,
                         Network = ProjectNetwork.Private,
                         SbProjectId = sbProj.Id,
                         ArchivedAt = shouldArchive ? now : null,
@@ -274,7 +284,14 @@ public sealed class SkillBridgeReconciler(TwDbContext db, ILogger<SkillBridgeRec
             {
                 var changed = false;
                 var newName = sbProj.Title.Length > 200 ? sbProj.Title[..200] : sbProj.Title;
+                var mappedKind = MapSbProjectKind(sbProj.Kind);
                 if (existingProj.Name != newName) { existingProj.Name = newName; changed = true; }
+                if (existingProj.Kind != mappedKind)
+                {
+                    existingProj.Kind = mappedKind;
+                    existingProj.Icon = mappedKind switch { ProjectKind.Network => "server", ProjectKind.Iot => "chip", _ => existingProj.Icon };
+                    changed = true;
+                }
                 if (existingProj.Network != ProjectNetwork.Private) { existingProj.Network = ProjectNetwork.Private; changed = true; }
                 if (shouldArchive && existingProj.ArchivedAt is null) { existingProj.ArchivedAt = now; changed = true; }
                 if (!shouldArchive && existingProj.ArchivedAt is not null) { existingProj.ArchivedAt = null; changed = true; }

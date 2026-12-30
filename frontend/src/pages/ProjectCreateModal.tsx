@@ -1,7 +1,7 @@
 import { useMemo, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Cpu, FolderKanban, Lock } from 'lucide-react'
+import { Cpu, FolderKanban, Lock, Server } from 'lucide-react'
 import { tw } from '../api'
 import { ApiError } from '../lib/api'
 import { useWorkspace } from '../stores/workspace'
@@ -14,6 +14,7 @@ import { PROJECT_COLORS } from '../lib/projectIcons'
 const KINDS = [
   { value: 'Software', label: 'Phần mềm', hint: 'Bảng Kanban, danh sách, sprint và wiki cho nhóm.', icon: FolderKanban, mark: 'folder' },
   { value: 'Iot', label: 'IoT thực hành', hint: 'Lắp mạch, viết firmware ESP32 và chạy mô phỏng.', icon: Cpu, mark: 'chip' },
+  { value: 'Network', label: 'Mạng & Server', hint: 'Lắp ráp Server/Rack 2D-3D, cấu hình Cisco IOS và mô phỏng gói tin thật.', icon: Server, mark: 'server' },
 ] as const
 type Kind = typeof KINDS[number]['value']
 
@@ -107,7 +108,7 @@ function ProjectCreateForm() {
       qc.invalidateQueries({ queryKey: ['projects', slug] })
       toast.ok(`Đã tạo project ${p.name}.`)
       hide()
-      nav(kind === 'Iot' ? `/${slug}/projects/${p.id}/iot` : `/${slug}/projects/${p.id}`)
+      nav(kind === 'Iot' ? `/${slug}/projects/${p.id}/iot` : kind === 'Network' ? `/${slug}/projects/${p.id}/network` : `/${slug}/projects/${p.id}`)
     } catch (err) {
       const fields = err instanceof ApiError && err.errors
         ? Object.fromEntries(Object.entries(err.errors).map(([k, v]) => [k, v[0]])) : {}
@@ -141,7 +142,7 @@ function ProjectCreateForm() {
 
         <fieldset>
           <legend className="mb-1.5 text-[13px] font-medium text-1">Loại project</legend>
-          <div className="grid grid-cols-2 gap-1 rounded-md border border-app p-0.5">
+          <div className="grid grid-cols-3 gap-1 rounded-md border border-app p-0.5">
             {KINDS.map(k => (
               <label key={k.value} className={cx(
                 'flex h-8 cursor-pointer items-center justify-center gap-2 rounded text-[13px] font-medium transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-1 has-[:focus-visible]:outline-dntu-600',

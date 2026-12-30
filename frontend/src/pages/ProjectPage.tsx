@@ -71,6 +71,7 @@ export function ProjectPage() {
     </div>
   )
   if (project.kind === 'Iot') return <Navigate to={`/${slug}/projects/${pid}/iot`} replace />
+  if (project.kind === 'Network') return <Navigate to={`/${slug}/projects/${pid}/network`} replace />
 
   const tabs: { key: Tab; label: string; icon: React.ReactNode; hidden?: boolean }[] = [
     { key: 'kanban', label: 'Kanban', icon: <Columns3 size={15} /> },
